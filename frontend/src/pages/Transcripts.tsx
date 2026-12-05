@@ -2370,8 +2370,7 @@ function ImportView({
 
       {/* Supported-format caption (LOCKED). */}
       <p className="text-[11px] text-steel/70 text-center leading-relaxed">
-        WAV files always work. Other formats (like MP3 or M4A) may not import on
-        every setup.
+        Works with WAV, MP3, M4A, FLAC and OGG files.
       </p>
 
       {pickerError && (

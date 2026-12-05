@@ -85,6 +85,10 @@ def test_nuitka_includes_lazy_windows_platform_adapters():
     assert "--include-module=whisperstream.keyboard_shortcuts" in argv
     assert "--include-module=whisperstream.windows_delivery_adapter" in argv
     assert "--include-module=whisperstream.windows_app_context" in argv
+    assert "--include-module=miniaudio" in argv
+    assert "--include-module=_miniaudio" in argv
+    assert "--include-module=whisperstream.audio_decode_windows" in argv
+    assert "--nofollow-import-to=whisperstream.audio_decode_macos" in argv
     assert "--include-module=whisperstream.meetings.diarizer_nemotron_windows" in argv
     assert "--include-module=whisperstream.stt_worker_diarize_stream" in argv
     excluded_macos_modules = {

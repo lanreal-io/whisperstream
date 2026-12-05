@@ -44,17 +44,17 @@ class ImportEnhancer(Protocol):
         ...
 
 # Locked, user-facing failure reasons for one import file (screen-reader fixes
-# copy-review.md, "Import failure reasons"). Raw exceptions are never surfaced.
-_REASON_NEEDS_FFMPEG = "To import this file type, install FFmpeg or use a WAV file."
+# and native-audio-import copy reviews). Raw exceptions are never surfaced.
+_REASON_UNSUPPORTED = "This file couldn't be opened. Convert it to WAV, MP3, M4A, FLAC or OGG, or install FFmpeg."
 _REASON_UNREADABLE = "This file couldn't be read. Check that it plays, then try again."
 _REASON_NOT_TRANSCRIBED = "This file couldn't be transcribed. Try again."
 
 
 def _failure_reason(exc: BaseException) -> str:
-    from ..audio_stream import AudioDecodeError, FfmpegUnavailable
+    from ..audio_stream import AudioDecodeError, UnsupportedAudioFormat
 
-    if isinstance(exc, FfmpegUnavailable):
-        return _REASON_NEEDS_FFMPEG
+    if isinstance(exc, UnsupportedAudioFormat):
+        return _REASON_UNSUPPORTED
     if isinstance(exc, (AudioDecodeError, FileNotFoundError)):
         return _REASON_UNREADABLE
     return _REASON_NOT_TRANSCRIBED
@@ -240,7 +240,7 @@ class ImportOperation:
 
         Each file is decoded and transcribed as a stream (no length limit). A
         per-file failure is caught, mapped to one of the LOCKED user-facing
-        reasons (ffmpeg needed, unreadable, not transcribed), and the batch
+        reasons (unsupported, unreadable, not transcribed), and the batch
         CONTINUES to the next file. The raw exception is never surfaced.
         """
         # ============================================================================

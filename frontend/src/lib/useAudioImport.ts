@@ -27,8 +27,10 @@ import {
 import { errorType } from "./logCapture";
 
 /** Locked supported formats — the dialog filter extensions AND the drag-drop
- *  path filter. Mirrors copy-review.md's supported-formats list (WAV always
- *  works; MP3/M4A/FLAC/OGG depend on the user's setup). Lowercase, no dot. */
+ *  path filter. The backend decodes all five without FFmpeg (bundled
+ *  miniaudio, plus the OS decoder for M4A); OGG Opus still needs FFmpeg.
+ *  Lowercase, no dot. Keep the Transcripts caption and the unsupported-file
+ *  reason in import_operation.py in step with this list. */
 export const SUPPORTED_AUDIO_EXTENSIONS = [
   "wav",
   "mp3",
