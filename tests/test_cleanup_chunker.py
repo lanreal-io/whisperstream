@@ -132,43 +132,68 @@ def test_newlines_are_sentence_boundaries():
     assert parts == ["First line here", "Second line here", "Third line here"]
 
 
-def test_production_cleanup_chunks_pins_exact_live_boundaries():
-    """The evaluator and live dictation must consume one production plan."""
-    sentences = [
+def _ten_word_sentences(count: int) -> list[str]:
+    return [
         f"Sentence {i} has exactly ten counted words for boundary testing."
-        for i in range(71)
+        for i in range(count)
     ]
+
+
+def _chunks_for(plan, text: str) -> list[str]:
+    return production_cleanup_chunks(
+        text,
+        target_words=plan.target_words,
+        limit_first_chunk=plan.limit_first_chunk,
+    )
+
+
+def test_production_plans_are_pinned():
+    """Owner decision (Nov 2026): only fine-tuned models use 300-word chunks."""
+    from whisperstream.cleanup_chunker import (
+        FINETUNED_CHUNK_PLAN,
+        PRODUCTION_FIRST_TARGET_WORDS,
+        STANDARD_CHUNK_PLAN,
+    )
+
+    assert (STANDARD_CHUNK_PLAN.target_words, STANDARD_CHUNK_PLAN.limit_first_chunk) == (120, True)
+    assert (FINETUNED_CHUNK_PLAN.target_words, FINETUNED_CHUNK_PLAN.limit_first_chunk) == (300, False)
+    assert PRODUCTION_FIRST_TARGET_WORDS == 60
+
+
+def test_standard_plan_pins_exact_live_boundaries():
+    """The evaluator and live dictation must consume one production plan."""
+    from whisperstream.cleanup_chunker import STANDARD_CHUNK_PLAN
+
+    sentences = _ten_word_sentences(30)
     text = " ".join(sentences)
 
-    chunks = production_cleanup_chunks(text)
+    chunks = _chunks_for(STANDARD_CHUNK_PLAN, text)
+
+    # 60-word first chunk, then full 120-word chunks.
+    assert [_wc(chunk) for chunk in chunks] == [60, 120, 120]
+    assert chunks == production_cleanup_chunks(text)  # defaults are the standard plan
+    assert " ".join(chunks).split() == text.split()
+
+
+def test_finetuned_plan_pins_exact_live_boundaries():
+    from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
+
+    sentences = _ten_word_sentences(71)
+    text = " ".join(sentences)
+
+    chunks = _chunks_for(FINETUNED_CHUNK_PLAN, text)
 
     # 300-word full-size chunks; a 110-word remainder clears the 100-word tail.
     assert [_wc(chunk) for chunk in chunks] == [300, 300, 110]
     assert chunks[0] == " ".join(sentences[:30])
-    assert chunks[1] == " ".join(sentences[30:60])
     assert chunks[2] == " ".join(sentences[60:])
     assert " ".join(chunks).split() == text.split()
 
 
-def test_production_plan_is_300_full_size_chunks():
-    """Owner decision (Nov 2026): the evaluated long-300-full plan."""
-    from whisperstream.cleanup_chunker import (
-        PRODUCTION_LIMIT_FIRST_CHUNK,
-        PRODUCTION_MIN_TAIL_WORDS,
-        PRODUCTION_TARGET_WORDS,
-    )
+def test_finetuned_tail_folds_below_one_third_of_target():
+    from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
 
-    assert PRODUCTION_TARGET_WORDS == 300
-    assert PRODUCTION_LIMIT_FIRST_CHUNK is False
-    assert PRODUCTION_MIN_TAIL_WORDS == 100
-
-
-def test_production_tail_folds_below_one_third_of_target():
-    sentences = [
-        f"Sentence {i} has exactly ten counted words for boundary testing."
-        for i in range(39)
-    ]
-    chunks = production_cleanup_chunks(" ".join(sentences))
+    chunks = _chunks_for(FINETUNED_CHUNK_PLAN, " ".join(_ten_word_sentences(39)))
     assert [_wc(chunk) for chunk in chunks] == [390]
 
 

@@ -13,6 +13,7 @@ No external dependency: a regex on ``.!?`` / newlines plus word-count accumulati
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import List, Optional
 
 # ============================================================================
@@ -28,16 +29,25 @@ from typing import List, Optional
 # of newlines. Keeps the punctuation attached to the sentence it ends.
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 
-# Production cleanup plan. Keep these values here, beside the sentence planner,
-# so live dictation and development evaluators cannot silently drift onto
-# different chunk boundaries. 300 full-size chunks are the evaluated
-# November 2026 plan (owner decision); round 03 shipped 120 with a 60-word
-# first chunk.
-PRODUCTION_TARGET_WORDS = 300
-PRODUCTION_LIMIT_FIRST_CHUNK = False
+@dataclass(frozen=True, slots=True)
+class ChunkPlan:
+    """Target chunk size plus whether the first chunk is capped short."""
+
+    target_words: int
+    limit_first_chunk: bool
+
+
+# Production cleanup plans. Keep these values here, beside the sentence
+# planner, so live dictation and development evaluators cannot silently drift
+# onto different chunk boundaries. The active model selects one through
+# enhancement_models.cleanup_chunk_plan until the user sets their own values.
+# Standard: round 03's plan, chosen from the GPU spike, for cloud and general
+# models. Fine-tuned: the evaluated November 2026 plan (owner decision) for
+# models trained on Whisperstream's cleanup task.
+STANDARD_CHUNK_PLAN = ChunkPlan(target_words=120, limit_first_chunk=True)
+FINETUNED_CHUNK_PLAN = ChunkPlan(target_words=300, limit_first_chunk=False)
 # Size of the optional shorter first chunk (enhancement_limit_first_chunk).
 PRODUCTION_FIRST_TARGET_WORDS = 60
-PRODUCTION_MIN_TAIL_WORDS = PRODUCTION_TARGET_WORDS // 3
 
 
 def _split_sentences(text: str) -> List[str]:
@@ -48,7 +58,7 @@ def _split_sentences(text: str) -> List[str]:
 def chunk_for_cleanup(
     text: str,
     *,
-    target_words: int = PRODUCTION_TARGET_WORDS,
+    target_words: int = STANDARD_CHUNK_PLAN.target_words,
     first_target_words: Optional[int] = None,
     min_tail_words: Optional[int] = None,
 ) -> List[str]:
@@ -74,7 +84,7 @@ def chunk_for_cleanup(
         return []
 
     first_target = first_target_words if first_target_words is not None else target_words
-    # Keep the one-third tail rule (300 -> 100) while scaling with a user's
+    # Keep the one-third tail rule (120 -> 40, 300 -> 100) while scaling with a user's
     # target. A fixed 40-word tail would otherwise swallow an entire extra
     # chunk when the configured target is small.
     tail_target = (
@@ -111,8 +121,8 @@ def chunk_for_cleanup(
 def production_cleanup_chunks(
     text: str,
     *,
-    target_words: int = PRODUCTION_TARGET_WORDS,
-    limit_first_chunk: bool = PRODUCTION_LIMIT_FIRST_CHUNK,
+    target_words: int = STANDARD_CHUNK_PLAN.target_words,
+    limit_first_chunk: bool = STANDARD_CHUNK_PLAN.limit_first_chunk,
 ) -> List[str]:
     """Return the configured sentence-aligned plan used by live cleanup.
 

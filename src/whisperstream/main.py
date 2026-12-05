@@ -45,10 +45,10 @@ from .chunking import (
     supports_timed_chunks,
 )
 from .cleanup_chunker import (
-    PRODUCTION_LIMIT_FIRST_CHUNK as _CHUNK_LIMIT_FIRST,
-    PRODUCTION_TARGET_WORDS as _CHUNK_TARGET_WORDS,
+    STANDARD_CHUNK_PLAN as _STANDARD_CHUNK_PLAN,
     production_cleanup_chunks,
 )
+from .enhancement_models import cleanup_chunk_plan
 from .capture_contract import (
     CaptureCompletionStatus,
     CaptureFailure,
@@ -197,9 +197,9 @@ def _experimental_enabled() -> bool:
     return os.environ.get("WHISPERSTREAM_EXPERIMENTAL", "").strip() == "1"
 
 
-# Compatibility alias for tests and callers that need the default activation
-# point. The live pipeline reads enhancement_words_per_chunk from config.
-_CHUNK_THRESHOLD_WORDS = _CHUNK_TARGET_WORDS
+# Compatibility alias for tests and callers that need the standard activation
+# point. The live pipeline resolves the active plan through cleanup_chunk_plan.
+_CHUNK_THRESHOLD_WORDS = _STANDARD_CHUNK_PLAN.target_words
 
 _DICTATION_STATE_VERSION = 1
 _DICTATION_PHASES = frozenset({"recording", "processing", "idle"})
@@ -260,8 +260,8 @@ async def run_transcript_evaluation(
     *,
     mode: str,
     profile_id: str | None,
-    target_words: int = _CHUNK_TARGET_WORDS,
-    limit_first_chunk: bool = _CHUNK_LIMIT_FIRST,
+    target_words: int = _STANDARD_CHUNK_PLAN.target_words,
+    limit_first_chunk: bool = _STANDARD_CHUNK_PLAN.limit_first_chunk,
 ) -> tuple[str, int]:
     """Run one saved-transcript evaluation without app pipeline side effects.
 
@@ -4527,9 +4527,7 @@ class WhisperstreamApp:
             and not compose_owned
             and self.config.enhancement_chunked_cleanup
             and enhancement_will_run
-            and len(text.split()) > getattr(
-                self.config, "enhancement_words_per_chunk", _CHUNK_TARGET_WORDS
-            )
+            and len(text.split()) > cleanup_chunk_plan(self.config).target_words
         ):
             with self._normal_evaluation_scope() as evaluation_acquired:
                 if evaluation_acquired:
@@ -4751,14 +4749,11 @@ class WhisperstreamApp:
         )
         if profile_snapshot is None:
             return DeliveryOutcome.blocked()
+        plan = cleanup_chunk_plan(self.config)
         chunks = production_cleanup_chunks(
             text,
-            target_words=getattr(
-                self.config, "enhancement_words_per_chunk", _CHUNK_TARGET_WORDS
-            ),
-            limit_first_chunk=getattr(
-                self.config, "enhancement_limit_first_chunk", _CHUNK_LIMIT_FIRST
-            ),
+            target_words=plan.target_words,
+            limit_first_chunk=plan.limit_first_chunk,
         )
         self.logger.info(
             "chunked cleanup start chunks=%d words_in=%d", len(chunks), len(text.split())

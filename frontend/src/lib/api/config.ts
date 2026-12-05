@@ -248,10 +248,14 @@ export interface AppConfig {
   /** When true (default), long transcripts are cleaned in chunks so text
    *  appears progressively instead of after one blocking call. Advanced toggle. */
   enhancement_chunked_cleanup?: boolean;
-  /** Word target and chunking activation threshold. Defaults to 300. */
+  /** Effective word target and chunking activation threshold. Follows the
+   *  active cleanup model (fine-tuned 300, others 120) unless user-set. */
   enhancement_words_per_chunk?: number;
-  /** When true, the first cleanup chunk targets at most 60 words. Defaults to false. */
+  /** Effective first-chunk cap (60 words). Follows the active model unless user-set. */
   enhancement_limit_first_chunk?: boolean;
+  /** True once the user set the chunk values; they then apply to every model.
+   *  Saving either value sets it server-side; send false to follow the model again. */
+  enhancement_chunk_plan_custom?: boolean;
   /** Master save switch for the Transcripts history. When false, completed
    *  dictations and imports are not persisted. Defaults to false on Mac, true on Windows. */
   history_enabled: boolean;
