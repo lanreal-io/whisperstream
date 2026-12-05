@@ -449,6 +449,70 @@ describe("ProfileEditorModal — fixed-prompt model (Stream-1 Mini)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Notes purpose (Meeting settings' Edit). The drafting prompt is fixed; the
+// profile text is only style, so nothing may present it as a prompt.
+// ---------------------------------------------------------------------------
+
+describe("ProfileEditorModal - notes purpose", () => {
+  const MEETING_PROFILE: Profile = {
+    id: "meeting",
+    name: "Meeting notes",
+    prompt: "Write clear, neutral meeting notes.",
+  };
+
+  it("shows the text as editable notes style, with no prompt, template, mode or tester", async () => {
+    const api = await import("../../lib/api/enhancement");
+    const getBuiltinPrompt = vi.mocked(api.getBuiltinPrompt);
+    getBuiltinPrompt.mockClear();
+    const onPromptChange = vi.fn();
+    render(
+      <ProfileEditorModal
+        {...makeProps({ purpose: "notes", profile: MEETING_PROFILE, onPromptChange })}
+      />,
+    );
+    expect(screen.getByText("Notes style")).toBeInTheDocument();
+    expect(screen.queryByText(/prompt/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Template" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cleanup mode" })).toBeNull();
+    expect(screen.queryByTestId("prompt-tester")).toBeNull();
+    expect(
+      screen.getByText("Changes how notes are worded. Their sections and format stay fixed."),
+    ).toBeInTheDocument();
+
+    const field = screen.getByLabelText("Meeting notes notes style");
+    expect(field).toHaveValue("Write clear, neutral meeting notes.");
+    fireEvent.change(field, { target: { value: "Short points." } });
+    expect(onPromptChange).toHaveBeenCalledWith("Short points.");
+    expect(getBuiltinPrompt).not.toHaveBeenCalled();
+  });
+
+  it("stays editable under a fixed-prompt dictation model, which never drafts notes", () => {
+    render(
+      <ProfileEditorModal
+        {...makeProps({ purpose: "notes", profile: MEETING_PROFILE, promptFixedByModel: true, trainedModesByModel: ["chat", "email"] })}
+      />,
+    );
+    expect(screen.getByLabelText("Meeting notes notes style").tagName).toBe("TEXTAREA");
+    expect(screen.queryByText(/uses its own built-in prompts/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change model" })).toBeNull();
+  });
+
+  it("tells a custom profile that its dictation uses the same text", () => {
+    render(<ProfileEditorModal {...makeProps({ purpose: "notes" })} />);
+    expect(
+      screen.getByText(/Dictation in this profile also uses this text as its cleanup prompt\./),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the dictation presentation by default", () => {
+    render(<ProfileEditorModal {...makeProps({ profile: { ...MEETING_PROFILE } })} />);
+    expect(screen.getByText("Cleanup prompt")).toBeInTheDocument();
+    expect(screen.queryByText("Notes style")).toBeNull();
+    expect(screen.getByTestId("prompt-tester")).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Hotkey card (issue 14)
 // ---------------------------------------------------------------------------
 

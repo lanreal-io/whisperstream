@@ -433,26 +433,31 @@ def delete_data_key(
             raise
 
 
-def encrypt(data_key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+def encrypt(
+    data_key: bytes, plaintext: bytes, aad: bytes | None = None
+) -> tuple[bytes, bytes]:
     """Encrypt *plaintext* under *data_key* with AES-256-GCM.
 
     Generates a fresh 12-byte nonce via ``os.urandom(12)`` for every call (a
-    unique nonce per encryption is mandatory for GCM). Returns
-    ``(nonce, ciphertext)``.
+    unique nonce per encryption is mandatory for GCM). ``aad`` binds the
+    ciphertext to context (for example a meeting id and file label) without
+    encrypting it. Returns ``(nonce, ciphertext)``.
     """
     nonce = os.urandom(_NONCE_BYTES)
-    ciphertext = AESGCM(data_key).encrypt(nonce, plaintext, None)
+    ciphertext = AESGCM(data_key).encrypt(nonce, plaintext, aad)
     return nonce, ciphertext
 
 
-def decrypt(data_key: bytes, nonce: bytes, ciphertext: bytes) -> bytes | None:
+def decrypt(
+    data_key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes | None = None
+) -> bytes | None:
     """Decrypt *ciphertext* under *data_key* and *nonce*.
 
     Returns the plaintext bytes, or ``None`` on an ``InvalidTag`` (tampering /
     wrong key) or any other failure. Never raises to the caller.
     """
     try:
-        return AESGCM(data_key).decrypt(nonce, ciphertext, None)
+        return AESGCM(data_key).decrypt(nonce, ciphertext, aad)
     except Exception:
         # InvalidTag (tamper / wrong key), bad nonce length, etc. No detail is
         # logged: nonce/ciphertext are sensitive material.

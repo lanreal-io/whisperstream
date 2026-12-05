@@ -42,7 +42,7 @@ def _clear_memory_cache():
 def test_bundled_manifest_is_exact_locked_catalog():
     catalog = manifest.load_bundled_manifest()
     assert [[row["id"] for row in catalog[p]] for p in manifest.PROVIDERS] == [
-        ["gemini-3.5-flash-lite", "gemini-3.7-flash"],
+        ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
         ["gpt-5.6-luna", "gpt-5.6-terra"],
         ["claude-haiku-4-5-20251001", "claude-sonnet-5"],
     ]
@@ -122,3 +122,34 @@ def test_lockdown_rejects_catalog_before_network(monkeypatch, tmp_path):
     assert response.status_code == 403
     assert response.json()["error_code"] == "lockdown_provider_unavailable"
     fetch.assert_not_awaited()
+
+
+def test_notes_recommendation_is_optional_and_at_most_one_per_provider():
+    document = _document()
+    parsed = manifest.validate_manifest(document, app_version="1.0.0")
+    assert all(manifest.notes_recommended_row(parsed, p) is None for p in manifest.PROVIDERS)
+
+    document["providers"]["gemini"][1]["notes_recommended"] = True
+    parsed = manifest.validate_manifest(document, app_version="1.0.0")
+    assert manifest.notes_recommended_row(parsed, "gemini") == {
+        "id": "gemini-flash", "label": "Gemini Flash", "notes_recommended": True,
+    }
+    # The dictation recommendation is untouched by the notes flag.
+    assert parsed["gemini"][0]["recommended"] is True and "notes_recommended" not in parsed["gemini"][0]
+
+    document["providers"]["gemini"][0]["notes_recommended"] = True
+    with pytest.raises(manifest.ManifestValidationError):
+        manifest.validate_manifest(document, app_version="1.0.0")
+
+    document["providers"]["gemini"][0]["notes_recommended"] = "yes"
+    with pytest.raises(manifest.ManifestValidationError):
+        manifest.validate_manifest(document, app_version="1.0.0")
+
+
+def test_bundled_catalog_recommends_gemini_4_hydrogen_for_notes_only():
+    # Owner pick 2026-11-13 (tuning phase 2): Hydrogen for notes; dictation's
+    # recommendation is unchanged and no other provider recommends a notes model.
+    catalog = manifest.load_bundled_manifest(app_version="2.0.0")
+    assert manifest.notes_recommended_row(catalog, "gemini")["id"] == "gemini-4-hydrogen"
+    assert [r["id"] for r in catalog["gemini"] if r.get("recommended")] == ["gemini-3.5-flash-lite"]
+    assert all(manifest.notes_recommended_row(catalog, p) is None for p in manifest.PROVIDERS if p != "gemini")

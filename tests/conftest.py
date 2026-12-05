@@ -34,6 +34,20 @@ def _isolate_acceptance_session(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_platform_diarizer_engines(monkeypatch):
+    """Meeting tests use fake diarizers, never a runtime staged in the checkout.
+
+    Platform adapters (Nemotron 3 via NeMo-Speech.cpp) register themselves when
+    their runtime is found, which a developer checkout often has. Tests that
+    need an engine register it explicitly.
+    """
+    from whisperstream.meetings import diarizer_registry
+
+    monkeypatch.setattr(diarizer_registry, "_platform_loaded", True)
+    monkeypatch.setattr(diarizer_registry, "_engines", {})
+
+
+@pytest.fixture(autouse=True)
 def _isolate_agent_plugin_variant(monkeypatch):
     """Plugin fixtures default to production grammar even from a dev terminal.
 
@@ -95,6 +109,8 @@ _BACKGROUND_OWNERS = (
     ("whisperstream.speech.controller", "SpeechController", None, lambda owner, _: owner.shutdown(timeout=0.2)),
     ("whisperstream.background_work", "DeadlineScheduler", None, lambda owner, _: owner.close()),
     ("whisperstream.keyboard_shortcuts", "WindowsShortcutAdapter", lambda owner: owner._queue, _close_shortcut_adapter),
+    ("whisperstream.meetings.controller", "MeetingController", None, lambda owner, _: owner.shutdown()),
+    ("whisperstream.meetings.notes_service", "MeetingNotesService", None, lambda owner, _: owner.shutdown()),
 )
 _owned_by_test: list | None = None
 _broader_fixture_depth = 0

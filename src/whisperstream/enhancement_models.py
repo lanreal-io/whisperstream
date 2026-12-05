@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
+
+if TYPE_CHECKING:
+    from .cleanup_chunker import ChunkPlan
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +183,60 @@ def resolve_local_model_path(
     if entry is None:
         return None
     return _resolve_local_model_entry_path(entry)
+
+
+def chunk_plan_for_model(entry: Mapping[str, object] | None) -> "ChunkPlan":
+    """Return the default cleanup chunk plan for one catalog row.
+
+    Rows trained on Whisperstream's cleanup task (non-empty ``trained_modes``)
+    use the fine-tuned plan their evaluation validated. Every other model,
+    including unknown IDs, keeps the standard plan.
+    """
+    from .cleanup_chunker import FINETUNED_CHUNK_PLAN, STANDARD_CHUNK_PLAN
+
+    if entry is not None and entry.get("trained_modes"):
+        return FINETUNED_CHUNK_PLAN
+    return STANDARD_CHUNK_PLAN
+
+
+def default_cleanup_chunk_plan(config: object) -> "ChunkPlan":
+    """Return the chunk plan the config's effective cleanup model defaults to.
+
+    Uses the dispatch provider (Lockdown forces Local), so the plan always
+    follows the model that will actually clean the text. Cloud, Ollama and
+    Custom providers use the standard plan.
+    """
+    from .cleanup_chunker import STANDARD_CHUNK_PLAN
+
+    effective_provider = getattr(config, "effective_provider", None)
+    provider = (
+        effective_provider()
+        if callable(effective_provider)
+        else getattr(config, "enhancement_provider", "")
+    )
+    if str(provider or "").lower() != "local":
+        return STANDARD_CHUNK_PLAN
+    model_id = getattr(config, "enhancement_local_model", "")
+    return chunk_plan_for_model(
+        get_local_model(model_id) if isinstance(model_id, str) else None
+    )
+
+
+def cleanup_chunk_plan(config: object) -> "ChunkPlan":
+    """Return the cleanup chunk plan to apply for *config*.
+
+    Values the user set (``enhancement_chunk_plan_custom``) apply to every
+    model. Otherwise the plan follows the effective model's default and the
+    stored words/limit fields are ignored.
+    """
+    from .cleanup_chunker import ChunkPlan
+
+    if getattr(config, "enhancement_chunk_plan_custom", False) is True:
+        return ChunkPlan(
+            target_words=int(config.enhancement_words_per_chunk),
+            limit_first_chunk=bool(config.enhancement_limit_first_chunk),
+        )
+    return default_cleanup_chunk_plan(config)
 
 
 def _resolve_local_model_entry_path(entry: Mapping[str, object]) -> Path | None:

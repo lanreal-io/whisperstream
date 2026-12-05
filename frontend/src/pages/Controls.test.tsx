@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "../lib/api/config";
 import { Controls } from "./Controls";
@@ -195,5 +195,45 @@ describe("Input Style compatibility copy", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/RDP|Citrix/)).toBeNull();
+  });
+});
+
+describe("meeting shortcut row", () => {
+  it("is hidden where meetings aren't available", () => {
+    renderControls(makeConfig());
+    expect(screen.queryByText("Start or End a Meeting")).toBeNull();
+  });
+
+  it("edits meeting_shortcut through the meeting capture target", () => {
+    const send = vi.fn(() => true);
+    render(
+      <Controls
+        config={makeConfig({ meeting_shortcut: "" })}
+        onConfigChange={vi.fn()}
+        send={send}
+        subscribe={() => () => {}}
+        connected
+        onShowStatus={() => {}}
+        meetingsAvailable
+      />,
+    );
+    const row = screen.getByText("Start or End a Meeting").closest("div.justify-between") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: /Not set/ }));
+    expect(send).toHaveBeenCalledWith({ type: "shortcut.capture.start", target: "meeting" });
+  });
+
+  it("flags a key another shortcut already uses", () => {
+    render(
+      <Controls
+        config={makeConfig({ meeting_shortcut: "right shift" })}
+        onConfigChange={vi.fn()}
+        send={() => true}
+        subscribe={() => () => {}}
+        connected
+        onShowStatus={() => {}}
+        meetingsAvailable
+      />,
+    );
+    expect(screen.getAllByText("This key is already used by another shortcut.").length).toBeGreaterThan(0);
   });
 });

@@ -109,6 +109,10 @@ const LockGlyph = () => (
   </svg>
 );
 
+/** The bundled Meeting notes profile. Dictation routed to it keeps raw text,
+ *  so its text is only ever notes style (config_profiles.MEETING_PROFILE_ID). */
+const MEETING_PROFILE_ID = "meeting";
+
 export type RoutedTarget =
   | { kind: "app"; processName: string; label: string; icon: string | null }
   | { kind: "site"; domain: string; label: string; icon: string | null };
@@ -361,6 +365,7 @@ export function ProfileEditorModal({
   open,
   profile,
   mode = "existing",
+  purpose = "dictation",
   isDefault,
   isBuiltin,
   promptFixedByModel = false,
@@ -399,6 +404,11 @@ export function ProfileEditorModal({
   profile: Profile | null;
   /** "draft" defers persistence until Create; "existing" autosaves + Done. */
   mode?: "draft" | "existing";
+  /** Where the editor was opened. "notes" (Meeting settings) presents the
+   *  profile's prompt as the notes style text the drafter appends to its fixed
+   *  prompt: always editable (notes never run on a fixed-prompt model), with no
+   *  Template, cleanup mode or Try it, which all concern dictation cleanup. */
+  purpose?: "dictation" | "notes";
   isDefault: boolean;
   isBuiltin: boolean;
   /** True when the active enhancement model owns a fixed, trained cleanup
@@ -474,6 +484,7 @@ export function ProfileEditorModal({
   reducedMotion: boolean;
 }) {
   const isDraft = mode === "draft";
+  const forNotes = purpose === "notes";
   const [nameDraft, setNameDraft] = useState(profile?.name ?? "");
   const [promptDraft, setPromptDraft] = useState(profile?.prompt ?? "");
   const [signatureDraft, setSignatureDraft] = useState(profile?.signature ?? "");
@@ -557,6 +568,7 @@ export function ProfileEditorModal({
   const effectiveMode: CleanupMode = isBuiltin ? builtinMode : customMode;
   const effectiveModeSupported = trainedModesByModel.includes(effectiveMode);
   const fixedGuidanceId = `profile-fixed-prompt-guidance-${profile.id}`;
+  const notesGuidanceId = `profile-notes-style-guidance-${profile.id}`;
   const builtinModeSupported = trainedModesByModel.includes(builtinMode);
 
   const commitName = () => {
@@ -776,9 +788,12 @@ export function ProfileEditorModal({
           }}
         >
           <div className="flex items-center justify-between gap-3 mb-2">
-            <span className="text-[13px] text-slate font-medium">Cleanup prompt</span>
-            {/* Fixed-prompt models keep the Chat/Email mode choice. */}
-            {promptFixedByModel ? (
+            <span className="text-[13px] text-slate font-medium">
+              {forNotes ? "Notes style" : "Cleanup prompt"}
+            </span>
+            {/* Fixed-prompt models keep the Chat/Email mode choice. Notes take
+                no mode or template: their drafting prompt is fixed. */}
+            {forNotes ? null : promptFixedByModel ? (
               isBuiltin ? (
                 builtinModeSupported ? (
                   <Dropdown<string>
@@ -824,7 +839,34 @@ export function ProfileEditorModal({
               />
             )}
           </div>
-          {promptFixedByModel ? (
+          {forNotes ? (
+            <>
+              <textarea
+                value={promptDraft}
+                onChange={(e) => setPrompt(e.target.value)}
+                onBlur={() => onPromptChange(promptDraft)}
+                rows={4}
+                aria-label={`${profile.name} notes style`}
+                aria-describedby={notesGuidanceId}
+                placeholder="Optional. For example: Keep each point to one line."
+                className="w-full rounded-xl px-3.5 py-2.5 text-[12px] leading-relaxed font-body text-slate placeholder:text-steel/40 outline-none resize-none transition-all duration-200"
+                style={insetStyle}
+              />
+              <p
+                id={notesGuidanceId}
+                className="mt-2.5 flex items-start gap-1.5 text-[12px] leading-relaxed text-steel"
+              >
+                <span className="mt-[3px] shrink-0 opacity-70">
+                  <LockGlyph />
+                </span>
+                <span>
+                  Changes how notes are worded. Their sections and format stay fixed.
+                  {profile.id !== MEETING_PROFILE_ID &&
+                    " Dictation in this profile also uses this text as its cleanup prompt."}
+                </span>
+              </p>
+            </>
+          ) : promptFixedByModel ? (
             !effectiveModeSupported ? (
               // The profile's mode has no trained prompt on this model: its
               // dictation is inserted without cleanup.
@@ -1005,7 +1047,7 @@ export function ProfileEditorModal({
 
         {/* Try it (issue 12b) — lighter inline tester. Runs the CURRENT prompt.
             Hidden when a fixed-prompt model cannot clean this profile's mode. */}
-        {!(promptFixedByModel && !effectiveModeSupported) && <div className="mt-3">
+        {!forNotes && !(promptFixedByModel && !effectiveModeSupported) && <div className="mt-3">
           <PromptTester
             key={`tester-${profile.id}`}
             systemPrompt={promptDraft}

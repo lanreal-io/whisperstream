@@ -300,6 +300,10 @@ def _nuitka_argv(version: str, numeric: str, experimental: bool = False) -> list
         "--include-module=whisperstream.windows_protected_secret",
         "--include-module=whisperstream.stt_worker_speech_gate",
         "--include-module=whisperstream.speech_gate",
+        # Meeting diarizer engines register from their own modules
+        # (diarizer_registry), and the live stream worker is chosen by backend.
+        "--include-module=whisperstream.meetings.diarizer_nemotron_windows",
+        "--include-module=whisperstream.stt_worker_diarize_stream",
         "--include-module=whisperstream.windows_permission_status",
         "--include-module=whisperstream.windows_protected_storage_probe",
         "--include-module=whisperstream.permission_actions",
@@ -339,6 +343,13 @@ def _nuitka_argv(version: str, numeric: str, experimental: bool = False) -> list
         "--include-package-data=onnxruntime",
         "--include-package-data=_sounddevice_data",
         "--include-package-data=pygame",
+        # Meeting echo cancellation: livekit loads its native FFI library
+        # through importlib.resources. Nuitka skips DLLs in package data unless
+        # named explicitly (verified with a standalone probe compile).
+        "--include-package=livekit",
+        "--include-package-data=livekit",
+        "--include-package-data=livekit.rtc.resources:livekit_ffi.dll",
+        "--nofollow-import-to=livekit.rtc.jupyter",
         "--include-data-files=src/whisperstream/assets/*.wav=whisperstream/assets/",
         "--include-data-files=src/whisperstream/assets/*.ico=whisperstream/assets/",
         "--include-data-files=src/whisperstream/assets/silero_vad.onnx=whisperstream/assets/silero_vad.onnx",
@@ -522,6 +533,13 @@ def _step_stage_llama(total: int) -> Path:
         )
         sys.exit(1)
     print(f"Staged llama-server sidecar ({_size_str(staged)})")
+    # NeMo-Speech.cpp (meeting speaker labels) stages into its own folder; its
+    # files are bundle resources, so the signing step covers them.
+    import fetch_nemo_speech
+    nemo = fetch_nemo_speech.stage_nemo_speech() / "nemo-speech.exe"
+    if not nemo.is_file():
+        print("ERROR: nemo-speech.exe was not staged by fetch_nemo_speech.py", file=sys.stderr)
+        sys.exit(1)
     return staged
 
 
@@ -1120,6 +1138,8 @@ def _assemble_portable_folder(release_exe: Path) -> None:
     for filename in (*_PORTABLE_LLAMA_DLLS, *_PORTABLE_LLAMA_NOTICES):
         binaries_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(binaries_source / filename, binaries_dir / filename)
+    # NeMo-Speech.cpp keeps its own folder (its ggml DLLs differ from llama-server's).
+    shutil.copytree(binaries_source / "nemo-speech", binaries_dir / "nemo-speech")
 
     # Keep the longstanding human-readable root copies while also mirroring
     # Tauri's resources/ layout used by the frozen engine at runtime.

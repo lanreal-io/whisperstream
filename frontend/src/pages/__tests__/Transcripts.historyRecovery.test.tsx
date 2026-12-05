@@ -201,6 +201,34 @@ describe("Transcripts for existing users without a recovery key", () => {
     /></ExperimentalProvider>);
     expect(await screen.findByRole("heading", { name: "Save your recovery key" })).toBeInTheDocument();
   });
+
+  it("reports when the requested setup finishes, so Meetings can take the user back", async () => {
+    const onClosed = vi.fn();
+    render(<ExperimentalProvider enabled={false}><Transcripts
+      config={{ history_enabled: true, save_audio: true, transcript_retention_days: 7, lockdown_mode: false } as AppConfig}
+      capabilities={{ platform: "Darwin" } as DailyUseCapabilityReport}
+      lockStatus={{ locked: false, enabled: false, hasEnvelope: false } as never}
+      onConfigChange={vi.fn()} subscribe={() => () => {}} recoverySetupRequest={1}
+      onRecoverySetupClosed={onClosed}
+    /></ExperimentalProvider>);
+    await finishRequiredSetup();
+    await waitFor(() => expect(onClosed).toHaveBeenCalledWith(true));
+  });
+
+  it("reports a cancelled setup as not finished", async () => {
+    const onClosed = vi.fn();
+    render(<ExperimentalProvider enabled={false}><Transcripts
+      config={{ history_enabled: true, save_audio: true, transcript_retention_days: 7, lockdown_mode: false } as AppConfig}
+      capabilities={{ platform: "Darwin" } as DailyUseCapabilityReport}
+      lockStatus={{ locked: false, enabled: false, hasEnvelope: false } as never}
+      onConfigChange={vi.fn()} subscribe={() => () => {}} recoverySetupRequest={1}
+      onRecoverySetupClosed={onClosed}
+    /></ExperimentalProvider>);
+    await screen.findByRole("heading", { name: "Save your recovery key" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel setup" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalledWith(false));
+    expect(onClosed).not.toHaveBeenCalledWith(true);
+  });
 });
 
 describe("Recovery settings link", () => {

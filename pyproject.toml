@@ -35,6 +35,7 @@ dependencies = [
     "cryptography>=49.0.0",
     "metaphone==0.6",
     "rapidfuzz>=3.14.0,<4",
+    "livekit==1.1.21",
 ]
 
 [project.optional-dependencies]

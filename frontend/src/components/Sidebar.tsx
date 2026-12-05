@@ -3,7 +3,7 @@ import logoUrl from "../assets/logo.png";
 import { EnhancementIcon } from "./EnhancementIcon";
 import { usesNativeWindowControls } from "../lib/windowChrome";
 
-export type TabId = "home" | "audio" | "controls" | "dictionary" | "transcripts" | "enhancement" | "agents" | "about" | "ui-test";
+export type TabId = "home" | "audio" | "controls" | "dictionary" | "transcripts" | "meetings" | "enhancement" | "agents" | "about" | "ui-test";
 
 function HomeIcon({ className }: { className?: string }) {
   return (
@@ -60,6 +60,17 @@ function TranscriptsIcon({ className }: { className?: string }) {
   );
 }
 
+function MeetingsIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="5.5" cy="5.5" r="2.25" />
+      <path d="M1.75 13c.4-2.2 1.9-3.5 3.75-3.5S8.85 10.8 9.25 13" />
+      <circle cx="11" cy="5" r="1.9" />
+      <path d="M10.2 9.2c.3-.1.5-.1.8-.1 1.6 0 2.9 1.2 3.25 3.4" />
+    </svg>
+  );
+}
+
 function AboutIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -93,6 +104,7 @@ const tabs: { id: TabId; label: string; icon: (p: { className?: string }) => Rea
   { id: "controls", label: "Controls", icon: ShortcutsIcon },
   { id: "dictionary", label: "Dictionary", icon: DictionaryIcon },
   { id: "transcripts", label: "Transcripts", icon: TranscriptsIcon },
+  { id: "meetings", label: "Meetings", icon: MeetingsIcon },
   { id: "enhancement", label: "Enhancement", icon: EnhancementIcon },
   { id: "agents", label: "Agents", icon: AgentsIcon },
   { id: "about", label: "About", icon: AboutIcon },
@@ -106,9 +118,13 @@ interface SidebarProps {
   devEnabled?: boolean;
   /** Gold attention dot on a tab, with its reason as the accessible label. */
   attention?: Partial<Record<TabId, string>>;
+  /** Tabs not offered on this platform or build (Meetings when unavailable). */
+  hiddenTabs?: TabId[];
+  /** Rose recording dot on a tab (Meetings while a meeting records). */
+  recordingTab?: TabId | null;
 }
 
-export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, attention }: SidebarProps) {
+export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, attention, hiddenTabs, recordingTab }: SidebarProps) {
   const nativeWindowControls = usesNativeWindowControls();
   return (
     <div className="w-[228px] h-full shrink-0 flex flex-col select-none overflow-hidden backdrop-blur-xl border-r"
@@ -139,14 +155,20 @@ export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, at
       <nav className="flex-1 flex flex-col gap-0.5 px-2.5">
         {tabs.filter(t => {
           if (t.id === "ui-test") return devEnabled;
-          return true;
+          return !hiddenTabs?.includes(t.id);
         }).map(({ id, label, icon: Icon }) => {
           const isActive = activeTab === id;
           return (
             <button
               key={id}
               onClick={() => onTabChange(id)}
-              aria-describedby={attention?.[id] ? `sidebar-attention-${id}` : undefined}
+              aria-describedby={
+                attention?.[id]
+                  ? `sidebar-attention-${id}`
+                  : recordingTab === id
+                    ? `sidebar-recording-${id}`
+                    : undefined
+              }
               className="relative flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13px] font-medium text-left transition-colors duration-200 cursor-pointer group"
             >
               {isActive && (
@@ -180,6 +202,19 @@ export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, at
                   className="relative z-10 ml-auto w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ background: "var(--color-gold)" }}
                 />
+              )}
+              {recordingTab === id && !attention?.[id] && (
+                <>
+                  <span id={`sidebar-recording-${id}`} className="sr-only">Meeting recording</span>
+                  <span
+                    aria-hidden
+                    className="relative z-10 ml-auto w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{
+                      background: "var(--color-rose)",
+                      boxShadow: "0 0 0 3px color-mix(in srgb, var(--color-rose) 22%, transparent)",
+                    }}
+                  />
+                </>
               )}
               {attention?.[id] && (
                 <>

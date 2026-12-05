@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Whisperstream uses the microphone only while you dictate. Your speech is transcribed on this Mac, and the audio never leaves it.</string>
+  <string>Whisperstream uses the microphone only while you dictate or record a meeting. Your speech is transcribed on this Mac, and the audio never leaves it.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Whisperstream records computer audio only during a meeting you start, so it can transcribe the other people on a call. The audio stays on this Mac.</string>
 </dict>
 </plist>

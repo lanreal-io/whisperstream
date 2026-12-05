@@ -34,6 +34,8 @@ LOOPBACK_CLIENTS = {
     "gpu_benchmark.py",
     "llama_server.py",
     "speech/summarizer.py",
+    # Meeting notes drafting on Local: endpoint normalized with local_only=True.
+    "meetings/notes_drafter.py",
 }
 NO_REQUEST_CLIENTS = {
     # Imported for exception/type compatibility; contains no httpx call.
@@ -60,11 +62,16 @@ BROWSER_HANDOFF_MODULES = {
     "pages/About.tsx",
     # Review prompt's fixed GitHub star/issue handoffs, Lockdown-gated.
     "pages/ReviewPopup.tsx",
+    # Meetings opens the OS Sound settings (ms-settings:sound): a local
+    # operating-system handoff with no network destination.
+    "pages/Meetings.tsx",
 }
 EXTERNAL_LINK_MODULES = {
     # target=_blank links handed to the WebView/browser integration.
     "components/PrivacyModal.tsx",
     "pages/Enhancement.tsx",
+    # Meetings' Connect Gemini dialog: the fixed "get a free key" page.
+    "pages/meetings/MeetingDialogs.tsx",
 }
 LOCAL_DOCUMENT_LINK_MODULES = {
     # Bundled document downloads, not remote browser destinations.

@@ -319,8 +319,18 @@ class TestConfigValidation(unittest.TestCase):
 
         self.assertEqual(conf.enhancement_timeout_seconds, 5.0)
         self.assertTrue(conf.enhancement_chunked_cleanup)
+        # Stored user values start on the standard plan; while automatic they
+        # are ignored and the active model's default applies.
         self.assertEqual(conf.enhancement_words_per_chunk, 120)
         self.assertTrue(conf.enhancement_limit_first_chunk)
+        self.assertFalse(conf.enhancement_chunk_plan_custom)
+
+    def test_chunk_plan_custom_validation(self):
+        for value in (1, "true", None):
+            with self.subTest(value=value):
+                conf = WhisperstreamConfig(enhancement_chunk_plan_custom=value)
+                with self.assertRaisesRegex(ValueError, "enhancement_chunk_plan_custom"):
+                    conf.validate()
 
     def test_enhancement_timeout_and_chunk_fields_roundtrip(self):
         conf = WhisperstreamConfig(
@@ -328,9 +338,11 @@ class TestConfigValidation(unittest.TestCase):
             enhancement_chunked_cleanup=False,
             enhancement_words_per_chunk=240,
             enhancement_limit_first_chunk=False,
+            enhancement_chunk_plan_custom=True,
         )
 
         loaded = WhisperstreamConfig.from_dict(conf.to_dict())
+        self.assertTrue(loaded.enhancement_chunk_plan_custom)
 
         self.assertEqual(loaded.enhancement_timeout_seconds, 45)
         self.assertFalse(loaded.enhancement_chunked_cleanup)
@@ -2223,6 +2235,87 @@ icon = ["chat"]
 
         self.assertEqual(conf.claude_view_shortcut, "")
 
+    def test_meeting_shortcut_defaults_unset_and_normalizes(self):
+        self.assertEqual(WhisperstreamConfig().meeting_shortcut, "")
+        self.assertEqual(WhisperstreamConfig.from_dict({}).meeting_shortcut, "")
+        self.assertEqual(
+            WhisperstreamConfig.from_dict(
+                {"meeting_shortcut": "CTRL+ALT+M"}
+            ).meeting_shortcut,
+            "ctrl+alt+m",
+        )
+
+    def test_meeting_shortcut_clears_on_any_action_conflict(self):
+        for field in (
+            "push_to_talk_shortcut", "toggle_shortcut", "paste_last_shortcut",
+            "paste_last_original_shortcut", "claude_view_shortcut",
+        ):
+            conf = WhisperstreamConfig(meeting_shortcut="CTRL+ALT+M", **{field: "ctrl+alt+m"})
+            conf.validate()
+            self.assertEqual(conf.meeting_shortcut, "", field)
+            self.assertEqual(getattr(conf, field), "ctrl+alt+m", field)
+
+    def test_meeting_shortcut_clears_on_profile_conflict_and_reserves_profiles(self):
+        conf = WhisperstreamConfig(
+            meeting_shortcut="ctrl+alt+m",
+            profile_hotkeys={"profile-1": "CTRL+ALT+M"},
+        )
+        conf.validate()
+        self.assertEqual(conf.meeting_shortcut, "")
+
+        kept = WhisperstreamConfig(meeting_shortcut="ctrl+alt+m")
+        kept.validate()
+        self.assertEqual(kept.meeting_shortcut, "ctrl+alt+m")
+
+    def test_meeting_shortcut_must_be_a_string(self):
+        with self.assertRaises(ValueError):
+            WhisperstreamConfig(meeting_shortcut=5).validate()
+
+    # --- Meeting notes model ---
+
+    def test_meeting_notes_model_defaults_to_following_enhancement(self):
+        for conf in (WhisperstreamConfig(), WhisperstreamConfig.from_dict({})):
+            self.assertEqual((conf.meeting_notes_provider, conf.meeting_notes_model), ("", ""))
+        # An existing config keeps its dictation selection and gains no notes model.
+        existing = WhisperstreamConfig.from_dict(
+            {"enhancement_provider": "gemini", "enhancement_gemini_model": "gemini-3.5-flash-lite"}
+        )
+        self.assertEqual((existing.meeting_notes_provider, existing.meeting_notes_model), ("", ""))
+        self.assertEqual(existing.enhancement_gemini_model, "gemini-3.5-flash-lite")
+
+    def test_meeting_notes_model_normalizes_and_validates(self):
+        cases = {
+            ("OpenAI", " gpt-5.6-terra "): ("openai", "gpt-5.6-terra"),
+            ("local", "ignored"): ("local", ""),
+            ("gemini", ""): ("", ""),
+            ("ollama", "llama3.2"): ("", ""),
+            ("gemini", "bad\nid"): ("", ""),
+            (5, "x"): ("", ""),
+        }
+        for (provider, model), expected in cases.items():
+            conf = WhisperstreamConfig.from_dict(
+                {"meeting_notes_provider": provider, "meeting_notes_model": model}
+            )
+            self.assertEqual((conf.meeting_notes_provider, conf.meeting_notes_model), expected, provider)
+            conf.validate()
+        for provider, model in (("ollama", ""), ("gemini", ""), ("local", "gemma"), ("", "x")):
+            with self.assertRaises(ValueError, msg=provider):
+                WhisperstreamConfig(meeting_notes_provider=provider, meeting_notes_model=model).validate()
+
+    def test_meeting_notes_model_round_trips_through_config_manager(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            manager = ConfigManager(config_path=root / "config.toml", models_root=root / "models")
+            manager.save(WhisperstreamConfig(
+                meeting_notes_provider="anthropic", meeting_notes_model="claude-sonnet-5",
+            ))
+            reloaded = manager.load()
+        self.assertEqual(
+            (reloaded.meeting_notes_provider, reloaded.meeting_notes_model),
+            ("anthropic", "claude-sonnet-5"),
+        )
+        self.assertEqual(reloaded.enhancement_provider, WhisperstreamConfig().enhancement_provider)
+
     # --- Enhancement output guard rollout mode ---
 
     def test_enhancement_output_guard_mode_dataclass_and_existing_file_default_off(self):
@@ -2414,3 +2507,80 @@ def test_config_round_trips_every_tracked_candidate_id(
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _toml(*, words, limit, version=None, custom=None):
+    lines = []
+    if version is not None:
+        lines.append(f"enhancement_chunk_plan_version = {version}")
+    if custom is not None:
+        lines.append(f"enhancement_chunk_plan_custom = {custom}")
+    lines.append(f"enhancement_words_per_chunk = {words}")
+    lines.append(f"enhancement_limit_first_chunk = {limit}")
+    return "".join(line + chr(10) for line in lines)
+
+
+class TestChunkPlanMigration(unittest.TestCase):
+    """Pre-version-3 files become automatic only on their shipped default pair."""
+
+    def _load(self, toml_text):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.toml"
+            config_path.write_text(toml_text, encoding="utf-8")
+            mgr = ConfigManager(config_path=config_path, models_root=Path(tmpdir) / "models")
+            config = mgr.load()
+            mgr.save(config)
+            reloaded = mgr.load()
+            return config, reloaded
+
+    def test_shipped_pairs_become_automatic(self):
+        for toml_text in (
+            # 2.0.x: version 1, 120 words with the 60-word first chunk.
+            _toml(words=120, limit="true"),
+            # Absent values read as version 1's shipped pair.
+            "",
+            # Development builds of version 2: one 300-word plan.
+            _toml(version=2, words=300, limit="false"),
+        ):
+            with self.subTest(toml_text=toml_text):
+                config, reloaded = self._load(toml_text)
+                for conf in (config, reloaded):
+                    self.assertFalse(conf.enhancement_chunk_plan_custom)
+                    self.assertEqual(conf.enhancement_chunk_plan_version, 3)
+
+    def test_other_values_become_user_set_and_are_kept(self):
+        for toml_text, words, limit in (
+            (_toml(words=200, limit="true"), 200, True),
+            (_toml(words=120, limit="false"), 120, False),
+            # Version 2 already wrote 300; 120 there was a deliberate choice.
+            (_toml(version=2, words=120, limit="true"), 120, True),
+        ):
+            with self.subTest(words=words, limit=limit):
+                config, reloaded = self._load(toml_text)
+                for conf in (config, reloaded):
+                    self.assertTrue(conf.enhancement_chunk_plan_custom)
+                    self.assertEqual(conf.enhancement_words_per_chunk, words)
+                    self.assertEqual(conf.enhancement_limit_first_chunk, limit)
+                    self.assertEqual(conf.enhancement_chunk_plan_version, 3)
+
+    def test_current_files_are_not_reclassified(self):
+        config, _ = self._load(
+            _toml(version=3, words=200, limit="true", custom="false")
+        )
+        self.assertFalse(config.enhancement_chunk_plan_custom)
+        self.assertEqual(config.enhancement_words_per_chunk, 200)
+
+    def test_client_payload_never_migrates(self):
+        payload = WhisperstreamConfig(enhancement_words_per_chunk=200).to_dict()
+        payload.pop("enhancement_chunk_plan_version")
+        payload.pop("enhancement_chunk_plan_custom")
+        conf = WhisperstreamConfig.from_dict(payload)
+        self.assertFalse(conf.enhancement_chunk_plan_custom)
+        self.assertEqual(conf.enhancement_chunk_plan_version, 3)
+
+    def test_plan_version_validation(self):
+        for value in (-1, "2", True):
+            with self.subTest(value=value):
+                conf = WhisperstreamConfig(enhancement_chunk_plan_version=value)
+                with self.assertRaisesRegex(ValueError, "enhancement_chunk_plan_version"):
+                    conf.validate()

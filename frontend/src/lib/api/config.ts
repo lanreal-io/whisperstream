@@ -10,8 +10,24 @@ export interface AppConfig {
   paste_last_shortcut: string;
   paste_last_original_shortcut: string;
   claude_view_shortcut?: string;
+  /** Optional tap shortcut that starts or ends a meeting. Empty means unset. */
+  meeting_shortcut?: string;
   /** Pauses or resumes Agents from any app. Empty means unbound (the default). */
   agents_toggle_shortcut?: string;
+  /** Meeting capture and notes settings (Meeting settings and the Start
+   *  meeting dialog). Every new meeting reads them when it starts. */
+  meeting_capture_mic?: boolean;
+  meeting_capture_computer?: boolean;
+  meeting_keep_audio?: boolean;
+  meeting_auto_draft_notes?: boolean;
+  meeting_notes_profile_id?: string;
+  /** Notes model, separate from dictation: "" follows Enhancement, "local"
+   *  drafts with the Customizable model, or a cloud provider id with
+   *  `meeting_notes_model`. Lockdown still drafts locally. */
+  meeting_notes_provider?: string;
+  meeting_notes_model?: string;
+  /** True once the first-meeting consent reminder was shown. */
+  meeting_consent_shown?: boolean;
   /** `"automatic"` follows Whisperstream's recommended speech model for
    *  `language`; `"manual"` pins the exact artifact encoded by `stt_backend` +
    *  `parakeet_model` for as long as it supports the selected language. The
@@ -232,10 +248,14 @@ export interface AppConfig {
   /** When true (default), long transcripts are cleaned in chunks so text
    *  appears progressively instead of after one blocking call. Advanced toggle. */
   enhancement_chunked_cleanup?: boolean;
-  /** Word target and chunking activation threshold. Defaults to 120. */
+  /** Effective word target and chunking activation threshold. Follows the
+   *  active cleanup model (fine-tuned 300, others 120) unless user-set. */
   enhancement_words_per_chunk?: number;
-  /** When true, the first cleanup chunk targets at most 60 words. Defaults to true. */
+  /** Effective first-chunk cap (60 words). Follows the active model unless user-set. */
   enhancement_limit_first_chunk?: boolean;
+  /** True once the user set the chunk values; they then apply to every model.
+   *  Saving either value sets it server-side; send false to follow the model again. */
+  enhancement_chunk_plan_custom?: boolean;
   /** Master save switch for the Transcripts history. When false, completed
    *  dictations and imports are not persisted. Defaults to false on Mac, true on Windows. */
   history_enabled: boolean;

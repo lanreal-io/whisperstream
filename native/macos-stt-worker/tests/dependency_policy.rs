@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-const REVISION: &str = "56607d90b97de7d95a731200563bf49aa5beef20";
+const REVISION: &str = "c8b41f98eae668794dd0083bbe028fe7e6585051";
 fn root() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")) }
 
 #[test]
@@ -22,12 +22,7 @@ fn license_audit_retains_separate_shipping_review() {
     let policy = fs::read_to_string(root().join("license-audit.toml")).unwrap();
     assert!(policy.contains("REVIEWED_NOTICES_IN_THIRD_PARTY_LICENSES"));
     let notices = fs::read_to_string(root().join("../../THIRD_PARTY_LICENSES.txt")).unwrap();
-    for library in [
-        "Library : FluidAudio",
-        "Library : fastcluster",
-        "Library : Supertonic-derived code",
-        "Library : StyleTTS2-derived code",
-    ] {
+    for library in ["Library : FluidAudio", "Library : fastcluster", "Library : FunASR-derived code"] {
         assert!(notices.contains(library), "{library} notice missing");
     }
     assert!(policy.contains("tracked_license_text = true"));
@@ -47,4 +42,22 @@ fn owned_bridge_loads_cached_models_and_owns_json_lifetime() {
     assert!(swift.contains("ws_asr_free"));
     let rust = fs::read_to_string(root().join("src/bridge.rs")).unwrap();
     assert!(rust.contains("ws_asr_free(output)"));
+}
+
+#[test]
+fn diarize_bridge_loads_cached_models_and_owns_json_lifetime() {
+    let swift = fs::read_to_string(root().join("swift/WhisperstreamDiarizeBridge.swift")).unwrap();
+    assert!(swift.contains("MLModel(contentsOf:"));
+    assert!(!swift.contains("loadFromHuggingFace("));
+    assert!(!swift.contains("ModelHub"));
+    assert!(swift.contains("ws_nemotron_free"));
+    let manifest = fs::read_to_string(root().join("Package.swift")).unwrap();
+    assert!(manifest.contains("traits: [\"Diarizer\"]"));
+    let rust = fs::read_to_string(root().join("src/diarize.rs")).unwrap();
+    assert!(rust.contains("ws_nemotron_free(output)"));
+    for symbol in ["ws_nemotron_stream_create", "ws_nemotron_stream_append",
+                   "ws_nemotron_stream_finish", "ws_nemotron_stream_destroy"] {
+        assert!(swift.contains(symbol) && rust.contains(symbol), "{symbol} missing");
+    }
+    assert!(rust.contains("ws_nemotron_stream_destroy(self.0)"));
 }

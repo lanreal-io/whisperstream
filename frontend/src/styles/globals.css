@@ -117,6 +117,8 @@
    --divider             | Etched in-content line                 | rgba(255,255,255,0.20)                              | rgba(255,255,255,0.25)                              | rgba(255,255,255,0.12)
    --tab-rule            | Base line under a tab strip            | n/a                                                 | rgba(107,130,153,0.18)                              | rgba(255,255,255,0.12)
    --range-track-inset   | Unfilled slider track inside a field   | n/a                                                 | rgba(96,124,151,0.22)                               | rgba(255,255,255,0.14)
+   --spk-1..6            | Meeting speaker tints (six)            | n/a                                                 | #4F86B8 #3F8F78 #7E68B0 #A9802F #B0676A #4E8A9C     | #8DB8E0 #7CC2A8 #B3A1DA #D9B56E #DB9C9C #86C0CF
+   --spk-tint / -ink-mix | Speaker chip fill / name ink mix       | n/a                                                 | 11% / 72%                                           | 14% / 88%
    --shadow-glass        | Full glass elevation                   | inset light + white ring + blue drop (main)         | specular ring + blue drop (glacier §5)              | dimmed ring + black drop (dark §5)
    --shadow-glass-sm     | Small glass elevation                  | inset light + blue drop (main)                      | specular ring + blue drop (glacier §5)              | dimmed ring + black drop (dark §5)
    --shadow-frost-glow   | Focus/capture bloom                    | 0 0 20px rgba(163,198,232,0.30)                     | 0 0 24px rgba(127,178,222,0.40)                     | 0 0 18px rgba(127,178,222,0.18)
@@ -310,6 +312,18 @@
   --hud-expand-border: rgba(85, 144, 196, 0.45);
   --hud-expand-icon: #3A6E9E;
 
+  /* Meeting speaker tints (six, hardcoded; one muted cool family). Chips and
+     rails mix --spk-N into transparent at --spk-tint; name ink mixes it into
+     slate at --spk-ink-mix. */
+  --spk-1: #4F86B8;
+  --spk-2: #3F8F78;
+  --spk-3: #7E68B0;
+  --spk-4: #A9802F;
+  --spk-5: #B0676A;
+  --spk-6: #4E8A9C;
+  --spk-tint: 11%;
+  --spk-ink-mix: 72%;
+
   /* Per-theme radii (concentric scale; pills stay rounded-full). */
   --radius-card: 28px;
   --radius-row: 18px;
@@ -411,6 +425,18 @@
      as the frost accent; dark stays neutral (owner decision 2026-10-23). */
   --hud-expand-border: rgba(85, 144, 196, 0.45);
   --hud-expand-icon: #3A6E9E;
+
+  /* Meeting speaker tints (six, hardcoded; one muted cool family). Chips and
+     rails mix --spk-N into transparent at --spk-tint; name ink mixes it into
+     slate at --spk-ink-mix. */
+  --spk-1: #4F86B8;
+  --spk-2: #3F8F78;
+  --spk-3: #7E68B0;
+  --spk-4: #A9802F;
+  --spk-5: #B0676A;
+  --spk-6: #4E8A9C;
+  --spk-tint: 11%;
+  --spk-ink-mix: 72%;
 
   --radius-card: 28px;
   --radius-row: 18px;
@@ -519,6 +545,16 @@
 
   --hud-expand-border: rgba(255, 255, 255, 0.16);
   --hud-expand-icon: #A6B9CC;
+
+  /* Meeting speaker tints, lifted for the night canvas. */
+  --spk-1: #8DB8E0;
+  --spk-2: #7CC2A8;
+  --spk-3: #B3A1DA;
+  --spk-4: #D9B56E;
+  --spk-5: #DB9C9C;
+  --spk-6: #86C0CF;
+  --spk-tint: 14%;
+  --spk-ink-mix: 88%;
 
   --radius-card: 28px;
   --radius-row: 18px;

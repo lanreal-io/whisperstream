@@ -149,3 +149,41 @@ MODEL_SOURCES['qwen3-asr-0.6b-int8']["github"] = {'url': 'https://github.com/k2-
  'directory': 'sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25',
  'member_count': 27,
  'unpacked_size': 1000089677}
+
+
+# Nemotron 3 Diarization (Sortformer, up to eight speakers), the GGUF NVIDIA
+# publishes for NeMo-Speech.cpp in the model repository itself. Not gated.
+# Reviewed for redistribution; re-review if the pin changes.
+MODEL_SOURCES["nemotron-3-diarization-q8"] = {
+    "repo": "nvidia/Nemotron-3-Diarization",
+    "revision": "f667ed73aee57d40cc39428eb768b4fd87a0a29e",
+    "files": {
+        "Nemotron-3-Diarization.q8_0.gguf": {
+            "size": 107012128,
+            "sha256": "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1"},
+    },
+}
+
+# Meeting-notes Nemotron 3 Diarization for Mac: FluidInference's CoreML
+# conversion of nvidia/Nemotron-3-Diarization (OpenMDW-1.1), run by FluidAudio
+# in the native Mac helper. Only the `offline` preset bundle and the silence
+# embedding are fetched; local paths mirror the repository layout. No GitHub
+# backup route. Keep the revision at or after 1cff1a5 (earlier revisions came
+# from an evaluation-licence preview). Reviewed for redistribution;
+# re-review if the pin changes.
+MODEL_SOURCES["nemotron-3-diarization-coreml-offline"] = {
+    "repo": "FluidInference/nemotron-3-diarization-coreml",
+    "revision": "25a90f97f254428d4b30374b76af9c74fdee8327",
+    "files": {
+        "learnable_sil_emb.bin": {
+            "size": 2048, "sha256": "d4417b3c0eabdf7c47032fac2b5b5a7ee83d819a6ddda8fd8eaf74e2b5cc4ac7"},
+        "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/analytics/coremldata.bin": {
+            "size": 243, "sha256": "491594df92282a4f2cef65e96d236e210a5c4627063e37e822ec858aaaad416d"},
+        "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/coremldata.bin": {
+            "size": 758, "sha256": "8b790c919c65744648c17290a26d3371e0e55db655310e7f8445080757b0bf08"},
+        "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/model.mil": {
+            "size": 505274, "sha256": "ea5673d9e9ec785e7c8fb628acd82f9f86214c46b6584eaacdb6faddcb3f0277"},
+        "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/weights/weight.bin": {
+            "size": 198654080, "sha256": "bab76e5f190d0e4a4e174e7fcb1e9beea58c6b2be56e665e2cac8fba6d10f7f1"},
+    },
+}

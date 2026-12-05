@@ -390,6 +390,7 @@ async def test_production_binding_runs_explicit_pairs_from_one_raw_input(
         enhancement_local_model="global-model",
         enhancement_chunked_cleanup=True,
         enhancement_words_per_chunk=20,
+        enhancement_chunk_plan_custom=True,
         enhancement_limit_first_chunk=False,
         profiles=[
             {"id": "chat", "name": "Chat", "prompt": "global chat prompt"},
@@ -532,6 +533,7 @@ async def test_production_binding_deep_snapshots_nested_config_and_model_metadat
         enhancement_local_model="global-model",
         enhancement_chunked_cleanup=True,
         enhancement_words_per_chunk=20,
+        enhancement_chunk_plan_custom=True,
         profiles=[
             {
                 "id": "custom",
@@ -589,6 +591,7 @@ async def test_production_binding_deep_snapshots_nested_config_and_model_metadat
     config.enhancement_local_model = "changed-global-model"
     config.enhancement_chunked_cleanup = False
     config.enhancement_words_per_chunk = 500
+    config.enhancement_chunk_plan_custom = True
     config.profiles[0]["prompt"] = "changed global prompt"
     model_row["trained_modes"].append("code")
     await app.enhancement_bakeoff.wait(run_id)
@@ -686,3 +689,62 @@ def test_app_recording_gate_and_cleanup_use_the_bakeoff_manager() -> None:
     app.cleanup()
 
     assert manager.revoked == 1
+
+
+@pytest.mark.asyncio
+async def test_production_binding_uses_each_models_default_chunk_plan(
+    monkeypatch,
+) -> None:
+    """Automatic plans follow each compared model, as a user of it would get."""
+    config = WhisperstreamConfig(
+        enhancement_enabled=False,
+        enhancement_provider="openai",
+        enhancement_chunked_cleanup=True,
+        profiles=[{"id": "chat", "name": "Chat", "prompt": "global chat prompt"}],
+        default_profile_id="chat",
+    )
+    app = _app_for_production_bakeoff(config, _FakeResidentPool())
+    model_rows = {
+        "fine-tuned": {
+            "id": "fine-tuned",
+            "prompt_key": "stream",
+            "serving_contract": "wrap-v2",
+            "trained_modes": ["chat"],
+            "ram_mb": 111,
+            "_path": Path("fine-tuned.gguf"),
+        },
+        "general": {
+            "id": "general",
+            "prompt_key": "gemma",
+            "serving_contract": "raw-v1",
+            "ram_mb": 222,
+            "_path": Path("general.gguf"),
+        },
+    }
+    monkeypatch.setattr(
+        bakeoff_module, "get_local_model", lambda model_id: model_rows.get(model_id), raising=False
+    )
+    monkeypatch.setattr(
+        bakeoff_module, "resolve_local_model_path", lambda model: model.get("_path"), raising=False
+    )
+    plans: dict[str, tuple[object, object]] = {}
+
+    async def run_evaluation(enhancer, text, **kwargs):
+        plans[enhancer._config.enhancement_local_model] = (
+            kwargs["target_words"],
+            kwargs["limit_first_chunk"],
+        )
+        return "out", 1
+
+    monkeypatch.setattr(main_module, "run_transcript_evaluation", run_evaluation)
+
+    run_id = app.start_enhancement_bakeoff(
+        raw_text="A short raw transcript.",
+        selections=(
+            BakeoffPairSelection("fine-tuned", "chat"),
+            BakeoffPairSelection("general", "chat"),
+        ),
+    )
+    await app.enhancement_bakeoff.wait(run_id)
+
+    assert plans == {"fine-tuned": (300, False), "general": (120, True)}

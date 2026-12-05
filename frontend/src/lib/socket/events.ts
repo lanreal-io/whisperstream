@@ -1,6 +1,7 @@
 import { type AgentConversationSnapshot, type AgentCompletionUpsertEvent, type AgentCompletionsSnapshotEvent, type AgentCompletionAcknowledgedEvent, type AgentResponseQueueSnapshotEvent, type AgentInteractionStateEvent, type AgentComposeEvent, type AgentQuestionSnapshotEvent, type AgentSessionsSnapshotEvent, type AgentReplySnapshotEvent, type AgentReplyResultEvent, type AgentReplyCloseEvent, parseAgentReplyEvent, parseAgentResponseQueueEvent, parseAgentInteractionEvent, parseAgentInteractionsSnapshot, parseAgentComposeEvent, parseAgentQuestionEvent, parseAgentConversationEvent, parseAgentSessionsEvent } from "./agentEvents";
 import { type DictationStateEvent, type TranscriptionPreviewEvent, type SttFailureEvent, type SpeechStateEvent, type SpeechEngineHealthEvent } from "./dictationEvents";
 import { type TranscriptBakeoffEvent, parseTranscriptBakeoffEvent } from "./bakeoffEvents";
+import { type MeetingEvent, parseMeetingEvent } from "./meetingEvents";
 import { isPlainRecord } from "./validation";
 
 
@@ -226,7 +227,9 @@ export type AppEvent =
   // older frontends.
   | SpeechStateEvent
   | SpeechEngineHealthEvent
-  | TranscriptBakeoffEvent;
+  | TranscriptBakeoffEvent
+  // Meetings (meeting.state, meeting.transcript, meeting.speakers, meetings.changed, meeting.notes).
+  | MeetingEvent;
 
 
 export type EventHandler = (event: AppEvent) => void;
@@ -234,6 +237,9 @@ export type EventHandler = (event: AppEvent) => void;
 
 export function parseAppSocketEvent(value: unknown): AppEvent | null {
   if (!isPlainRecord(value) || typeof value.type !== "string") return null;
+  if (value.type.startsWith("meeting.") || value.type === "meetings.changed") {
+    return parseMeetingEvent(value);
+  }
   if (value.type.startsWith("enhancement.bakeoff.")) {
     return parseTranscriptBakeoffEvent(value);
   }

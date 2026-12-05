@@ -15,7 +15,8 @@ fn main() {
     assert!(status.success(), "owned Swift ASR bridge compilation failed");
     println!("cargo:rustc-link-search=native={}", output.join("release").display());
     println!("cargo:rustc-link-lib=static=WhisperstreamAsrBridge");
-    for framework in ["Foundation", "AVFoundation", "CoreML", "Accelerate", "Metal", "MetalPerformanceShaders"] {
+    for framework in ["Foundation", "AVFoundation", "CoreML", "Accelerate", "Metal", "MetalPerformanceShaders",
+                      "CoreAudio", "AudioToolbox"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     println!("cargo:rustc-link-lib=dylib=swiftCore");

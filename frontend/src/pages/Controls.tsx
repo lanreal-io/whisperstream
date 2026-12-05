@@ -7,7 +7,7 @@ import { AdvancedDisclosure } from "../components/AdvancedDisclosure";
 import { SettingsGroup } from "../components/SettingsGroup";
 import { TypingDelaySelect } from "../components/TypingDelaySelect";
 import type { AppConfig } from "../lib/api/config";
-import { currentShortcutConflict, crossFieldConflict } from "../lib/shortcutConflict";
+import { currentShortcutConflict, crossFieldConflict, meetingShortcutConflict } from "../lib/shortcutConflict";
 import type { AppEvent } from "../lib/socket/events";
 
 interface ControlsProps {
@@ -18,6 +18,9 @@ interface ControlsProps {
   connected: boolean;
   /** Surface a transient status message in the Sidebar toast. */
   onShowStatus: (message: string, isError: boolean) => void;
+  /** The backend reports meeting recording available on this platform
+   *  (Windows or Mac). The meeting shortcut row shows only then. */
+  meetingsAvailable?: boolean;
 }
 
 export function Controls({
@@ -26,7 +29,9 @@ export function Controls({
   send,
   subscribe,
   connected,
+  meetingsAvailable = false,
 }: ControlsProps) {
+  const meetingConflict = meetingShortcutConflict(config);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   // The DISPLAYED active style is the resolved value: the user's explicit pick
@@ -115,9 +120,9 @@ export function Controls({
           clearAriaLabel="Clear Push to Talk shortcut"
         />
       </Section>
-      {(currentShortcutConflict(config.push_to_talk_shortcut) || crossFieldConflict(config.push_to_talk_shortcut, [config.toggle_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
+      {(currentShortcutConflict(config.push_to_talk_shortcut) || crossFieldConflict(config.push_to_talk_shortcut, [config.toggle_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
         <div className="text-[11px] text-steel -mt-2 pb-3">
-          {currentShortcutConflict(config.push_to_talk_shortcut) || crossFieldConflict(config.push_to_talk_shortcut, [config.toggle_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
+          {currentShortcutConflict(config.push_to_talk_shortcut) || crossFieldConflict(config.push_to_talk_shortcut, [config.toggle_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
         </div>
       )}
 
@@ -133,15 +138,41 @@ export function Controls({
           clearAriaLabel="Clear Toggle shortcut"
         />
       </Section>
-      {(currentShortcutConflict(config.toggle_shortcut) || crossFieldConflict(config.toggle_shortcut, [config.push_to_talk_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
+      {(currentShortcutConflict(config.toggle_shortcut) || crossFieldConflict(config.toggle_shortcut, [config.push_to_talk_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
         <div className="text-[11px] text-steel -mt-2 pb-3">
-          {currentShortcutConflict(config.toggle_shortcut) || crossFieldConflict(config.toggle_shortcut, [config.push_to_talk_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
+          {currentShortcutConflict(config.toggle_shortcut) || crossFieldConflict(config.toggle_shortcut, [config.push_to_talk_shortcut, config.paste_last_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
         </div>
       )}
       {!config.push_to_talk_shortcut && !config.toggle_shortcut && (
         <div className="text-[11px] text-steel -mt-2 pb-3">
           No recording shortcut is set. Set Push to Talk or Toggle to start dictating.
         </div>
+      )}
+
+      {/* Start or end a meeting: the same `meeting_shortcut` as Meeting
+          settings' Shortcut row. Optional and unset by default. */}
+      {meetingsAvailable && (
+        <>
+          <Section
+            dimmed={false}
+            inline
+            last
+            index={6}
+            title="Start or End a Meeting"
+            description="Optional. Starts a meeting with your Meeting settings, or ends the one that's recording. Also in Meeting settings."
+          >
+            <ShortcutCapture
+              value={config.meeting_shortcut ?? ""}
+              onChange={(keys) => onConfigChange({ meeting_shortcut: keys })}
+              send={send}
+              subscribe={subscribe}
+              connected={connected}
+              captureTarget="meeting"
+              clearAriaLabel="Clear meeting shortcut"
+            />
+          </Section>
+          {meetingConflict && <div className="text-[11px] text-steel -mt-2 pb-3">{meetingConflict}</div>}
+        </>
       )}
 
       {/* Paste Last Transcript */}
@@ -156,9 +187,9 @@ export function Controls({
           clearAriaLabel="Clear Paste Last Transcript shortcut"
         />
       </Section>
-      {(currentShortcutConflict(config.paste_last_shortcut) || crossFieldConflict(config.paste_last_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
+      {(currentShortcutConflict(config.paste_last_shortcut) || crossFieldConflict(config.paste_last_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
         <div className="text-[11px] text-steel -mt-2 pb-3">
-          {currentShortcutConflict(config.paste_last_shortcut) || crossFieldConflict(config.paste_last_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
+          {currentShortcutConflict(config.paste_last_shortcut) || crossFieldConflict(config.paste_last_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_original_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
         </div>
       )}
 
@@ -174,9 +205,9 @@ export function Controls({
           clearAriaLabel="Clear Paste Last Transcript (Original) shortcut"
         />
       </Section>
-      {(currentShortcutConflict(config.paste_last_original_shortcut) || crossFieldConflict(config.paste_last_original_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
+      {(currentShortcutConflict(config.paste_last_original_shortcut) || crossFieldConflict(config.paste_last_original_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])) && (
         <div className="text-[11px] text-steel -mt-2 pb-3">
-          {currentShortcutConflict(config.paste_last_original_shortcut) || crossFieldConflict(config.paste_last_original_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_shortcut, config.claude_view_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
+          {currentShortcutConflict(config.paste_last_original_shortcut) || crossFieldConflict(config.paste_last_original_shortcut, [config.push_to_talk_shortcut, config.toggle_shortcut, config.paste_last_shortcut, config.claude_view_shortcut ?? "", config.meeting_shortcut ?? "", config.agents_toggle_shortcut ?? ""])}
         </div>
       )}
 

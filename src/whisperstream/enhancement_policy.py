@@ -19,6 +19,27 @@ from .enhancement_prompts import (
 from .output_guard import GuardContract
 
 
+MEETING_MODE = "meeting"
+_CLEANUP_MODES = frozenset({"chat", "code", "email"})
+
+
+def profile_mode_for(profile_id: str, profile: Mapping[str, object] | None) -> str:
+    """The cleanup mode a profile runs in for dictation.
+
+    The bundled Meeting notes profile is not a cleanup profile: it resolves to
+    ``meeting``, which no dictation path supports, so dictation routed to it
+    keeps raw text instead of falling back to the Chat prompt.
+    """
+    configured_mode = (profile or {}).get("mode")
+    if profile_id in _CLEANUP_MODES:
+        return profile_id
+    if profile_id == MEETING_MODE or configured_mode == MEETING_MODE:
+        return MEETING_MODE
+    if configured_mode in _CLEANUP_MODES:
+        return str(configured_mode)
+    return "chat"
+
+
 class ModelBehaviorFamily(str, Enum):
     CUSTOMIZABLE = "customizable"
     TRAINED_MODE = "trained-mode"
@@ -85,10 +106,13 @@ class EnhancementModelPolicy:
             serving_contract=self.serving_contract,
         )
 
-    def generation_options(self) -> dict[str, object]:
+    def generation_options(self, *, input_words: int = 0) -> dict[str, object]:
+        """Local request settings; the output cap scales with *input_words*."""
         if self.provider != "local":
             return {}
-        options: dict[str, object] = dict(local_generation_options(self.prompt_key))
+        options: dict[str, object] = dict(
+            local_generation_options(self.prompt_key, input_words=input_words)
+        )
         if self.prompt_key in STREAM_MINI_PROMPT_KEYS:
             # Reuse the fixed system-prompt prefix across requests; each request
             # still carries only the current dictation, never prior turns.
@@ -106,17 +130,11 @@ class EnhancementModelPolicy:
         serving_contract = self.serving_contract
         profile_prompt = profile.get("prompt") if profile is not None else ""
         system_prompt = profile_prompt or CHAT_PROMPT
-        configured_mode = (profile or {}).get("mode")
-        if pid in {"chat", "code", "email"}:
-            profile_mode = pid
-        elif configured_mode in {"chat", "code", "email"}:
-            profile_mode = str(configured_mode)
-        else:
-            profile_mode = "chat"
+        profile_mode = profile_mode_for(pid, profile)
         contract = GuardContract("unknown", "unknown", check_structure=False)
 
         trained_modes = self.capabilities.supported_modes
-        mode_supported = (
+        mode_supported = profile_mode != MEETING_MODE and (
             trained_modes is None or profile_mode in trained_modes
         )
 

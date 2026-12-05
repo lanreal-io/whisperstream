@@ -20,6 +20,11 @@ from .llama_server import (
 MIB = 1024 * 1024
 MINIMUM_HEADROOM_MB = 2048
 HEADROOM_FRACTION = 0.20
+# Fixed reserve kept free beside a transient borrow (a meeting-notes draft).
+# The percentage headroom above protects models that stay loaded (Bakeoff);
+# a transient borrow is stopped when its one job ends, so it only needs room
+# for ordinary OS and app working-set growth for the length of that job.
+TRANSIENT_HEADROOM_MB = 1536
 MODEL_OVERHEAD_MULTIPLIER = 1.25
 PROCESS_OVERHEAD_MB = 512
 
@@ -153,12 +158,15 @@ class ResidentMemoryAdmission:
         catalog_ram_mb: int | float,
         new_process: bool = True,
         protected_mb: int = 0,
+        transient: bool = False,
     ) -> ResidentMemoryReservation:
         """Return a deduplicated reservation or raise ``MemoryAdmissionError``.
 
         Existing/borrowed processes pass ``new_process=False``. They enter the
         canonical ledger with a zero reservation and do not require a memory
         probe because their current footprint is already reflected in live RAM.
+        ``transient`` admits against ``TRANSIENT_HEADROOM_MB`` instead of the
+        pool headroom.
         """
 
         if (
@@ -187,74 +195,120 @@ class ResidentMemoryAdmission:
                     new_process=False,
                 )
 
-            try:
-                reservation_mb = estimate_resident_ram_mb(
-                    model_path,
-                    catalog_ram_mb=catalog_ram_mb,
-                )
-            except ValueError as exc:
-                raise MemoryAdmissionError(
-                    "memory_estimate_unavailable",
-                    "Resident memory estimate is unavailable for this model.",
-                ) from exc
-
-            try:
-                snapshot = self._memory_probe()
-            except Exception as exc:  # probes are best-effort even when injected
-                raise MemoryAdmissionError(
-                    "memory_probe_unavailable",
-                    "Available system memory is unavailable.",
-                ) from exc
-            if (
-                snapshot is None
-                or snapshot.total_mb <= 0
-                or snapshot.available_mb < 0
-            ):
-                raise MemoryAdmissionError(
-                    "memory_probe_unavailable",
-                    "Available system memory is unavailable.",
-                )
-
-            if self._initial_available_mb is None:
-                self._initial_available_mb = snapshot.available_mb
-                self._headroom_mb = max(
-                    MINIMUM_HEADROOM_MB,
-                    math.ceil(snapshot.total_mb * HEADROOM_FRACTION),
-                )
-
-            # Both values are initialized together on the first successful
-            # probe and remain fixed for this process-lifetime ledger.
-            assert self._headroom_mb is not None
-            initial_required_mb = (
-                self._reserved_mb
-                + reservation_mb
-                + protected_mb
-                + self._headroom_mb
+            reservation_mb = self._admit_locked(
+                model_path,
+                catalog_ram_mb=catalog_ram_mb,
+                protected_mb=protected_mb,
+                transient=transient,
             )
-            if initial_required_mb > self._initial_available_mb:
-                raise MemoryAdmissionError(
-                    "insufficient_initial_memory",
-                    "The cumulative reservation exceeds initial available memory.",
-                    required_mb=initial_required_mb,
-                    available_mb=self._initial_available_mb,
-                )
-
-            current_required_mb = (
-                reservation_mb + protected_mb + self._headroom_mb
-            )
-            if current_required_mb > snapshot.available_mb:
-                raise MemoryAdmissionError(
-                    "insufficient_current_memory",
-                    "The next reservation exceeds currently available memory.",
-                    required_mb=current_required_mb,
-                    available_mb=snapshot.available_mb,
-                )
-
             return self._insert(
                 canonical_path,
                 reserved_mb=reservation_mb,
                 new_process=True,
             )
+
+    def check(
+        self,
+        model_path: str | os.PathLike[str],
+        *,
+        catalog_ram_mb: int | float,
+        protected_mb: int = 0,
+        transient: bool = False,
+    ) -> None:
+        """Raise ``MemoryAdmissionError`` if a new process would be refused now.
+
+        Runs the same checks as ``reserve`` without reserving anything. An
+        artifact already in the ledger passes.
+        """
+
+        with self._lock:
+            if canonical_model_path(model_path) in self._entries:
+                return
+            self._admit_locked(
+                model_path,
+                catalog_ram_mb=catalog_ram_mb,
+                protected_mb=protected_mb,
+                transient=transient,
+            )
+
+    def _admit_locked(
+        self,
+        model_path: str | os.PathLike[str],
+        *,
+        catalog_ram_mb: int | float,
+        protected_mb: int,
+        transient: bool = False,
+    ) -> int:
+        """Return the new process's reservation or raise the failed check."""
+
+        try:
+            reservation_mb = estimate_resident_ram_mb(
+                model_path,
+                catalog_ram_mb=catalog_ram_mb,
+            )
+        except ValueError as exc:
+            raise MemoryAdmissionError(
+                "memory_estimate_unavailable",
+                "Resident memory estimate is unavailable for this model.",
+            ) from exc
+
+        try:
+            snapshot = self._memory_probe()
+        except Exception as exc:  # probes are best-effort even when injected
+            raise MemoryAdmissionError(
+                "memory_probe_unavailable",
+                "Available system memory is unavailable.",
+            ) from exc
+        if (
+            snapshot is None
+            or snapshot.total_mb <= 0
+            or snapshot.available_mb < 0
+        ):
+            raise MemoryAdmissionError(
+                "memory_probe_unavailable",
+                "Available system memory is unavailable.",
+            )
+
+        if self._initial_available_mb is None or self._reserved_mb == 0:
+            # With nothing reserved, no admitted process can be hiding in
+            # the live probe, so the budget restarts from it. Otherwise a
+            # released transient model would leave the budget pinned to the
+            # first probe for the rest of the process.
+            self._initial_available_mb = snapshot.available_mb
+            self._headroom_mb = max(
+                MINIMUM_HEADROOM_MB,
+                math.ceil(snapshot.total_mb * HEADROOM_FRACTION),
+            )
+
+        # Both values are initialized together on the first successful
+        # probe and stay fixed while any reservation is outstanding.
+        assert self._headroom_mb is not None
+        headroom_mb = TRANSIENT_HEADROOM_MB if transient else self._headroom_mb
+        initial_required_mb = (
+            self._reserved_mb
+            + reservation_mb
+            + protected_mb
+            + headroom_mb
+        )
+        if initial_required_mb > self._initial_available_mb:
+            raise MemoryAdmissionError(
+                "insufficient_initial_memory",
+                "The cumulative reservation exceeds initial available memory.",
+                required_mb=initial_required_mb,
+                available_mb=self._initial_available_mb,
+            )
+
+        current_required_mb = (
+            reservation_mb + protected_mb + headroom_mb
+        )
+        if current_required_mb > snapshot.available_mb:
+            raise MemoryAdmissionError(
+                "insufficient_current_memory",
+                "The next reservation exceeds currently available memory.",
+                required_mb=current_required_mb,
+                available_mb=snapshot.available_mb,
+            )
+        return reservation_mb
 
     def rollback(self, reservation: ResidentMemoryReservation) -> bool:
         """Release a creator-owned reservation after a failed process warm."""
@@ -324,6 +378,10 @@ class ResidentLlama:
         default=None,
         repr=False,
     )
+    # A transient entry (a single job's borrow) leaves the pool when its last
+    # lease is released. Any ordinary acquire makes it process-lifetime.
+    _process_lifetime: bool = field(default=True, repr=False)
+    _leases: int = field(default=0, repr=False)
 
     @property
     def metadata(self) -> ResidentLlamaMetadata:
@@ -439,8 +497,16 @@ class ResidentLlamaPool:
         production_supervisor: LlamaServerSupervisor | None = None,
         production_model_path: str | os.PathLike[str] | None = None,
         production_catalog_ram_mb: int | float = 0,
+        transient: bool = False,
     ) -> ResidentLlama:
-        """Return one ready, pinned entry for the canonical model artifact."""
+        """Return one ready, pinned entry for the canonical model artifact.
+
+        ``transient`` borrows the model for one job: pair it with
+        ``release``. A transient borrow does not reserve room for a dormant
+        production model to re-warm, and it keeps only the fixed
+        ``TRANSIENT_HEADROOM_MB`` free instead of the pool headroom, because
+        the borrow ends with the job.
+        """
 
         canonical_path = canonical_model_path(model_path)
         resolved_path = Path(model_path).expanduser().resolve(strict=False)
@@ -461,7 +527,7 @@ class ResidentLlamaPool:
                     matches_production
                     and self._supervisor_consumes_memory(production_supervisor)
                 )
-                protected_mb = self._dormant_production_headroom_mb(
+                protected_mb = 0 if transient else self._dormant_production_headroom_mb(
                     target_path=canonical_path,
                     production_model_path=production_model_path,
                     production_catalog_ram_mb=production_catalog_ram_mb,
@@ -475,6 +541,7 @@ class ResidentLlamaPool:
                     # ownership does not make that RAM footprint free.
                     new_process=not production_active,
                     protected_mb=protected_mb,
+                    transient=transient,
                 )
                 try:
                     supervisor = (
@@ -497,8 +564,13 @@ class ResidentLlamaPool:
                     supervisor=supervisor,
                     owned_by_pool=not matches_production,
                     _reservation=reservation,
+                    _process_lifetime=not transient,
                 )
                 self._entries[canonical_path] = entry
+            elif not transient:
+                entry._process_lifetime = True
+            if transient:
+                entry._leases += 1
 
             if entry.supervisor.is_ready:
                 entry.supervisor.pin_resident()
@@ -513,6 +585,64 @@ class ResidentLlamaPool:
         if not ready:
             raise ResidentLlamaLoadError()
         return entry
+
+    async def release(self, entry: ResidentLlama) -> None:
+        """End one transient borrow from ``acquire(transient=True)``.
+
+        When the last lease of a still-transient entry ends, the entry leaves
+        the pool and its reservation is rolled back. A pool-owned process is
+        stopped; a borrowed production supervisor is unpinned, so its normal
+        idle offload resumes. Process-lifetime entries are left alone.
+        """
+
+        async with self._lock:
+            if entry._leases > 0:
+                entry._leases -= 1
+            if (
+                entry._process_lifetime
+                or entry._leases > 0
+                or self._entries.get(entry.canonical_path) is not entry
+            ):
+                return
+            del self._entries[entry.canonical_path]
+            if entry._reservation is not None:
+                self._admission.rollback(entry._reservation)
+
+        if entry.owned_by_pool:
+            try:
+                await entry.supervisor.stop()
+            except Exception as exc:
+                self._logger.warning(
+                    "[ResidentLlamaPool] release failed reason=%s",
+                    type(exc).__name__,
+                )
+        else:
+            release = getattr(entry.supervisor, "release_resident", None)
+            if callable(release):
+                release()
+
+    def check_admission(
+        self,
+        *,
+        model_path: str | os.PathLike[str],
+        catalog_ram_mb: int | float,
+        production_supervisor: LlamaServerSupervisor | None = None,
+    ) -> None:
+        """Raise ``MemoryAdmissionError`` if a transient borrow would be refused.
+
+        Reserves nothing and uses the transient reserve, like
+        ``acquire(transient=True)``. A resident entry, or a running production
+        supervisor for the same artifact, needs no new memory.
+        """
+
+        canonical_path = canonical_model_path(model_path)
+        if canonical_path in self._entries:
+            return
+        if self._matches_production(
+            canonical_path, production_supervisor
+        ) and self._supervisor_consumes_memory(production_supervisor):
+            return
+        self._admission.check(model_path, catalog_ram_mb=catalog_ram_mb, transient=True)
 
     async def stop_all(self) -> None:
         """Drain pool work and stop every pool-owned supervisor exactly once."""

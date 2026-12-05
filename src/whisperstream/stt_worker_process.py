@@ -169,7 +169,11 @@ class SttWorkerProcess:
         diagnostic_dir: Path,
         cwd: Path | None = None,
         environment: Mapping[str, str] | None = None,
+        inherit_environment: bool = True,
     ) -> None:
+        """``inherit_environment=False`` starts the child with ``environment``
+        only (plus the diagnostic directory) instead of a copy of this process's
+        environment, for children that must not see ``PATH``."""
         if not command:
             raise ValueError("worker command cannot be empty")
         self._command = tuple(str(item) for item in command)
@@ -177,6 +181,7 @@ class SttWorkerProcess:
         self._diagnostic_dir = Path(diagnostic_dir)
         self._cwd = Path(cwd) if cwd is not None else None
         self._environment = dict(environment or {})
+        self._inherit_environment = inherit_environment
         self._process: subprocess.Popen[bytes] | None = None
         self._worker_pid: int | None = None
         self._worker_termination_code: int | None = None
@@ -250,7 +255,7 @@ class SttWorkerProcess:
             self._diagnostic_dir,
             retain=max(0, MAX_RETAINED_WORKER_DIAGNOSTICS - 2),
         )
-        child_env = os.environ.copy()
+        child_env = os.environ.copy() if self._inherit_environment else {}
         child_env.update(self._environment)
         child_env["WHISPERSTREAM_STT_WORKER_DIAGNOSTIC_DIR"] = str(
             self._diagnostic_dir

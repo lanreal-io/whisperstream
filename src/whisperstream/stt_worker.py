@@ -357,6 +357,10 @@ def _runtime_for_backend(backend: str) -> Any:
         from .stt_worker_speech_gate import SpeechGateWorkerRuntime
 
         return SpeechGateWorkerRuntime()
+    if backend == "diarize_stream":
+        from .stt_worker_diarize_stream import DiarizeStreamWorkerRuntime
+
+        return DiarizeStreamWorkerRuntime()
     if backend == "parakeet":
         from .stt_worker_parakeet import ParakeetWorkerRuntime
 

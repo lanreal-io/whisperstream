@@ -508,7 +508,7 @@ def test_bundle_audit_rejects_wrong_icon_binding(tmp_path) -> None:
 
 def test_internal_microphone_usage_copy_is_locked_and_truthful() -> None:
     expected = (
-        "Whisperstream uses the microphone only while you dictate. "
+        "Whisperstream uses the microphone only while you dictate or record a meeting. "
         "Your speech is transcribed on this Mac, and the audio never leaves it."
     )
     usage = (REPO_ROOT / "src-tauri/Info.macos-internal.plist").read_text(
@@ -597,6 +597,22 @@ def test_internal_engine_keeps_supported_sherpa_worker_modules(tmp_path, monkeyp
     assert hashlib.sha256((assets / "silero_vad.onnx").read_bytes()).hexdigest() == gate_constants["MODEL_SHA256"]
     assert (assets / "silero-vad-LICENSE.txt").read_text().startswith("MIT License")
     assert "--include-module=whisperstream.speech_gate" in argv
+    assert "--include-module=whisperstream.meetings.diarizer_nemotron_mac" in argv
+
+
+def test_packaged_builds_include_every_registered_diarizer_adapter() -> None:
+    """The registry imports adapters by name; each platform build must list its own."""
+    from whisperstream.meetings.diarizer_registry import _PLATFORM_ENGINE_MODULES
+
+    builds = {
+        "_mac": (REPO_ROOT / "scripts/build_macos_internal.py").read_text(encoding="utf-8"),
+        "_windows": (REPO_ROOT / "scripts/build.py").read_text(encoding="utf-8"),
+    }
+    assert {suffix for module in _PLATFORM_ENGINE_MODULES for suffix in builds
+            if module.endswith(suffix)} == set(builds)
+    for module in _PLATFORM_ENGINE_MODULES:
+        suffix = next(s for s in builds if module.endswith(s))
+        assert f'"--include-module={module}"' in builds[suffix], module
 
 
 def test_internal_engine_explicitly_includes_lazy_macos_keychain_adapter() -> None:
@@ -1689,3 +1705,15 @@ def test_update_bundle_feed_points_at_the_versioned_tarball(tmp_path, monkeypatc
     feed = json.loads(update["manifest"].read_text(encoding="utf-8"))
     assert feed["version"] == "2.0.0" and feed["notes"] == "- Mac updates"
     assert feed["platforms"] == {"darwin-aarch64": {"signature": "synthetic-signature", "url": url}}
+
+
+def test_internal_audio_capture_usage_copy_is_locked_and_truthful() -> None:
+    expected = (
+        "Whisperstream records computer audio only during a meeting you start, "
+        "so it can transcribe the other people on a call. The audio stays on this Mac."
+    )
+    plist = plistlib.loads((REPO_ROOT / "src-tauri/Info.macos-internal.plist").read_bytes())
+
+    assert audit_script.EXPECTED_AUDIO_CAPTURE_USAGE_DESCRIPTION == expected
+    assert plist["NSAudioCaptureUsageDescription"] == expected
+    assert "—" not in expected and "—" not in plist["NSMicrophoneUsageDescription"]

@@ -841,6 +841,10 @@ def _build_engine(
         "--include-module=whisperstream.stt_worker_cohere",
         "--include-module=whisperstream.stt_worker_speech_gate",
         "--include-module=whisperstream.speech_gate",
+        # The diarizer registry imports platform adapters by name, which
+        # Nuitka cannot follow; without this, packaged meetings have no
+        # speaker-label engine.
+        "--include-module=whisperstream.meetings.diarizer_nemotron_mac",
         "--nofollow-import-to=whisperstream.windows_permission_status",
         "--nofollow-import-to=whisperstream.windows_protected_secret",
         "--include-module=whisperstream.macos_keychain_probe",
@@ -875,6 +879,12 @@ def _build_engine(
         "--include-package=anyio",
         "--include-package=cryptography",
         "--include-package=fastapi",
+        # Meeting echo cancellation: livekit's native FFI library is package
+        # data that Nuitka skips unless named (verified on Windows only).
+        "--include-package=livekit",
+        "--include-package-data=livekit",
+        "--include-package-data=livekit.rtc.resources:liblivekit_ffi.dylib",
+        "--nofollow-import-to=livekit.rtc.jupyter",
         "--include-package=metaphone",
         "--include-package=rapidfuzz",
         "--include-package=pygame",

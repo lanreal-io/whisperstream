@@ -1,0 +1,374 @@
+import { useEffect, useRef, useState } from "react";
+import { AnchoredPopover } from "../../components/AnchoredPopover";
+import { SecondaryButton } from "../../components/SecondaryButton";
+import { SettingsGroup } from "../../components/SettingsGroup";
+import { SettingsSection as Section } from "../../components/SettingsSection";
+import { ShortcutCapture } from "../../components/ShortcutCapture";
+import { Toggle } from "../../components/Toggle";
+import type { AdvancedCapabilityReport } from "../../lib/advancedCapabilities";
+import type { AppConfig } from "../../lib/api/config";
+import { computerAudioPermissionAction, getNotesProfiles, type NotesModelInfo, type NotesProfile } from "../../lib/api/meetings";
+import { errorType } from "../../lib/logCapture";
+import { meetingShortcutConflict } from "../../lib/shortcutConflict";
+import type { AppEvent } from "../../lib/socket/events";
+import { ChevronGlyph } from "./icons";
+import { NotesProfileMenu, WhereBadge } from "./NotesProfileMenu";
+import { NotesModelPicker, notesModelChoice, notesModelPatch, useConnectNotesProvider, useNotesModelChooser } from "./notesModel";
+import { BackLink } from "./ProcessingView";
+import { NotesProfileEditor } from "../enhancement/ProfilesSection";
+import { useDismiss } from "./ui";
+
+// Meeting settings sub-page, opened from the gear on the Meetings tab. Groups
+// follow the accepted prototype: Notes, Capture, Audio and Shortcut. Every row
+// edits a config key used for new meetings; the shortcut is the same
+// `meeting_shortcut` the Controls row edits. The notes model is separate from
+// dictation and defaults to following Enhancement.
+
+export interface MeetingSettingsProps {
+  config: AppConfig;
+  onConfigChange: (patch: Partial<AppConfig>) => void;
+  onBack: () => void;
+  /** Navigate to another tab (Enhancement for profiles, Transcripts for retention). */
+  onNavigate: (tab: "enhancement" | "transcripts" | "controls") => void;
+  /** Shortcut capture plumbing (the same socket Controls uses). */
+  send: (msg: Record<string, unknown>) => boolean;
+  subscribe: (handler: (event: AppEvent) => void) => () => void;
+  connected: boolean;
+  /** False when computer audio can't be captured from the current output device. */
+  computerAudioAvailable: boolean;
+  /** `computer_audio_permission` from the meeting state (Mac System Audio Recording). */
+  computerAudioPermission?: string | null;
+  platform?: "mac" | "windows";
+  /** App and site routing capabilities, for the profile editor's app list. */
+  advancedCapabilities?: AdvancedCapabilityReport | null;
+}
+
+/** Device names stay generic for now: meetings use the dictation microphone
+ *  and the default output device (owner review item). */
+const COMPUTER_DEVICE_LABEL = "Default output device";
+
+export function retentionSentence(days: number): string {
+  if (days > 0) {
+    return `Meetings follow your transcript retention, currently ${days} ${days === 1 ? "day" : "days"}.`;
+  }
+  return "Meetings follow your transcript retention, which keeps them until you delete them.";
+}
+
+export function MeetingSettings({
+  config,
+  onConfigChange,
+  onBack,
+  onNavigate,
+  send,
+  subscribe,
+  connected,
+  computerAudioAvailable,
+  computerAudioPermission = null,
+  platform = "windows",
+  advancedCapabilities = null,
+}: MeetingSettingsProps) {
+  const [fetchedProfiles, setProfiles] = useState<NotesProfile[] | null>(null);
+  const [defaultId, setDefaultId] = useState("meeting");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [notesModel, setNotesModel] = useState<NotesModelInfo | null>(null);
+  const { choose: chooseNotesModel, consentModal } = useNotesModelChooser((choice) =>
+    onConfigChange(notesModelPatch(choice)),
+  );
+  // Connecting in place records the connection consent itself, so the new
+  // model is applied directly.
+  const connectProvider = useConnectNotesProvider((choice) => onConfigChange(notesModelPatch(choice)));
+
+  useEffect(() => {
+    let cancelled = false;
+    getNotesProfiles()
+      .then((res) => {
+        if (cancelled) return;
+        setProfiles(res.profiles);
+        setDefaultId(res.default_id);
+        setNotesModel(res.notes_model ?? null);
+      })
+      .catch((err) => {
+        console.error(`[Meetings] notes profiles fetch failed error_type=${errorType(err)}`);
+        if (!cancelled) setProfiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const micLabel = config.audio_input_device_label || config.audio_input_device || "System default microphone";
+  const micOn = config.meeting_capture_mic ?? true;
+  const computerOn = (config.meeting_capture_computer ?? true) && computerAudioAvailable;
+  const conflict = meetingShortcutConflict(config);
+  // The backend list carries each profile's route; names and existence follow
+  // the live config, so a rename or delete in the editor shows at once.
+  const profiles =
+    fetchedProfiles?.flatMap((p) => {
+      const current = config.profiles?.find((c) => c.id === p.id);
+      return current ? [{ ...p, name: current.name }] : [];
+    }) ?? null;
+  const configuredId = config.meeting_notes_profile_id || defaultId;
+  const selectedId =
+    profiles && !profiles.some((p) => p.id === configuredId) ? "meeting" : configuredId;
+  const selectedProfile = profiles?.find((p) => p.id === selectedId) ?? null;
+
+  return (
+    <div className="space-y-4" data-testid="meeting-settings">
+      <BackLink onClick={onBack} />
+      <div className="-mt-1.5">
+        <h2 className="text-[18px] font-medium text-slate mb-1">Meeting settings</h2>
+        <p className="text-[12px] text-steel leading-relaxed">Used for every new meeting.</p>
+      </div>
+
+      <div>
+        <SettingsGroup first title="Notes" id="meeting-settings-notes">
+          <Section
+            inline
+            last
+            index={1}
+            title="Draft meeting notes automatically"
+            description="When a meeting ends, write notes with the notes model. If enhancement is off, use Draft notes on each meeting."
+          >
+            <Toggle
+              checked={config.meeting_auto_draft_notes ?? false}
+              onChange={(v) => onConfigChange({ meeting_auto_draft_notes: v })}
+              ariaLabel="Draft meeting notes automatically"
+            />
+          </Section>
+          <Section inline last index={2} title="Notes profile" description="Writes the summary, decisions and action items with owners.">
+            <span className="flex items-center gap-2">
+              <ProfilePicker
+                profiles={profiles}
+                selectedId={selectedId}
+                onSelect={(id) => onConfigChange({ meeting_notes_profile_id: id })}
+                onEdit={() => selectedProfile && setEditingId(selectedProfile.id)}
+                onManage={() => onNavigate("enhancement")}
+              />
+              <SecondaryButton
+                type="button"
+                disabled={!selectedProfile}
+                aria-label={selectedProfile ? `Edit ${selectedProfile.name}` : "Edit notes profile"}
+                onClick={() => selectedProfile && setEditingId(selectedProfile.id)}
+                className="h-8 px-3.5 rounded-full text-[12.5px] font-medium text-slate whitespace-nowrap"
+              >
+                Edit
+              </SecondaryButton>
+            </span>
+            {editingId && (
+              <NotesProfileEditor
+                profileId={editingId}
+                onClose={() => setEditingId(null)}
+                config={config}
+                onConfigChange={onConfigChange}
+                subscribe={subscribe}
+                send={send}
+                connected={connected}
+                advancedCapabilities={advancedCapabilities}
+              />
+            )}
+          </Section>
+          <Section
+            inline
+            last
+            index={3}
+            title="Notes model"
+            description={
+              notesModel?.lockdown
+                ? "Lockdown drafts notes on this device."
+                : "The model that drafts notes. Dictation keeps its own model."
+            }
+          >
+            <NotesModelPicker
+              info={notesModel}
+              choice={notesModelChoice(config)}
+              onSelect={(choice) => void chooseNotesModel(choice)}
+              onConnectProvider={connectProvider.open}
+            />
+            {consentModal}
+            {connectProvider.dialog}
+          </Section>
+        </SettingsGroup>
+
+        <SettingsGroup title="Capture" id="meeting-settings-capture">
+          <Section inline last index={4} title="Microphone" description="Your voice, and anyone in the room with you.">
+            <span className="flex items-center gap-3">
+              <DeviceLabel>{micLabel}</DeviceLabel>
+              <Toggle checked={micOn} onChange={(v) => onConfigChange({ meeting_capture_mic: v })} ariaLabel="Microphone" />
+            </span>
+          </Section>
+          <Section
+            inline
+            last
+            index={5}
+            title="Computer audio"
+            description={
+              computerAudioAvailable
+                ? "Other people on calls."
+                : platform === "mac"
+                  ? "Needs macOS 14.2 or later."
+                  : "Not available from your current output device."
+            }
+          >
+            <span className="flex items-center gap-3">
+              <DeviceLabel>{COMPUTER_DEVICE_LABEL}</DeviceLabel>
+              <Toggle
+                checked={computerOn}
+                onChange={(v) => onConfigChange({ meeting_capture_computer: v })}
+                disabled={!computerAudioAvailable}
+                ariaLabel="Computer audio"
+              />
+            </span>
+          </Section>
+          {computerOn && <ComputerAudioAccess permission={computerAudioPermission} />}
+        </SettingsGroup>
+
+        <SettingsGroup title="Audio" id="meeting-settings-audio">
+          <Section
+            inline
+            last
+            index={6}
+            title="Keep audio for playback"
+            description={`Needed to play back meetings and fix speakers. ${retentionSentence(config.transcript_retention_days)} Change it in Transcripts.`}
+          >
+            <Toggle
+              checked={config.meeting_keep_audio ?? true}
+              onChange={(v) => onConfigChange({ meeting_keep_audio: v })}
+              ariaLabel="Keep audio for playback"
+            />
+          </Section>
+        </SettingsGroup>
+
+        <SettingsGroup title="Shortcut" id="meeting-settings-shortcut">
+          <Section inline last index={7} title="Start or end a meeting" description="Optional. The same shortcut as in Controls.">
+            <ShortcutCapture
+              value={config.meeting_shortcut ?? ""}
+              onChange={(keys) => onConfigChange({ meeting_shortcut: keys })}
+              send={send}
+              subscribe={subscribe}
+              connected={connected}
+              captureTarget="meeting"
+              clearAriaLabel="Clear meeting shortcut"
+            />
+          </Section>
+          {conflict && <div className="text-[11px] text-steel -mt-2 pb-3">{conflict}</div>}
+        </SettingsGroup>
+      </div>
+    </div>
+  );
+}
+
+/** Mac System Audio Recording: what to do when computer audio isn't allowed.
+ *  Shown under the Computer audio row, like the shortcut conflict line. */
+export function ComputerAudioAccess({ permission }: { permission: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const needsRequest = permission === "not-determined";
+  const needsSettings = permission === "denied" || permission === "restricted" || permission === "unknown";
+  if (!needsRequest && !needsSettings) return null;
+
+  const message = needsRequest
+    ? "Allow computer audio recording so Whisperstream can hear the other people on a call."
+    : permission === "unknown"
+      ? "If the other side of a call is missing, allow Whisperstream under System Audio Recording Only."
+      : "Computer audio recording is off for Whisperstream. Turn it on under System Audio Recording Only.";
+  const action = needsRequest ? "request" : "open-settings";
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const outcome = await computerAudioPermissionAction(action);
+      if (outcome.status === "failed") {
+        setError(action === "request" ? "Couldn't ask macOS for access. Try again." : "Couldn't open System Settings. Open it from the Apple menu.");
+      }
+    } catch (err) {
+      console.error(`[Meetings] computer audio permission action failed error_type=${errorType(err)}`);
+      setError("Couldn't reach Whisperstream. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-3 -mt-2 pb-3" data-testid="computer-audio-access">
+      <div className="text-[11px] text-steel leading-relaxed">
+        {message}
+        {error && <span className="block text-rose">{error}</span>}
+      </div>
+      <SecondaryButton
+        type="button"
+        disabled={busy}
+        onClick={() => void run()}
+        className="h-7 px-3 rounded-full text-[12px] font-medium text-slate whitespace-nowrap shrink-0"
+      >
+        {busy && needsRequest ? "Waiting for macOS" : needsRequest ? "Allow access" : "Open System Settings"}
+      </SecondaryButton>
+    </div>
+  );
+}
+
+function DeviceLabel({ children }: { children: string }) {
+  return <span className="max-w-[200px] truncate text-[12px] text-steel">{children}</span>;
+}
+
+function ProfilePicker({
+  profiles,
+  selectedId,
+  onSelect,
+  onEdit,
+  onManage,
+}: {
+  profiles: NotesProfile[] | null;
+  selectedId: string;
+  onSelect: (id: string) => void;
+  onEdit: () => void;
+  onManage: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLSpanElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDismiss(open, [btnRef, panelRef], () => setOpen(false));
+  const profile = profiles?.find((p) => p.id === selectedId) ?? null;
+  return (
+    <>
+      <span ref={btnRef} className="inline-flex">
+        <SecondaryButton
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={profile ? `Notes profile, ${profile.name}` : "Notes profile"}
+          disabled={profiles === null}
+          onClick={() => setOpen((o) => !o)}
+          className="inline-flex items-center gap-1.5 h-8 pl-3 pr-2.5 rounded-full text-[12.5px] font-medium text-slate whitespace-nowrap"
+        >
+          {profile?.name ?? "Meeting notes"}
+          {profile && <WhereBadge profile={profile} />}
+          <span className="text-steel">
+            <ChevronGlyph size={11} />
+          </span>
+        </SecondaryButton>
+      </span>
+      {open && (
+        <AnchoredPopover anchorRef={btnRef} align="right" width={290} gap={6}>
+          <NotesProfileMenu
+            panelRef={panelRef}
+            profiles={profiles}
+            selectedId={selectedId}
+            onSelect={(id) => {
+              onSelect(id);
+              setOpen(false);
+            }}
+            onEdit={() => {
+              setOpen(false);
+              onEdit();
+            }}
+            onManage={() => {
+              setOpen(false);
+              onManage();
+            }}
+          />
+        </AnchoredPopover>
+      )}
+    </>
+  );
+}

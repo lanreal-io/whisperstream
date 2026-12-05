@@ -106,6 +106,9 @@ def has_target_consent(target: ConsentTarget) -> bool:
     for record in reversed(list_records()):
         if record.get("provider") != target.provider:
             continue
+        if record.get("purpose") is not None:
+            # Purpose-specific records (meeting notes) never grant a connection.
+            continue
         if record.get("event") == "revoked":
             return False
         if (
@@ -148,6 +151,63 @@ def record_consent(
         })
     if legal_identity is not None:
         record.update(legal_identity)
+    with _lock:
+        records = _read_raw(for_write=True)
+        records.append(record)
+        _write_raw(records)
+    return record
+
+
+MEETING_NOTES_PURPOSE = "meeting_notes"
+
+
+def has_meeting_notes_consent(target: ConsentTarget) -> bool:
+    """Exact meeting-notes evidence for this recipient and model.
+
+    Meetings contain other people's speech, so the first cloud draft needs
+    this record on top of the connection's own consent (``has_target_consent``).
+    A later provider revocation or Remove key clears it with the connection.
+    """
+    from .consent_disclosure import MEETING_NOTES_DISCLOSURE_VERSION
+    for record in reversed(list_records()):
+        if record.get("provider") != target.provider:
+            continue
+        if record.get("event") == "revoked":
+            return False
+        if (
+            record.get("purpose") == MEETING_NOTES_PURPOSE
+            and record.get("recipient_identity") == target.identity
+            and record.get("disclosure_version") == MEETING_NOTES_DISCLOSURE_VERSION
+            and record.get("dialog_content_hash")
+        ):
+            return True
+    return False
+
+
+def record_meeting_notes_consent(
+    target: ConsentTarget,
+    *,
+    now: Optional[datetime] = None,
+    legal_identity: dict[str, str] | None = None,
+) -> Dict[str, Any]:
+    """Append the meeting-notes consent record for *target*. Returns it."""
+    from .consent_disclosure import MEETING_NOTES_DISCLOSURE_VERSION, meeting_notes_disclosure_lines
+    if legal_identity is None:
+        from .consent_disclosure import legal_resource_identity
+        legal_identity = legal_resource_identity()
+    record = {
+        "provider": target.provider,
+        "purpose": MEETING_NOTES_PURPOSE,
+        "event": "accepted",
+        "consent_given_at": (now or datetime.now(timezone.utc)).isoformat(),
+        "software_version": _software_version(),
+        "dialog_content_hash": hash_dialog_content("\n".join(meeting_notes_disclosure_lines(target))),
+        "recipient_identity": target.identity,
+        "recipient_endpoint": target.endpoint,
+        "processing_model": target.model,
+        "disclosure_version": MEETING_NOTES_DISCLOSURE_VERSION,
+        **legal_identity,
+    }
     with _lock:
         records = _read_raw(for_write=True)
         records.append(record)

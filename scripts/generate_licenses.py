@@ -616,36 +616,32 @@ def _section2_native(txt: TxtBuilder, rows: Rows) -> None:
         PORTAUDIO_FILE,
     )
 
-    # macOS native helper (whisperstream-macos-stt-worker): FluidAudio 0.14.8
-    # has no package traits, so its whole library target, TTS code included,
-    # is compiled in. Re-review the linked closure if the pin changes.
+    # macOS native helper (whisperstream-macos-stt-worker): FluidAudio is
+    # compiled in with only its Diarizer trait (licence closure reviewed for
+    # distribution). Re-review if the pin or trait set changes.
     txt.line("macOS native helper (whisperstream-macos-stt-worker). These libraries are")
-    txt.line("compiled into the Mac app's native speech helper.")
+    txt.line("compiled into the Mac app's native speech and speaker-label helper.")
     txt.line("")
     emit_native(
         "FluidAudio", "FluidInference", "Apache-2.0",
         "https://github.com/FluidInference/FluidAudio", APACHE_FILE,
-        version="0.14.8",
+        version="0.18.3",
         provenance=(
-            "Revision: 56607d90b97de7d95a731200563bf49aa5beef20",
-            "Package traits: none at this version (the full library target is compiled in)",
+            "Revision: c8b41f98eae668794dd0083bbe028fe7e6585051",
+            "Package traits: Diarizer only (TTS and NemoTextProcessing not linked)",
             "Includes code derived from: VBx (Copyright 2021-2024 BUT Speech@FIT, Apache-2.0); "
-            "NVIDIA NeMo (Copyright NVIDIA Corporation, Apache-2.0); misaki (hexgrad, Apache-2.0)",
+            "NVIDIA NeMo (Copyright NVIDIA Corporation, Apache-2.0); LocalVQE (localai-org, Apache-2.0)",
         ),
     )
     emit_native(
         "fastcluster (via FluidAudio FastClusterWrapper)", "Daniel Müllner; Google Inc.",
         "BSD-2-Clause", "https://github.com/fastcluster/fastcluster",
         LICENSE_TEXTS_DIR / "fastcluster-bsd2.txt",
-        provenance=("Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.14.8",),
+        provenance=("Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.3",),
     )
     emit_native(
-        "Supertonic-derived code (via FluidAudio)", "Supertone Inc.", "MIT",
-        "https://github.com/supertone-inc/supertonic", LICENSE_TEXTS_DIR / "supertonic-mit.txt",
-    )
-    emit_native(
-        "StyleTTS2-derived code (via FluidAudio)", "Aaron (Yinghao) Li", "MIT",
-        "https://github.com/yl4579/StyleTTS2", LICENSE_TEXTS_DIR / "styletts2-mit.txt",
+        "FunASR-derived code (via FluidAudio)", "FunASR", "MIT",
+        "https://github.com/modelscope/FunASR", LICENSE_TEXTS_DIR / "funasr-mit.txt",
     )
 
     ok("Native library attributions written")
@@ -1199,6 +1195,9 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     llama_cpp_mit_file = LICENSE_TEXTS_DIR / "llama-cpp-mit.txt"
     llvm_openmp_file = LICENSE_TEXTS_DIR / "llvm-openmp.txt"
     openrail_m_file = LICENSE_TEXTS_DIR / "openrail-m.txt"
+    openmdw_file = LICENSE_TEXTS_DIR / "openmdw-1.1.txt"
+    nemo_speech_notice_file = LICENSE_TEXTS_DIR / "nemo-speech-0.3.0-NOTICE.txt"
+    nemo_speech_third_party_file = LICENSE_TEXTS_DIR / "nemo-speech-0.3.0-THIRD_PARTY_NOTICES.md"
     stream_mini_license_file = ROOT / "vendor" / "stream-1-mini" / "LICENSE.txt"
     stream_mini_notice_file = ROOT / "vendor" / "stream-1-mini" / "NOTICE.txt"
     kokoro_upstream_notice_file = ROOT / "vendor" / "kokoro" / "UPSTREAM-NOTICE.txt"
@@ -1220,6 +1219,9 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         llama_cpp_mit_file,
         llvm_openmp_file,
         openrail_m_file,
+        openmdw_file,
+        nemo_speech_notice_file,
+        nemo_speech_third_party_file,
         stream_mini_license_file,
         stream_mini_notice_file,
         kokoro_notice_file,
@@ -1241,6 +1243,8 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     txt.line("")
     txt.line("This section covers:")
     txt.line("  - llama-server.exe and its runtime DLLs (bundled in the installer)")
+    txt.line("  - NeMo-Speech.cpp runtime (Windows, bundled) and the Nemotron 3")
+    txt.line("    Diarization model (downloaded for meeting speaker labels)")
     txt.line("  - Qwen3-ASR-0.6B INT8 ONNX model (downloaded for speech recognition)")
     txt.line("  - Cohere Transcribe INT8 ONNX model (downloaded for speech recognition)")
     txt.line("  - Gemma 4 E2B Instruct GGUF model (downloaded on first use)")
@@ -1289,6 +1293,73 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     rows.add(
         "Binary", "LLVM OpenMP", "20.1.8", "Apache-2.0 WITH LLVM-exception",
         "https://github.com/llvm/llvm-project/tree/llvmorg-20.1.8/openmp", "",
+    )
+
+    # ---- 7a2: NeMo-Speech.cpp (Apache-2.0) and Nemotron 3 Diarization (OpenMDW-1.1) ----
+    # Both were reviewed for redistribution; re-review if a pin changes.
+    txt.line(SUB_SEP)
+    txt.line("Component : NeMo-Speech.cpp (binaries/nemo-speech/, Windows)")
+    txt.line("Holder    : NVIDIA CORPORATION & AFFILIATES")
+    txt.line("License   : Apache-2.0")
+    txt.line("Release   : v0.3.0 (Vulkan build)")
+    txt.line("URL       : https://github.com/NVIDIA/NeMo-Speech.cpp")
+    txt.line(SUB_SEP)
+    txt.line("")
+    txt.line("nemo-speech.exe and its DLLs are bundled in the Windows installer to run")
+    txt.line("the meeting speaker-label model. The runtime's full license tree ships")
+    txt.line("beside it in binaries/nemo-speech/licenses/. Its NOTICE and third-party")
+    txt.line("notices follow, then the Apache License 2.0.")
+    txt.line("")
+    txt.raw(nemo_speech_notice_file.read_text(encoding="utf-8"))
+    txt.line("")
+    txt.raw(nemo_speech_third_party_file.read_text(encoding="utf-8"))
+    txt.line("")
+    txt.raw(APACHE_FILE.read_text(encoding="utf-8", errors="replace"))
+    txt.line("")
+    rows.add(
+        "Binary", "NeMo-Speech.cpp", "0.3.0", "Apache-2.0",
+        "https://github.com/NVIDIA/NeMo-Speech.cpp", "",
+    )
+
+    txt.line(SUB_SEP)
+    txt.line("Component : Nemotron 3 Diarization (GGUF q8_0, downloaded on demand)")
+    txt.line("Publisher : NVIDIA Corporation")
+    txt.line("License   : OpenMDW-1.1")
+    txt.line("Source    : https://huggingface.co/nvidia/Nemotron-3-Diarization")
+    txt.line("Revision  : f667ed73aee57d40cc39428eb768b4fd87a0a29e")
+    txt.line("File      : Nemotron-3-Diarization.q8_0.gguf")
+    txt.line("SHA-256   : 08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1")
+    txt.line(SUB_SEP)
+    txt.line("")
+    txt.line("The model is downloaded from NVIDIA's repository to Whisperstream's model")
+    txt.line("directory the first time a meeting is processed on Windows, and is not")
+    txt.line("bundled in the installer. The OpenMDW License Agreement appears verbatim below.")
+    txt.line("")
+    txt.raw(openmdw_file.read_text(encoding="utf-8"))
+    txt.line("")
+    rows.add(
+        "Model", "Nemotron 3 Diarization", "q8_0 GGUF", "OpenMDW-1.1",
+        "https://huggingface.co/nvidia/Nemotron-3-Diarization", "",
+    )
+
+    txt.line(SUB_SEP)
+    txt.line("Component : Nemotron 3 Diarization (Core ML conversion, downloaded on demand, Mac)")
+    txt.line("Publisher : NVIDIA Corporation (model); Fluid Inference (Core ML conversion)")
+    txt.line("License   : OpenMDW-1.1")
+    txt.line("Source    : https://huggingface.co/FluidInference/nemotron-3-diarization-coreml")
+    txt.line("Revision  : 25a90f97f254428d4b30374b76af9c74fdee8327")
+    txt.line("Files     : learnable_sil_emb.bin, monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/")
+    txt.line("Origin    : converted from nvidia/Nemotron-3-Diarization (Nemotron-3-Diarization.nemo)")
+    txt.line(SUB_SEP)
+    txt.line("")
+    txt.line("Fluid Inference's Core ML conversion of NVIDIA's model is downloaded to")
+    txt.line("Whisperstream's model directory the first time a meeting is processed on a")
+    txt.line("Mac, and is not bundled in the app. It carries the same OpenMDW License")
+    txt.line("Agreement, version 1.1, reproduced in full above.")
+    txt.line("")
+    rows.add(
+        "Model", "Nemotron 3 Diarization (Core ML)", "offline preset", "OpenMDW-1.1",
+        "https://huggingface.co/FluidInference/nemotron-3-diarization-coreml", "",
     )
 
     # ---- 7b: Qwen3-ASR-0.6B INT8 ONNX (Apache-2.0) ----
@@ -1814,7 +1885,7 @@ def _build_report(
     w(f"- Rust closure: extracted via `{rust_tool_used}` against `src-tauri/Cargo.toml`.")
     w("- Native libs (ONNX Runtime, sherpa-onnx, PortAudio) are manually attributed in SECTION 2 of `THIRD_PARTY_LICENSES.txt`.")
     w("- NVIDIA Parakeet TDT 0.6B v3 model license is fetched from HuggingFace at audit time.")
-    w(f"- Bundled binaries (llama.cpp/llama-server.exe, MIT, release {LLAMA_CPP_RELEASE_TAG}; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception) and downloadable models (Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.")
+    w(f"- Bundled binaries (llama.cpp/llama-server.exe, MIT, release {LLAMA_CPP_RELEASE_TAG}; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.")
     w("")
     w("## Python runtime closure (uv tree --no-dev)")
     w("")

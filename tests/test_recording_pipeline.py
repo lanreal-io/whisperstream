@@ -2378,6 +2378,7 @@ def test_chunk_timeouts_emit_once_per_recording(_make_app) -> None:
         enhancement_enabled=True,
         enhancement_provider="local",
         enhancement_words_per_chunk=4,
+        enhancement_chunk_plan_custom=True,
         enhancement_limit_first_chunk=False,
         profiles=[{"id": "chat", "name": "Chat", "prompt": "chat"}],
         default_profile_id="chat",

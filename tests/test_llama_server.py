@@ -734,6 +734,24 @@ def test_residency_pin_suppresses_idle_offload_without_mutating_timeout(
     supervisor._loop.call_soon_threadsafe.assert_not_called()
 
 
+def test_release_resident_restores_idle_offload(tmp_path: Path):
+    from whisperstream.llama_server import LlamaServerSupervisor
+
+    supervisor = LlamaServerSupervisor(
+        tmp_path / "model.gguf",
+        binary_path=tmp_path / "llama-server.exe",
+        idle_timeout_seconds=17.0,
+    )
+    supervisor.pin_resident()
+    with patch("threading.Timer") as timer_constructor:
+        supervisor.release_resident()
+        supervisor.release_resident()  # idempotent
+
+    assert supervisor.is_residency_pinned is False
+    timer_constructor.assert_called_once()
+    assert timer_constructor.call_args.args[0] == 17.0
+
+
 @pytest.mark.asyncio
 async def test_unpinned_idle_expiry_still_schedules_stop(tmp_path: Path):
     """The existing idle-offload path remains active without a runtime pin."""

@@ -1,7 +1,7 @@
 //! Windows owner for native window, tray, startup, and HWND behavior.
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 use tauri_plugin_autostart::ManagerExt;
@@ -840,20 +840,36 @@ pub(crate) fn install(app: &mut tauri::App, presentation: LaunchPresentation) ->
     }
 
     let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    // Starts disabled until the poller reads the engine's meeting state.
+    let meeting_item = MenuItem::with_id(
+        app,
+        crate::tray_meeting::MEETING_ITEM_ID,
+        crate::tray_meeting::START_LABEL,
+        false,
+        None::<&str>,
+    )?;
+    let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&settings_item, &meeting_item, &separator, &quit_item])?;
+    let tray_meeting = crate::tray_meeting::TrayMeeting::spawn(meeting_item.clone());
+    let menu_meeting = tray_meeting.clone();
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     let _tray = TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip("Whisperstream")
-        .on_menu_event(|app, event| match event.id.as_ref() {
+        .on_menu_event(move |app, event| match event.id.as_ref() {
             "settings" => show_main_window(app),
+            crate::tray_meeting::MEETING_ITEM_ID => menu_meeting.activate(app),
             "quit" => request(app, WindowRole::Main, WindowAction::Quit),
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
+        .on_tray_icon_event(move |tray, event| {
+            // Hovering precedes opening the menu: refresh the meeting label.
+            if matches!(event, TrayIconEvent::Enter { .. }) {
+                tray_meeting.refresh();
+            }
             let should_show = matches!(
                 event,
                 TrayIconEvent::Click {

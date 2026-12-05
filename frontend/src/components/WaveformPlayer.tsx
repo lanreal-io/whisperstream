@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { SecondaryButton } from "./SecondaryButton";
 
@@ -27,6 +27,16 @@ interface WaveformPlayerProps {
    *  omitted, the save control is not rendered. The page owns the Tauri dialog
    *  + decrypt round-trip; the player stays presentational. */
   onSave?: () => void | Promise<void>;
+  /** Optional per-bar colour by position (0..1), e.g. the speaker at that
+   *  time in a meeting. Unplayed bars mute it; played bars use it fully. */
+  barColor?: (fraction: number) => string;
+  /** External seek (click-to-seek from a transcript). A new `nonce` seeks to
+   *  `seconds`, and starts playback when `play` is set. */
+  seekRequest?: { seconds: number; nonce: number; play?: boolean } | null;
+  /** Play only these spans (seconds, sorted): playback that reaches the end
+   *  of one jumps to the next and stops after the last, so a meeting can be
+   *  heard one speaker at a time. Null or empty plays everything. */
+  segments?: { start: number; end: number }[] | null;
 }
 
 const SEEK_NUDGE_S = 5;
@@ -134,7 +144,10 @@ function SaveSpinner() {
   );
 }
 
-export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave }: WaveformPlayerProps) {
+/** Short pauses between kept spans are played, not skipped. */
+const SEGMENT_JOIN_S = 0.6;
+
+export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, seekRequest, segments }: WaveformPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
@@ -200,7 +213,49 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave }: Waveform
     };
   }, []);
 
+  // Segment playback: while playing, a position outside every kept span
+  // jumps to the next span, or pauses after the last one. Checked every
+  // frame, since timeupdate fires only a few times a second.
+  const spans = useMemo(() => {
+    const out: { start: number; end: number }[] = [];
+    for (const s of segments ?? []) {
+      const last = out[out.length - 1];
+      if (last && s.start - last.end <= SEGMENT_JOIN_S) last.end = Math.max(last.end, s.end);
+      else out.push({ start: s.start, end: s.end });
+    }
+    return out;
+  }, [segments]);
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !playing || spans.length === 0) return;
+    let frame = 0;
+    const tick = () => {
+      const t = el.currentTime;
+      if (!spans.some((s) => t >= s.start - 0.05 && t < s.end)) {
+        const next = spans.find((s) => s.start > t);
+        if (next) el.currentTime = next.start;
+        else el.pause();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, spans]);
+
   const playedFraction = totalSeconds > 0 ? currentTime / totalSeconds : 0;
+
+  // External seek requests (meeting transcript "Play from" and timestamps).
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !seekRequest) return;
+    el.currentTime = Math.max(0, seekRequest.seconds);
+    setCurrentTime(Math.max(0, seekRequest.seconds));
+    if (seekRequest.play) {
+      el.play().catch(() => {
+        /* autoplay/permission edge: leave the button in the paused state */
+      });
+    }
+  }, [seekRequest]);
 
   const seekToFraction = (frac: number) => {
     const el = audioRef.current;
@@ -337,9 +392,13 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave }: Waveform
                 width: BAR_W,
                 flexShrink: 0,
                 borderRadius: 1,
-                background: played
-                  ? "linear-gradient(to top, var(--color-frost-deep), var(--color-frost))"
-                  : "color-mix(in srgb, var(--frost-muted) 45%, transparent)",
+                background: barColor
+                  ? played
+                    ? barColor(i / bars.length)
+                    : `color-mix(in srgb, ${barColor(i / bars.length)} 45%, transparent)`
+                  : played
+                    ? "linear-gradient(to top, var(--color-frost-deep), var(--color-frost))"
+                    : "color-mix(in srgb, var(--frost-muted) 45%, transparent)",
               }}
             />
           );

@@ -5,6 +5,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use whisperstream_macos_stt_worker::bridge::FluidAudio;
+use whisperstream_macos_stt_worker::system_audio;
+use whisperstream_macos_stt_worker::diarize;
 use whisperstream_macos_stt_worker::{
     decode_pcm16_mono_16khz, normalize_expected_text, run_consecutive,
 };
@@ -93,6 +95,36 @@ fn run() -> Result<(), &'static str> {
 }
 
 fn main() -> ExitCode {
+    // Meeting computer-audio capture: one fixed flag, no other arguments.
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    // Meeting speaker diarization: one-shot, flag plus three arguments.
+    let flag = arguments.first().and_then(|flag| flag.to_str());
+    if flag == Some(diarize::STREAM_FLAG) {
+        let Some(rest) = arguments[1..].iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<_>>>() else {
+            eprintln!("diarize_failed stage=arguments");
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(diarize::run_stream(&rest).clamp(0, 255) as u8);
+    }
+    if flag == Some(diarize::DIARIZE_FLAG) {
+        let Some(rest) = arguments[1..].iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<_>>>() else {
+            eprintln!("diarize_failed stage=arguments");
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(diarize::run(&rest).clamp(0, 255) as u8);
+    }
+    if arguments.len() == 1 {
+        match arguments[0].to_str() {
+            Some(system_audio::CAPTURE_FLAG) => {
+                return ExitCode::from(system_audio::run_capture().clamp(0, 255) as u8);
+            }
+            Some(system_audio::SUPPORTED_FLAG) => {
+                println!("{{\"schema\":1,\"system_audio_supported\":{}}}", system_audio::supported());
+                return ExitCode::SUCCESS;
+            }
+            _ => {}
+        }
+    }
     if env::args_os().len() == 1 {
         let code = whisperstream_macos_stt_worker::worker::run_protocol_worker();
         return ExitCode::from(code as u8);

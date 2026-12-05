@@ -2141,33 +2141,49 @@ export function Enhancement({
                   <Section
                     index={4}
                     title="Words per chunk"
-                    description="Dictations longer than this are split. Later chunks may vary slightly to keep sentences together."
+                    description={
+                      config.enhancement_chunk_plan_custom
+                        ? "Dictations longer than this are split, keeping sentences together. Your setting applies to every model."
+                        : "Dictations longer than this are split, keeping sentences together. Matches your cleanup model until you change it."
+                    }
                     descriptionId="enhancement-words-per-chunk-help"
                     inline
                     last
                     disabled={!(config.enhancement_chunked_cleanup ?? true)}
                   >
-                    <input
-                      type="number"
-                      min={20}
-                      max={500}
-                      step={1}
-                      value={config.enhancement_words_per_chunk ?? 120}
-                      aria-label="Words per chunk"
-                      aria-describedby="enhancement-words-per-chunk-help"
-                      disabled={!(config.enhancement_chunked_cleanup ?? true)}
-                      onChange={(event) => {
-                        const value = event.currentTarget.valueAsNumber;
-                        if (Number.isFinite(value)) {
-                          onConfigChange({ enhancement_words_per_chunk: value });
-                        }
-                      }}
-                      onFocus={onInputFocus}
-                      onBlur={onInputBlur}
-                      className={`${inputBase} w-20 px-3 text-right disabled:cursor-not-allowed`}
-                      style={inputBaseStyle}
-                    />
+                    <div className="flex items-center gap-2">
+                      {config.enhancement_chunk_plan_custom && (
+                        <SecondaryButton
+                          onClick={() => onConfigChange({ enhancement_chunk_plan_custom: false })}
+                          disabled={!(config.enhancement_chunked_cleanup ?? true)}
+                          className="h-8 px-4 rounded-full text-[12px] font-medium text-slate shrink-0"
+                        >
+                          Use model default
+                        </SecondaryButton>
+                      )}
+                      <input
+                        type="number"
+                        min={20}
+                        max={500}
+                        step={1}
+                        value={config.enhancement_words_per_chunk ?? 120}
+                        aria-label="Words per chunk"
+                        aria-describedby="enhancement-words-per-chunk-help"
+                        disabled={!(config.enhancement_chunked_cleanup ?? true)}
+                        onChange={(event) => {
+                          const value = event.currentTarget.valueAsNumber;
+                          if (Number.isFinite(value)) {
+                            onConfigChange({ enhancement_words_per_chunk: value });
+                          }
+                        }}
+                        onFocus={onInputFocus}
+                        onBlur={onInputBlur}
+                        className={`${inputBase} w-20 px-3 text-right disabled:cursor-not-allowed`}
+                        style={inputBaseStyle}
+                      />
+                    </div>
                   </Section>
+
 
                   <Section
                     index={5}

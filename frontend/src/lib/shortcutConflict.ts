@@ -101,3 +101,34 @@ export function namedShortcutConflict(
     ? `This shortcut is already used by ${conflict.action}.`
     : null;
 }
+
+/**
+ * Conflict hint for the meeting shortcut, shared by its Controls row and the
+ * Meeting settings row (both edit `meeting_shortcut`). Mirrors the backend's
+ * reserved set in `config_manager.py`, which clears a conflicting meeting
+ * shortcut, so the hint explains why a duplicate would not stick.
+ */
+export function meetingShortcutConflict(config: {
+  meeting_shortcut?: string;
+  push_to_talk_shortcut: string;
+  toggle_shortcut: string;
+  paste_last_shortcut: string;
+  paste_last_original_shortcut: string;
+  claude_view_shortcut?: string;
+  agents_toggle_shortcut?: string;
+  profile_hotkeys?: Record<string, string>;
+}): string | null {
+  const shortcut = config.meeting_shortcut ?? "";
+  return (
+    currentShortcutConflict(shortcut) ||
+    crossFieldConflict(shortcut, [
+      config.push_to_talk_shortcut,
+      config.toggle_shortcut,
+      config.paste_last_shortcut,
+      config.paste_last_original_shortcut,
+      config.claude_view_shortcut ?? "",
+      config.agents_toggle_shortcut ?? "",
+      ...Object.values(config.profile_hotkeys ?? {}),
+    ])
+  );
+}

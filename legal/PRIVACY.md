@@ -1,8 +1,8 @@
 # Whisperstream Privacy Policy
 
-**Version 1.1**
+**Version 1.2**
 
-**Effective 2026-10-26**
+**Effective 2026-11-13**
 
 This Privacy Policy explains how Lanreal Technologies Inc. ("Lanreal,"
 "we," "us," or "our") collects, uses, shares, and retains personal
@@ -17,6 +17,9 @@ Windows and for macOS on Apple silicon. It captures microphone audio when
 you press a push-to-talk hotkey, transcribes that audio on your own
 computer using a speech recognition model that runs entirely on your
 device, and types the resulting text into the focused window. **Speech recognition runs on your device.**
+An optional Meetings feature records your microphone and your computer's
+audio output, then transcribes the meeting and labels its speakers on your
+device (Section 3.14).
 The source edition is free of charge and includes all features without activation. It does
 not validate licenses or submit in-app ratings, reviews, feedback or feature
 requests. This policy applies whether you build the Software from source or
@@ -26,12 +29,13 @@ for signed updates (Section 3.2).
 
 App-managed model downloads use pinned public Hugging Face URLs, with GitHub
 release archives available as a verified backup for supported speech models.
-Kokoro model downloads use Hugging Face only. These requests disclose your IP address, ordinary HTTP
+Kokoro and meeting speaker-label model downloads use Hugging Face only. These requests disclose your IP address, ordinary HTTP
 headers and the requested model URL to the serving hosts and their delivery
 infrastructure. There is no remote model-availability manifest, and no build
 requests an online cloud-model list.
 Other data may leave your device when you deliver text to a destination
-application, enable optional cloud cleanup, or open external help (Section 3.12).
+application, enable optional cloud cleanup, choose cloud drafting for meeting
+notes (Section 3.14), or open external help (Section 3.12).
 
 Imported audio remains local, although its resulting transcript may enter
 cloud cleanup if you enabled it. Agent Speak exchanges content with Codex or Claude Code over the local loopback
@@ -181,7 +185,8 @@ identifies the Cohere artifact, but your selected language remains local and
 is not included in the request. No audio or transcript is sent to Cohere or
 Hugging Face or GitHub for speech recognition. Optional cloud cleanup is separate
 (Section 6). Model-host roles and international transfers are described in
-Sections 5 and 7.
+Sections 5 and 7. The speaker-label model used for meetings is described in
+Section 3.14.
 
 ### 3.4 Data that stays on your device
 
@@ -201,7 +206,7 @@ specific exceptions to local-only handling:
   "Local transcript history" entry below. No audio data is ever
   transmitted off your device.
 
-**Voice data is not biometric data.** The speech recognition model processes your voice solely to convert speech into text. It does not create a voiceprint, does not perform speaker identification or authentication, and does not extract or store any biometric identifier from your voice. Under the GDPR (Article 9), biometric data is subject to enhanced protections only when processed for the purpose of uniquely identifying a natural person. Because the Software processes voice exclusively for transcription and not for identification, the voice data handled by the Software does not constitute biometric data within the meaning of Article 9.
+**Voice data is not biometric data.** The speech recognition model processes your voice solely to convert speech into text. It does not create a voiceprint, does not perform speaker identification or authentication, and does not extract or store any biometric identifier from your voice. In meetings, a separate on-device speaker-label model tells the voices within a single recording apart so the transcript can show who spoke when, as anonymous labels such as "Speaker 2" (Section 3.14). It does not determine who a speaker is, does not compare voices across recordings, and the Software stores no voiceprint or other voice template; only the resulting time ranges and labels, and any names you type, are saved. Under the GDPR (Article 9), biometric data is subject to enhanced protections only when processed for the purpose of uniquely identifying a natural person. Because the Software processes voice for transcription and within-recording speaker labelling, and not for identification, the voice data handled by the Software does not constitute biometric data within the meaning of Article 9.
 
 - **Transcribed text.** The text produced by the speech recognition
   model is typed into the window you have focused. If you keep the
@@ -243,6 +248,10 @@ specific exceptions to local-only handling:
   the default) automatically removes older entries. You may also
   delete an individual entry or clear the entire history at any time.
   See Section 8 for retention and deletion details.
+- **Meetings.** Meeting audio, transcripts, speaker names and notes are
+  kept on your device, encrypted, in the Meetings tab, separately from
+  dictation history. Section 3.14 describes what is captured, stored and,
+  only if you choose cloud drafting, sent.
 - **Local diagnostic logs.** In ordinary use, voluntary Lockdown Mode, and
   administrator-managed Lockdown Mode, the Software writes
   content-free operational events to a local `whisperstream.log` file
@@ -288,7 +297,8 @@ this Section 3.4. Particular content may nevertheless leave your device
 through a separate, user-directed flow described elsewhere in this
 Policy: finished text is delivered to the destination application under
 Section 3.10; a transcript may be sent to the cloud-cleanup provider you
-configure under Section 6; an Agent Speak reply is returned to Codex or
+configure under Section 6; a meeting transcript may be sent for cloud
+notes drafting under Section 3.14; an Agent Speak reply is returned to Codex or
 Claude Code under Section 3.11. Those recipients
 control their own copies under the terms identified in the applicable
 section. If you choose to download a diagnostic archive, the backend builds
@@ -327,7 +337,8 @@ obligations. When Lockdown Mode is on:
 - **AI cleanup runs on your device only.** The cloud providers and
   self-specified endpoints described in Section 6 are disabled, and AI
   cleanup is forced to the on-device model, so Whisperstream does not
-  send that transcript to a configured cleanup provider.
+  send that transcript to a configured cleanup provider. Meeting notes are
+  likewise drafted only on your device (Section 3.14).
 - **Your transcript history is locked behind a password.** A key
   derived from a password you choose wraps the transcript encryption key,
   and a key derived from a one-time recovery code wraps it separately.
@@ -603,6 +614,118 @@ workflow is separate from the app's optional BYOK feature and its provider
 permissions. Contact `support@whisperstream.io` about our handling of
 correspondence.
 
+### 3.14 Meeting recording and notes
+
+Meetings is an optional feature for recording a conversation, such as a call
+or an in-person meeting, and turning it into a transcript that shows who spoke,
+with notes. Nothing is recorded until you start a meeting, and recording stops
+when you end it. Lanreal does not receive meeting audio, transcripts, speaker
+names or notes.
+
+**What is captured.** A meeting records two channels: your microphone, and
+your computer's audio output, so that people on a call are recorded as well as
+you. On Windows, computer audio is everything your computer plays through its
+default playback device, including sounds from other applications. On macOS
+14.2 or later, it is the audio played by applications on your Mac, captured
+only after you grant the System Audio Recording permission that macOS asks
+for; without it, or on earlier macOS versions, the meeting records the
+microphone only. You can turn off either source in the meeting settings, but
+not both. Anything you dictate during a meeting is also heard by the meeting
+microphone and appears in the meeting transcript.
+
+**Transcription and speaker labels on your device.** Both channels are
+transcribed on your device by the speech recognition model, and echo of your
+speakers in the microphone is detected on your device. During and after the
+meeting, an on-device speaker-label model divides each channel into anonymous
+speakers, such as "Speaker 2"; the microphone speaker may be labelled "You".
+You can name, merge and reassign speakers. Names you type are stored with the
+meeting and may be offered as suggestions in later meetings. As explained in
+Section 3.4, speaker labelling does not identify people and keeps no
+voiceprint. No meeting audio or transcript is sent off your device for
+transcription or speaker labelling.
+
+**Speaker-label model download.** If the speaker-label model is not already
+installed, the Software downloads it the first time a meeting needs it. On
+Windows this is NVIDIA's Nemotron 3 Diarization model (about 107 MB) from
+NVIDIA's `nvidia/Nemotron-3-Diarization` repository on Hugging Face. On macOS
+it is a Core ML conversion of the same model (about 199 MB) from Fluid
+Inference's `FluidInference/nemotron-3-diarization-coreml` repository on
+Hugging Face. Both are requested from pinned revisions with no automatic backup
+host, verified against pinned checksums before installation, and stored in the
+`models` folder of the application data directory or your custom model storage
+location. As with the downloads in Section 3.3, Hugging Face and its delivery
+infrastructure receive your IP address, ordinary HTTP headers including the
+download library's User-Agent, and the requested URL, which identifies the
+model. The request does not include meeting audio, transcripts, speaker names,
+notes, a license key, an account or device identifier, an authentication token
+or a cloud-provider API key. The speaker-label runtime is included with the
+Software, makes no network requests of its own and loads only the model file
+the Software downloaded.
+
+**Storage and deletion.** Meetings are saved in the encrypted local store used
+for transcript history, under the AES-256-GCM data key and key protection
+described in Sections 3.4 and 12, and the Lockdown Mode password protection in
+Section 3.6 when it is on. The title, speaker names, transcript, your own notes
+and drafted notes are encrypted. Meeting audio is saved as encrypted segments
+while you record, so that a meeting interrupted by a crash can be recovered.
+Lightweight metadata (a meeting identifier, start and end times, duration,
+processing state, any failure reason and the audio location) is stored
+unencrypted so the list can be shown. "Keep audio" is on by default; when it is
+off, a meeting's audio is deleted once its speaker labels are complete, and
+kept if processing failed. Meetings follow the transcript-history retention
+window (Section 8), and you can delete a meeting at any time, which removes its
+transcript, notes and audio. Clearing dictation history does not delete
+meetings. Deletion uses ordinary database and file deletion, as described in
+Section 8. Diagnostic logs exclude meeting titles, names, notes, transcripts
+and audio. If you copy or export a meeting's notes, transcript or audio (as a
+Markdown or WAV file), that copy is unencrypted, is not removed by retention,
+and is under your control.
+
+**Notes drafting.** Notes are drafted only when you choose Draft notes or
+Redraft, or after a meeting if you turn on automatic drafting, which is off by
+default. They are drafted in one of two ways:
+
+- **On your device.** Local drafting uses the Gemma model described in Section
+  3.8, and the transcript does not leave your device.
+- **By your selected cloud provider or endpoint.** If you selected a cloud
+  provider or self-specified endpoint for AI cleanup (Section 6), notes are
+  drafted there only when AI cleanup is on, that connection's own consent and
+  credential are in place, and you have also accepted a separate meeting-notes
+  notice for that exact provider, endpoint and model. The notice explains that
+  the full transcript, including what other people said, is sent. Changing the
+  provider, endpoint or model asks again, and each request re-checks these
+  conditions.
+
+For a cloud draft, the Software sends the meeting transcript text with its
+speaker names or labels and time offsets, the notes drafted so far, Lanreal's
+fixed drafting instructions and any style instructions in the notes profile you
+chose, together with the model identifier, credential and ordinary connection
+information described in Section 6.2. Depending on the provider, the meeting is
+sent in one request or in several parts. Meeting audio, the meeting title and
+your own meeting notes are not sent. Transcript text is sent only for a draft;
+the connection checks in Section 6.2 send no meeting content. The provider
+handles what it receives under Sections 6.1, 6.6 and 8.
+
+**Lockdown Mode.** While Lockdown Mode is on, meeting notes are drafted only on
+your device, and no meeting content is sent to a cloud provider or endpoint.
+While the history is locked, you cannot start a meeting or open meeting
+content, but you can always end a meeting in progress. If the history locks
+during a meeting, recent audio is held in memory for a few minutes until you
+unlock, after which recording stops; speaker labelling waits until you unlock.
+Opening or changing meeting content is recorded in the content-free access log
+described in Section 3.4. Lockdown Mode does not stop the speaker-label model
+download described above, which carries no meeting content.
+
+**Recording other people.** Meetings usually capture other people's voices and
+words. You decide when to record, what to keep and whether to share it, and you
+are responsible for telling the people you record and obtaining their consent
+where the law requires it. Some jurisdictions require the consent of everyone
+in a conversation before it is recorded. The Software reminds you of this once,
+before your first meeting. If you use cloud drafting, make sure the people in
+the meeting are comfortable with their words being sent to your provider. An
+organization deploying the Software remains responsible for its own notices,
+lawful basis and safeguards for the people it records (Section 4).
+
 ## 4. Why We Process Your Information
 
 The purposes and GDPR Article 6 bases below describe current operation. A
@@ -629,8 +752,8 @@ establish an international-transfer mechanism; see Section 7.
   Cloudflare, to deliver signed updates you accept, under Article 6(1)(f), its
   legitimate interest in keeping the Software secure and current. Builds from
   source make no such request.
-- **Features you operate.** Local capture, transcription, cleanup, history
-  and delivery serve the purposes for which you or your organization use the
+- **Features you operate.** Local capture, transcription, cleanup, history,
+  meeting recording and notes, and delivery serve the purposes for which you or your organization use the
   Software. You select the content and its use. We explain these operations
   for transparency; not every local file is processed for Lanreal's purposes.
   Organizations remain responsible for their own lawful basis and safeguards.
@@ -716,10 +839,11 @@ for its decision to submit the content. The app's BYOK provider permissions
 are separate.
 
 1. **Hugging Face, Inc.** (United States) -- public model delivery described in
-   Sections 3.3, 3.7 and 3.8.
+   Sections 3.3, 3.7, 3.8 and 3.14.
    Hugging Face and its delivery infrastructure receive the connection data
-   described in Sections 3.3, 3.7 and 3.8, including downloads of Stream-1 Mini
-   and Gemma for local cleanup. Hugging Face determines its own
+   described in Sections 3.3, 3.7, 3.8 and 3.14, including downloads of
+   Stream-1 Mini and Gemma for local cleanup and the meeting speaker-label
+   model. Hugging Face determines its own
    purposes for operating, securing and maintaining its services and acts as
    an independent controller for those uses. Its privacy policy is at
    `https://huggingface.co/privacy`. The installed tool requests files directly
@@ -875,6 +999,11 @@ is covered by the same consent you give when you first enable the
 feature under Section 6.5, and the Software will not send a probe
 to any provider for which that consent has not been recorded.
 
+**Meeting notes.** Drafting meeting notes with your selected provider is a
+separate request that needs its own meeting-notes permission in addition to the
+consent above. Section 3.14 describes what it sends; turning off AI cleanup or
+turning on Lockdown Mode also stops it.
+
 ### 6.3 Provider response handling
 
 **Explicit previews and saved-text cleanup.** A prompt preview sends the sample
@@ -944,7 +1073,8 @@ or have any ability to recover your credential.
   all of the cloud providers and self-specified endpoints listed in
   Section 6.1 are disabled and AI cleanup is forced to the on-device
   model, so no transcribed text leaves your device through the cleanup
-  pipeline, regardless of any provider you may have configured.
+  pipeline or meeting notes drafting, regardless of any provider you may have
+  configured.
 
 ### 6.6 Relationship to Section 5 (service providers and other recipients)
 
@@ -1127,6 +1257,16 @@ its retention practices. We distinguish those roles when handling your request.
   login Keychain item labelled "Whisperstream transcript encryption key";
   deleting the app or its data directory does not remove it, and you can
   delete it in Keychain Access.
+- **Meetings (Section 3.14):** retained on your own device only, encrypted
+  in the same store and under the same retention window as the local
+  transcript history, and never transmitted to Lanreal. The age-based
+  cleanup removes whole meetings (transcript, notes and audio) but never a
+  meeting still recording or processing. With "Keep audio" off, a meeting's
+  audio is deleted once its speaker labels are complete. You may delete a
+  meeting at any time; clearing dictation history does not delete meetings.
+  The same ordinary-deletion limits apply, and exported copies remain outside
+  the Software's deletion control. A cloud provider you used for meeting
+  notes retains what it received under its own terms (see below).
 - **Local diagnostic logs:** the active file and up to three 2 MiB backups
   are retained locally by size-based rotation in ordinary use, voluntary
   Lockdown, and administrator-managed Lockdown. The supplemental Lockdown
@@ -1237,12 +1377,13 @@ never collects, never transmits, and never retains. It is intended as
 an explicit companion to Section 3, so that you can see not just what
 the Software does, but also what it does not do.
 
-- **No audio recordings leave your device.** Microphone audio is
-  processed by the speech recognition model on your device and is never
-  uploaded to any server for any reason. If you keep audio saving
-  enabled in the local transcript history (Section 3.4), a copy of the
-  recording is stored encrypted on your own device only; it still
-  never leaves your device.
+- **No audio recordings leave your device.** Microphone audio, and the
+  computer audio recorded in meetings, is processed on your device and is
+  never uploaded to any server for any reason. If you keep audio saving
+  enabled in the local transcript history (Section 3.4) or keep meeting
+  audio (Section 3.14), a copy of the recording is stored encrypted on your
+  own device only; it still never leaves your device. A file you choose to
+  export is under your control.
 - **By default, no transcribed text leaves your device.** In the
   default configuration of the Software, the output of the speech
   recognition model is typed into the focused window, and the Software
@@ -1250,7 +1391,8 @@ the Software does, but also what it does not do.
   may be stored in the local, encrypted transcript history on your own
   device (Section 3.4). It is not automatically uploaded. Section 6 describes
   explicit provider requests, including shorter preview samples and selected
-  saved-text cleanup. Ordinary dictation skips cloud cleanup for transcripts
+  saved-text cleanup; Section 3.14 describes cloud drafting of meeting notes,
+  which needs its own permission. Ordinary dictation skips cloud cleanup for transcripts
   of three words or fewer unless they contain a saved Boost term from your
   Dictionary. Remote requests go only to your selected provider
   over HTTPS; the provider may retain submitted content after the request ends.
@@ -1267,7 +1409,7 @@ the Software does, but also what it does not do.
   Plausible, or any comparable service. No automatic event streams,
   per-action tracking, or behavioural profiling are sent to any
   server. In the open-source edition, model-download connection data leaves your device
-  through the model-host routes in Sections 3.3, 3.7 and 3.8. Optional cloud
+  through the model-host routes in Sections 3.3, 3.7, 3.8 and 3.14. Optional cloud
   post-processing is separately controlled under Section 6. Built from source,
   the Software makes no application-update requests; the
   official installer build makes only those described in Section 3.2.
@@ -1520,7 +1662,9 @@ cleanup. In particular:
   to separately authenticated ciphertext when the data key is available;
   if the history is locked, migration is deferred and retried after unlock.
   The replacement of a legacy database value uses ordinary SQLite updating
-  and is not represented as secure erasure of storage remnants.
+  and is not represented as secure erasure of storage remnants. Meetings
+  (Section 3.14) use the same data key; their content and audio segments are
+  encrypted the same way, with lifecycle metadata left unencrypted.
 - When Lockdown Mode (Section 3.6) is on, the Software adds a password
   layer to the transcript history. A key derived from a password you
   choose (using the scrypt key-derivation function) and a separate key
@@ -1625,15 +1769,17 @@ Cal. Civ. Code Section 1798.140. Current app flows are described in Section 3.
   message or attachment.
 - **Biometric information:** Lanreal does not receive voiceprints or biometric
   identifiers. On-device speech recognition transcribes audio without using it
-  to identify the speaker; local audio and history remain under your control.
+  to identify the speaker. Meeting speaker labels tell voices apart within one
+  recording without identifying anyone or keeping a voiceprint (Section 3.4);
+  local audio, meetings and history remain under your control.
 - **Internet or other electronic network activity information:** the connections for delivery, chosen external
   visits and submissions described in Section 3. Optional cloud cleanup sends
   requests directly to the provider you choose under Section 6.
 - **Geolocation data:** the app requests no location data. Network recipients can
   infer an approximate location from an IP address under their own policies.
 - **Audio, electronic, visual, thermal, olfactory or similar information:** messages and attachments
-  voluntarily supplied to Lanreal or GitHub. Local dictation audio
-  and history are not automatically sent to Lanreal.
+  voluntarily supplied to Lanreal or GitHub. Local dictation audio,
+  meetings and history are not automatically sent to Lanreal.
 - **Professional or employment-related information:** not requested; it can
   appear in a voluntary message or attachment.
 - **Education information:** not requested; it can appear in a voluntary
@@ -1668,7 +1814,8 @@ apply to the records and purposes described in Sections 3-5:
   terms, not as Lanreal's service providers or contractors. Lanreal pays for
   these subscriptions and receives no payment or other valuable consideration
   for the content. You can ask us not to use these tools for your message.
-- Optional cleanup providers receive the user-directed requests in Section 6;
+- Optional cleanup providers receive the user-directed requests in Section 6,
+  including meeting notes drafts you choose to send under Section 3.14;
   those are separate from Lanreal's handling of correspondence.
 
 **Sale, sharing and sensitive information.** Lanreal does not sell personal

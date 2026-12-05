@@ -8,12 +8,13 @@ import threading
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from platformdirs import user_data_dir
 
 from .config_normalization import normalize_offer_ids, normalize_saved_models, normalize_word_list
 from .config_profiles import (
+    meeting_profile as _meeting_profile,
     BUILTIN_PROFILE_IDS as _BUILTIN_PROFILE_IDS,
     PROFILE_ICON_KEYS as _PROFILE_ICON_KEYS,
     migrate_profiles,
@@ -105,6 +106,10 @@ _API_KEY_FIELDS = (
 # fingerprint. The marker is never written to config.toml and is never treated
 # as API-key material. Opaque provider references stay backend-side.
 PROTECTED_API_KEY_MARKER = "protected:v1"
+
+# Current chunk-plan defaults generation; see WhisperstreamConfig and
+# _migrate_chunk_plan.
+CHUNK_PLAN_VERSION = 3
 
 # Bundled default power-mode map. Keys are lowercased process names; values are
 # bundled profile ids ("chat" / "code") that load()'s no-file branch seeds via
@@ -257,6 +262,22 @@ def get_local_llm_dir() -> Path:
 CLAUDE_REPLY_HINT_RETIRE_AFTER = 3
 
 
+# Mirrors meetings.diarizer_registry.SELECTIONS (kept here so config never imports meetings).
+MEETING_DIARIZER_CHOICES: tuple[str, ...] = ("auto", "nemotron3")
+# Meeting notes model: "" follows the Enhancement selection; "local" drafts
+# with the Customizable model; a named cloud provider uses meeting_notes_model.
+MEETING_NOTES_CLOUD_PROVIDERS: tuple[str, ...] = ("gemini", "openai", "anthropic")
+MEETING_NOTES_PROVIDER_CHOICES: tuple[str, ...] = ("", "local", *MEETING_NOTES_CLOUD_PROVIDERS)
+
+
+def _meeting_notes_model_id_ok(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value.strip() == value
+        and not any(ord(char) < 32 for char in value)
+    )
+
 @dataclass(kw_only=True, slots=True)
 class WhisperstreamConfig:
     primary_shortcut: str = "right shift"
@@ -265,6 +286,8 @@ class WhisperstreamConfig:
     paste_last_shortcut: str = "ctrl+alt+v"
     paste_last_original_shortcut: str = ""
     claude_view_shortcut: str = "ctrl+alt+`"
+    # Optional tap shortcut that starts or ends a meeting. Unset by default.
+    meeting_shortcut: str = ""
     # Pauses or resumes Agents (the `agents_enabled` master switch) from any
     # app. Unbound by default (owner, 2026-11-12) so it cannot collide with an
     # editor shortcut.
@@ -427,6 +450,25 @@ class WhisperstreamConfig:
     # CLAUDE_REPLY_HINT_RETIRE_AFTER. The resting reply hints retire there.
     claude_reply_hint_dictated_replies: int = 0
     claude_permission_decisions_enabled: bool = False
+    # Meeting notes. Capture sources default on; computer audio degrades to
+    # microphone only when loopback is unavailable. keep_audio=False deletes a
+    # meeting's audio once processing finishes. The notes profile id names the
+    # enhancement profile that drafts notes (Phase 3). consent_shown records
+    # that the first-meeting consent reminder was shown.
+    meeting_capture_mic: bool = True
+    meeting_capture_computer: bool = True
+    meeting_keep_audio: bool = True
+    meeting_auto_draft_notes: bool = False
+    meeting_notes_profile_id: str = "meeting"
+    # Notes model, separate from dictation. "" (the default) follows the
+    # Enhancement selection; "local" or a cloud provider plus model overrides it
+    # for notes only. Lockdown still forces local. Never seeded or migrated.
+    meeting_notes_provider: str = ""
+    meeting_notes_model: str = ""
+    # Speaker-pass engine: "auto" or "nemotron3". No UI; development override.
+    # Unknown values (including the removed "sherpa") normalize to "auto".
+    meeting_diarizer: str = "auto"
+    meeting_consent_shown: bool = False
     setup_completed: bool = False
     hotword_score: float = 1.5
     beam_width: int = 4
@@ -561,12 +603,23 @@ class WhisperstreamConfig:
     # False, every transcript takes the single-call path regardless of length.
     # User-facing toggle under Advanced; client-writable (not server-authoritative).
     enhancement_chunked_cleanup: bool = True
-    # Transcripts above this word count enter progressive cleanup. Sentence
-    # alignment means planned chunks can vary around the target.
+    # User-set chunk plan. Applies to every model only while
+    # enhancement_chunk_plan_custom is true; otherwise the plan follows the
+    # effective model's default (enhancement_models.cleanup_chunk_plan) and
+    # these stored values are ignored. Client payloads report the effective
+    # plan. Transcripts above the word target enter progressive cleanup;
+    # sentence alignment means planned chunks can vary around it.
     enhancement_words_per_chunk: int = 120
     # Cap only the first target at 60 words for a faster first cleaned paste.
-    # When false, the first target matches enhancement_words_per_chunk.
     enhancement_limit_first_chunk: bool = True
+    # True once the user edits either chunk value; the reset control clears it.
+    # A config PUT that sets either value marks it (see apply_chunk_plan_edit).
+    enhancement_chunk_plan_custom: bool = False
+    # Chunk-plan generation. Version 3 (per-model defaults) replaced version 2
+    # (one 300-word plan) and version 1 (one 120-word plan). ConfigManager.load
+    # treats a file still on its version's shipped pair as automatic, once;
+    # other stored values become user-set. Never migrated from client payloads.
+    enhancement_chunk_plan_version: int = CHUNK_PLAN_VERSION
     # (email_signature is no longer a global field. The default email sign-off is
     # now a PER-PROFILE field -- profile["signature"] -- applied by main.py's
     # _apply_email_signature for whichever profile ran the cleanup. from_dict
@@ -667,6 +720,8 @@ class WhisperstreamConfig:
             merged["paste_last_original_shortcut"] = str(merged["paste_last_original_shortcut"]).lower()
         if "claude_view_shortcut" in merged:
             merged["claude_view_shortcut"] = str(merged["claude_view_shortcut"]).lower()
+        if "meeting_shortcut" in merged:
+            merged["meeting_shortcut"] = str(merged["meeting_shortcut"] or "").lower()
         if "agents_toggle_shortcut" in merged:
             merged["agents_toggle_shortcut"] = str(merged["agents_toggle_shortcut"]).lower()
         # Kitten was the former voice engine. Preserve the stored TOML while
@@ -782,6 +837,34 @@ class WhisperstreamConfig:
         merged["claude_permission_decisions_enabled"] = _normalized_bool(
             "claude_permission_decisions_enabled", False
         )
+        for _meeting_key, _meeting_default in (
+            ("meeting_capture_mic", True),
+            ("meeting_capture_computer", True),
+            ("meeting_keep_audio", True),
+            ("meeting_auto_draft_notes", False),
+            ("meeting_consent_shown", False),
+        ):
+            merged[_meeting_key] = _normalized_bool(_meeting_key, _meeting_default)
+        if "meeting_diarizer" in merged:
+            _diarizer = str(merged["meeting_diarizer"] or "").strip().lower()
+            merged["meeting_diarizer"] = _diarizer if _diarizer in MEETING_DIARIZER_CHOICES else "auto"
+        _notes_profile = merged.get("meeting_notes_profile_id", "meeting")
+        merged["meeting_notes_profile_id"] = (
+            _notes_profile.strip()
+            if isinstance(_notes_profile, str) and 0 < len(_notes_profile.strip()) <= 128
+            else "meeting"
+        )
+        _notes_provider = merged.get("meeting_notes_provider", "")
+        _notes_provider = _notes_provider.strip().lower() if isinstance(_notes_provider, str) else ""
+        _notes_model = merged.get("meeting_notes_model", "")
+        _notes_model = _notes_model.strip() if isinstance(_notes_model, str) else ""
+        if _notes_provider not in MEETING_NOTES_PROVIDER_CHOICES or (
+            _notes_provider in MEETING_NOTES_CLOUD_PROVIDERS and not _meeting_notes_model_id_ok(_notes_model)
+        ):
+            # Unusable values fall back to following Enhancement.
+            _notes_provider = ""
+        merged["meeting_notes_provider"] = _notes_provider
+        merged["meeting_notes_model"] = _notes_model if _notes_provider in MEETING_NOTES_CLOUD_PROVIDERS else ""
 
         content = merged.get("agent_speech_content", "summary")
         merged["agent_speech_content"] = content if content in ("summary", "short", "full") else "summary"
@@ -1295,6 +1378,33 @@ class WhisperstreamConfig:
                 f"got {self.claude_permission_decisions_enabled!r}"
             )
 
+        for _meeting_key in (
+            "meeting_capture_mic",
+            "meeting_capture_computer",
+            "meeting_keep_audio",
+            "meeting_auto_draft_notes",
+            "meeting_consent_shown",
+        ):
+            if not isinstance(getattr(self, _meeting_key), bool):
+                raise ValueError(
+                    f"{_meeting_key} must be a boolean, "
+                    f"got {getattr(self, _meeting_key)!r}"
+                )
+        if (
+            not isinstance(self.meeting_notes_profile_id, str)
+            or not 0 < len(self.meeting_notes_profile_id.strip()) <= 128
+        ):
+            raise ValueError("meeting_notes_profile_id must be a non-empty string")
+        if self.meeting_notes_provider not in MEETING_NOTES_PROVIDER_CHOICES:
+            raise ValueError(f"meeting_notes_provider must be one of {MEETING_NOTES_PROVIDER_CHOICES}")
+        if self.meeting_notes_provider in MEETING_NOTES_CLOUD_PROVIDERS:
+            if not _meeting_notes_model_id_ok(self.meeting_notes_model):
+                raise ValueError("meeting_notes_model must name the cloud model for notes")
+        elif self.meeting_notes_model != "":
+            raise ValueError("meeting_notes_model is only set with a cloud meeting_notes_provider")
+        if self.meeting_diarizer not in MEETING_DIARIZER_CHOICES:
+            raise ValueError(f"meeting_diarizer must be one of {MEETING_DIARIZER_CHOICES}")
+
         view_shortcut = (self.claude_view_shortcut or "").strip().lower()
         if view_shortcut:
             reserved_view_conflicts = {
@@ -1321,6 +1431,37 @@ class WhisperstreamConfig:
                 )
                 self.claude_view_shortcut = ""
 
+        if not isinstance(self.meeting_shortcut, str):
+            raise ValueError(
+                f"meeting_shortcut must be a string, got {self.meeting_shortcut!r}"
+            )
+        meeting_shortcut = self.meeting_shortcut.strip().lower()
+        if meeting_shortcut:
+            reserved_meeting_conflicts = {
+                (self.primary_shortcut or "").strip().lower(),
+                (self.push_to_talk_shortcut or "").strip().lower(),
+                (self.toggle_shortcut or "").strip().lower(),
+                (self.paste_last_shortcut or "").strip().lower(),
+                (self.paste_last_original_shortcut or "").strip().lower(),
+                (self.claude_view_shortcut or "").strip().lower(),
+                "enter",
+                "esc",
+                "escape",
+            }
+            reserved_meeting_conflicts.update(
+                (shortcut or "").strip().lower()
+                for shortcut in self.profile_hotkeys.values()
+            )
+            reserved_meeting_conflicts.discard("")
+            if meeting_shortcut in reserved_meeting_conflicts:
+                _log_validation_warning(
+                    ValueError(
+                        "meeting_shortcut conflicts with another action; "
+                        "clearing the meeting shortcut"
+                    )
+                )
+                self.meeting_shortcut = ""
+
         agents_toggle = (self.agents_toggle_shortcut or "").strip().lower()
         if agents_toggle:
             reserved_toggle_conflicts = {
@@ -1330,6 +1471,8 @@ class WhisperstreamConfig:
                 (self.paste_last_shortcut or "").strip().lower(),
                 (self.paste_last_original_shortcut or "").strip().lower(),
                 (self.claude_view_shortcut or "").strip().lower(),
+                # The meeting shortcut was validated above; one key never does both.
+                (self.meeting_shortcut or "").strip().lower(),
                 "enter",
                 "esc",
                 "escape",
@@ -1457,10 +1600,24 @@ class WhisperstreamConfig:
                 f"got {self.enhancement_words_per_chunk!r}"
             )
 
+        if not isinstance(self.enhancement_chunk_plan_custom, bool):
+            raise ValueError(
+                "enhancement_chunk_plan_custom must be a boolean, "
+                f"got {self.enhancement_chunk_plan_custom!r}"
+            )
         if not isinstance(self.enhancement_limit_first_chunk, bool):
             raise ValueError(
                 "enhancement_limit_first_chunk must be a boolean, "
                 f"got {self.enhancement_limit_first_chunk!r}"
+            )
+        if (
+            not isinstance(self.enhancement_chunk_plan_version, int)
+            or isinstance(self.enhancement_chunk_plan_version, bool)
+            or self.enhancement_chunk_plan_version < 0
+        ):
+            raise ValueError(
+                "enhancement_chunk_plan_version must be a non-negative integer, "
+                f"got {self.enhancement_chunk_plan_version!r}"
             )
 
         if self.lockdown_idle_lock_seconds < 0:
@@ -1544,6 +1701,7 @@ class WhisperstreamConfig:
                 self.primary_shortcut, self.push_to_talk_shortcut, self.toggle_shortcut,
                 self.paste_last_shortcut,
                 self.paste_last_original_shortcut, self.claude_view_shortcut,
+                self.meeting_shortcut,
                 self.agents_toggle_shortcut,
             ),
         )
@@ -1591,6 +1749,74 @@ def _config_diff_keys(
     return sorted(k for k in old_dict if old_dict[k] != new_dict.get(k))
 
 
+# Shipped default pair for each pre-3 chunk-plan generation. A stored file
+# still on its generation's pair never chose a plan, so it becomes automatic.
+_SHIPPED_CHUNK_PLANS = {1: (120, True), 2: (300, False)}
+
+
+def _migrate_chunk_plan(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Classify a pre-version-3 stored chunk plan as automatic or user-set, once.
+
+    Every 2.0.x config.toml stores the shipped 120-word plan, and development
+    builds of version 2 stored 300 words. Only a file on its own version's
+    shipped pair becomes automatic; other values become user-set. The marker is
+    stamped either way so a later deliberate choice is never reclassified.
+    Runs only on the disk load path: client saves decode through from_dict.
+    """
+    version = data.get("enhancement_chunk_plan_version", 1)
+    if not isinstance(version, int) or isinstance(version, bool):
+        return data  # validation reports the malformed marker
+    if version >= CHUNK_PLAN_VERSION:
+        return data
+    migrated = dict(data)
+    if "enhancement_chunk_plan_custom" not in migrated:
+        shipped = _SHIPPED_CHUNK_PLANS.get(version, _SHIPPED_CHUNK_PLANS[1])
+        words = migrated.get("enhancement_words_per_chunk", shipped[0])
+        limit_first = migrated.get("enhancement_limit_first_chunk", shipped[1])
+        untouched = (
+            type(words) is int and type(limit_first) is bool
+            and (words, limit_first) == shipped
+        )
+        migrated["enhancement_chunk_plan_custom"] = not untouched
+        if untouched:
+            migrated.pop("enhancement_words_per_chunk", None)
+            migrated.pop("enhancement_limit_first_chunk", None)
+    migrated["enhancement_chunk_plan_version"] = CHUNK_PLAN_VERSION
+    return migrated
+
+
+_CHUNK_PLAN_FIELDS = ("enhancement_words_per_chunk", "enhancement_limit_first_chunk")
+
+
+def apply_chunk_plan_edit(
+    previous: "WhisperstreamConfig",
+    new_config: "WhisperstreamConfig",
+    body: Mapping[str, Any],
+) -> None:
+    """Apply the automatic/user-set chunk plan rule to one client config patch.
+
+    Setting either chunk value marks the plan user-set and freezes the other
+    value at what the user saw (the effective plan), so an edit never pairs a
+    new number with a hidden stale one. An explicit flag in the patch wins.
+    """
+    from .enhancement_models import cleanup_chunk_plan  # noqa: PLC0415
+
+    if "enhancement_chunk_plan_custom" in body:
+        return
+    edited = [name for name in _CHUNK_PLAN_FIELDS if name in body]
+    if not edited:
+        return
+    if previous.enhancement_chunk_plan_custom:
+        new_config.enhancement_chunk_plan_custom = True
+        return
+    shown = cleanup_chunk_plan(previous)
+    if "enhancement_words_per_chunk" not in body:
+        new_config.enhancement_words_per_chunk = shown.target_words
+    if "enhancement_limit_first_chunk" not in body:
+        new_config.enhancement_limit_first_chunk = shown.limit_first_chunk
+    new_config.enhancement_chunk_plan_custom = True
+
+
 def _new_install_config() -> WhisperstreamConfig:
     """Build the existing fresh-install defaults without reading user state."""
     config = WhisperstreamConfig()
@@ -1600,6 +1826,7 @@ def _new_install_config() -> WhisperstreamConfig:
         {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},
         {"id": "code", "name": "Code", "prompt": CODE_PROMPT},
         {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT},
+        _meeting_profile(),
     ]
     config.default_profile_id = "chat"
     config.power_mode_map = dict(_DEFAULT_POWER_MODE_MAP)
@@ -1746,6 +1973,13 @@ class ConfigManager:
         """Return a plaintext-free client payload with fixed presence markers."""
 
         payload = config.to_dict()
+        # Report the plan that will run: while automatic, the stored values are
+        # ignored and the active model's default applies.
+        from .enhancement_models import cleanup_chunk_plan  # noqa: PLC0415
+
+        effective_plan = cleanup_chunk_plan(config)
+        payload["enhancement_words_per_chunk"] = effective_plan.target_words
+        payload["enhancement_limit_first_chunk"] = effective_plan.limit_first_chunk
         if platform.system() == "Darwin":
             # This response-only discriminator is authoritative even while
             # capability discovery or device enumeration is unavailable.
@@ -1920,7 +2154,10 @@ class ConfigManager:
             config = (
                 _new_install_config()
                 if use_fresh_config
-                else WhisperstreamConfig.from_dict(data or {}, protected_secret_store=self._protected_secret_store)
+                else WhisperstreamConfig.from_dict(
+                    _migrate_chunk_plan(data or {}),
+                    protected_secret_store=self._protected_secret_store,
+                )
             )
         except Exception:
             if not (managed_lockdown or managed_history_disabled):

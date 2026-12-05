@@ -22,7 +22,12 @@ from enum import StrEnum
 from pathlib import Path
 
 from .config_manager import WhisperstreamConfig
-from .enhancement_models import get_local_model, resolve_local_model_path
+from .enhancement_models import (
+    chunk_plan_for_model,
+    cleanup_chunk_plan,
+    get_local_model,
+    resolve_local_model_path,
+)
 from .llm_enhancer import LLMEnhancer, resolve_serving_contract
 from .resident_llama_pool import ResidentLlamaLoadError
 
@@ -373,7 +378,14 @@ class ProductionBakeoffPairExecutor:
             logger=self._logger,
             simulated_tps_provider=self._simulated_tps_provider,
         )
-        target_words = self._config.enhancement_words_per_chunk
+        # Each model runs with the plan a user of that model gets: its own
+        # default, or the user's values when they set them.
+        chunk_plan = (
+            cleanup_chunk_plan(self._config)
+            if self._config.enhancement_chunk_plan_custom
+            else chunk_plan_for_model(model)
+        )
+        target_words = chunk_plan.target_words
         execution_mode = (
             "batched"
             if self._config.enhancement_chunked_cleanup
@@ -408,7 +420,7 @@ class ProductionBakeoffPairExecutor:
                 mode=execution_mode,
                 profile_id=selection.profile_id,
                 target_words=target_words,
-                limit_first_chunk=self._config.enhancement_limit_first_chunk,
+                limit_first_chunk=chunk_plan.limit_first_chunk,
             )
             inference_ms = int((time.perf_counter() - started_at) * 1000)
 
