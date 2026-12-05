@@ -5526,15 +5526,10 @@ class WhisperstreamServer:
                     log_access("get", id, enabled=self._diagnostics_locked())
                     self._lockdown_state.note_activity()
 
-                    from ..cleanup_chunker import (
-                        PRODUCTION_LIMIT_FIRST_CHUNK,
-                        PRODUCTION_TARGET_WORDS,
-                    )
+                    from ..enhancement_models import cleanup_chunk_plan
 
-                    target_words = int(
-                        getattr(cfg, "enhancement_words_per_chunk", PRODUCTION_TARGET_WORDS)
-                        or PRODUCTION_TARGET_WORDS
-                    )
+                    plan = cleanup_chunk_plan(cfg)
+                    target_words = plan.target_words
                     mode = (
                         "batched"
                         if bool(getattr(cfg, "enhancement_chunked_cleanup", True))
@@ -5552,13 +5547,7 @@ class WhisperstreamServer:
                         mode=mode,
                         profile_id=profile_id,
                         target_words=target_words,
-                        limit_first_chunk=bool(
-                            getattr(
-                                cfg,
-                                "enhancement_limit_first_chunk",
-                                PRODUCTION_LIMIT_FIRST_CHUNK,
-                            )
-                        ),
+                        limit_first_chunk=plan.limit_first_chunk,
                     )
                     elapsed_ms = int((time.perf_counter() - started_at) * 1000)
                     if not self._acceptance_is_current(grant):

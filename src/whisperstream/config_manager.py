@@ -8,7 +8,7 @@ import threading
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from platformdirs import user_data_dir
 
@@ -109,7 +109,7 @@ PROTECTED_API_KEY_MARKER = "protected:v1"
 
 # Current chunk-plan defaults generation; see WhisperstreamConfig and
 # _migrate_chunk_plan.
-CHUNK_PLAN_VERSION = 2
+CHUNK_PLAN_VERSION = 3
 
 # Bundled default power-mode map. Keys are lowercased process names; values are
 # bundled profile ids ("chat" / "code") that load()'s no-file branch seeds via
@@ -603,17 +603,22 @@ class WhisperstreamConfig:
     # False, every transcript takes the single-call path regardless of length.
     # User-facing toggle under Advanced; client-writable (not server-authoritative).
     enhancement_chunked_cleanup: bool = True
-    # Transcripts above this word count enter progressive cleanup. Sentence
-    # alignment means planned chunks can vary around the target. Must match
-    # cleanup_chunker.PRODUCTION_TARGET_WORDS (pinned by tests).
-    enhancement_words_per_chunk: int = 300
+    # User-set chunk plan. Applies to every model only while
+    # enhancement_chunk_plan_custom is true; otherwise the plan follows the
+    # effective model's default (enhancement_models.cleanup_chunk_plan) and
+    # these stored values are ignored. Client payloads report the effective
+    # plan. Transcripts above the word target enter progressive cleanup;
+    # sentence alignment means planned chunks can vary around it.
+    enhancement_words_per_chunk: int = 120
     # Cap only the first target at 60 words for a faster first cleaned paste.
-    # When false (default), the first target matches enhancement_words_per_chunk.
-    enhancement_limit_first_chunk: bool = False
-    # Chunk-plan defaults generation. Version 2 (300 words, full first chunk)
-    # replaced version 1 (120 words, 60-word first chunk). ConfigManager.load
-    # moves a version-1 file still on the old default pair once; any other
-    # stored values are kept. Never migrated from client payloads.
+    enhancement_limit_first_chunk: bool = True
+    # True once the user edits either chunk value; the reset control clears it.
+    # A config PUT that sets either value marks it (see apply_chunk_plan_edit).
+    enhancement_chunk_plan_custom: bool = False
+    # Chunk-plan generation. Version 3 (per-model defaults) replaced version 2
+    # (one 300-word plan) and version 1 (one 120-word plan). ConfigManager.load
+    # treats a file still on its version's shipped pair as automatic, once;
+    # other stored values become user-set. Never migrated from client payloads.
     enhancement_chunk_plan_version: int = CHUNK_PLAN_VERSION
     # (email_signature is no longer a global field. The default email sign-off is
     # now a PER-PROFILE field -- profile["signature"] -- applied by main.py's
@@ -1595,6 +1600,11 @@ class WhisperstreamConfig:
                 f"got {self.enhancement_words_per_chunk!r}"
             )
 
+        if not isinstance(self.enhancement_chunk_plan_custom, bool):
+            raise ValueError(
+                "enhancement_chunk_plan_custom must be a boolean, "
+                f"got {self.enhancement_chunk_plan_custom!r}"
+            )
         if not isinstance(self.enhancement_limit_first_chunk, bool):
             raise ValueError(
                 "enhancement_limit_first_chunk must be a boolean, "
@@ -1739,31 +1749,72 @@ def _config_diff_keys(
     return sorted(k for k in old_dict if old_dict[k] != new_dict.get(k))
 
 
-def _migrate_chunk_plan(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Move a stored file still on the version-1 default chunk plan, once.
+# Shipped default pair for each pre-3 chunk-plan generation. A stored file
+# still on its generation's pair never chose a plan, so it becomes automatic.
+_SHIPPED_CHUNK_PLANS = {1: (120, True), 2: (300, False)}
 
-    Every 2.0.x config.toml stores the shipped 120-word plan with the 60-word
-    first chunk. Only that exact untouched pair moves to the current production
-    plan; customized values are kept. The marker is stamped either way so a
-    later deliberate choice of the old plan is never rewritten. Runs only on
-    the disk load path: client saves decode full payloads through from_dict.
+
+def _migrate_chunk_plan(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Classify a pre-version-3 stored chunk plan as automatic or user-set, once.
+
+    Every 2.0.x config.toml stores the shipped 120-word plan, and development
+    builds of version 2 stored 300 words. Only a file on its own version's
+    shipped pair becomes automatic; other values become user-set. The marker is
+    stamped either way so a later deliberate choice is never reclassified.
+    Runs only on the disk load path: client saves decode through from_dict.
     """
     version = data.get("enhancement_chunk_plan_version", 1)
-    if isinstance(version, int) and not isinstance(version, bool) and version >= CHUNK_PLAN_VERSION:
+    if not isinstance(version, int) or isinstance(version, bool):
+        return data  # validation reports the malformed marker
+    if version >= CHUNK_PLAN_VERSION:
         return data
-    from .cleanup_chunker import PRODUCTION_LIMIT_FIRST_CHUNK, PRODUCTION_TARGET_WORDS
-
     migrated = dict(data)
-    words = migrated.get("enhancement_words_per_chunk", 120)
-    limit_first = migrated.get("enhancement_limit_first_chunk", True)
-    if (
-        type(words) is int and words == 120
-        and limit_first is True
-    ):
-        migrated["enhancement_words_per_chunk"] = PRODUCTION_TARGET_WORDS
-        migrated["enhancement_limit_first_chunk"] = PRODUCTION_LIMIT_FIRST_CHUNK
+    if "enhancement_chunk_plan_custom" not in migrated:
+        shipped = _SHIPPED_CHUNK_PLANS.get(version, _SHIPPED_CHUNK_PLANS[1])
+        words = migrated.get("enhancement_words_per_chunk", shipped[0])
+        limit_first = migrated.get("enhancement_limit_first_chunk", shipped[1])
+        untouched = (
+            type(words) is int and type(limit_first) is bool
+            and (words, limit_first) == shipped
+        )
+        migrated["enhancement_chunk_plan_custom"] = not untouched
+        if untouched:
+            migrated.pop("enhancement_words_per_chunk", None)
+            migrated.pop("enhancement_limit_first_chunk", None)
     migrated["enhancement_chunk_plan_version"] = CHUNK_PLAN_VERSION
     return migrated
+
+
+_CHUNK_PLAN_FIELDS = ("enhancement_words_per_chunk", "enhancement_limit_first_chunk")
+
+
+def apply_chunk_plan_edit(
+    previous: "WhisperstreamConfig",
+    new_config: "WhisperstreamConfig",
+    body: Mapping[str, Any],
+) -> None:
+    """Apply the automatic/user-set chunk plan rule to one client config patch.
+
+    Setting either chunk value marks the plan user-set and freezes the other
+    value at what the user saw (the effective plan), so an edit never pairs a
+    new number with a hidden stale one. An explicit flag in the patch wins.
+    """
+    from .enhancement_models import cleanup_chunk_plan  # noqa: PLC0415
+
+    if "enhancement_chunk_plan_custom" in body:
+        return
+    edited = [name for name in _CHUNK_PLAN_FIELDS if name in body]
+    if not edited:
+        return
+    if previous.enhancement_chunk_plan_custom:
+        new_config.enhancement_chunk_plan_custom = True
+        return
+    shown = cleanup_chunk_plan(previous)
+    if "enhancement_words_per_chunk" not in body:
+        new_config.enhancement_words_per_chunk = shown.target_words
+    if "enhancement_limit_first_chunk" not in body:
+        new_config.enhancement_limit_first_chunk = shown.limit_first_chunk
+    new_config.enhancement_chunk_plan_custom = True
 
 
 def _new_install_config() -> WhisperstreamConfig:
@@ -1922,6 +1973,13 @@ class ConfigManager:
         """Return a plaintext-free client payload with fixed presence markers."""
 
         payload = config.to_dict()
+        # Report the plan that will run: while automatic, the stored values are
+        # ignored and the active model's default applies.
+        from .enhancement_models import cleanup_chunk_plan  # noqa: PLC0415
+
+        effective_plan = cleanup_chunk_plan(config)
+        payload["enhancement_words_per_chunk"] = effective_plan.target_words
+        payload["enhancement_limit_first_chunk"] = effective_plan.limit_first_chunk
         if platform.system() == "Darwin":
             # This response-only discriminator is authoritative even while
             # capability discovery or device enumeration is unavailable.

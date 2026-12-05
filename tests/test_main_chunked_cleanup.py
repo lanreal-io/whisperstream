@@ -19,22 +19,18 @@ from whisperstream.delivery_contract import (
     DeliveryStatus as ContractDeliveryStatus,
 )
 from whisperstream.llm_enhancer import EnhancementResult
-from whisperstream.main import (
-    WhisperstreamApp,
-    _CHUNK_LIMIT_FIRST,
-    _CHUNK_TARGET_WORDS,
-)
+from whisperstream.main import WhisperstreamApp
 from whisperstream.text_injector import DeliveryOutcome, DeliveryStatus
 
 pytestmark = pytest.mark.usefixtures("accepted_eula")
 
 
 def _expected_chunks(text):
-    """Mirror the production plan main uses with default config."""
+    """Mirror the automatic plan for the fixture's general local model."""
     return production_cleanup_chunks(text)
 
 
-# ~480 words of multi-sentence dictation so it clears the 300-word default.
+# ~480 words of multi-sentence dictation so it clears either default plan.
 LONG_TEXT = " ".join(
     f"This is sentence number {i} carrying a few filler words to pad the length out nicely."
     for i in range(30)
@@ -49,19 +45,24 @@ def _make_app(
     will_enhance=True,
     inject_suppressed=False,
     chunked_cleanup=True,
-    words_per_chunk=_CHUNK_TARGET_WORDS,
-    limit_first_chunk=_CHUNK_LIMIT_FIRST,
+    words_per_chunk=None,
+    limit_first_chunk=None,
+    local_model="gemma4-e2b-instruct",
     default_profile_id="chat",
 ):
+    # Passing either chunk value models a user-set plan; omitting both keeps
+    # the automatic plan for local_model.
+    custom_plan = words_per_chunk is not None or limit_first_chunk is not None
     app = WhisperstreamApp.__new__(WhisperstreamApp)
     app.logger = MagicMock()
     app.config = WhisperstreamConfig(
         enhancement_enabled=enabled,
         enhancement_provider=provider,
-        enhancement_local_model="gemma4-e2b-instruct",
+        enhancement_local_model=local_model,
         enhancement_chunked_cleanup=chunked_cleanup,
-        enhancement_words_per_chunk=words_per_chunk,
-        enhancement_limit_first_chunk=limit_first_chunk,
+        enhancement_words_per_chunk=120 if words_per_chunk is None else words_per_chunk,
+        enhancement_limit_first_chunk=True if limit_first_chunk is None else limit_first_chunk,
+        enhancement_chunk_plan_custom=custom_plan,
         # A non-empty default keeps the existing enhance routing; the no-default
         # (raw inject) branch is exercised by its own test below.
         default_profile_id=default_profile_id,
@@ -130,6 +131,41 @@ def test_long_enhanced_dictation_takes_chunked_path():
     assert app._broadcast.call_count == 1
     assert app._broadcast.call_args.args[0]["type"] == "transcription.result"
     app.review_state.record_session.assert_called_once()
+
+
+def test_finetuned_model_uses_its_300_word_plan():
+    from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
+
+    app = _make_app(will_enhance=True, local_model="stream-1-mini")
+    text = " ".join([LONG_TEXT, LONG_TEXT])
+    expected = production_cleanup_chunks(
+        text,
+        target_words=FINETUNED_CHUNK_PLAN.target_words,
+        limit_first_chunk=FINETUNED_CHUNK_PLAN.limit_first_chunk,
+    )
+    assert len(expected) < len(_expected_chunks(text))
+
+    app._enhance_then_inject(text, 1.0)
+
+    chunks = [call.args[0] for call in app.llm_enhancer.enhance_chunk_with_outcome.call_args_list]
+    assert chunks == expected
+
+
+def test_finetuned_model_skips_chunking_below_its_threshold():
+    # 160 words chunks for a general model but not for a 300-word fine-tune.
+    text = " ".join(
+        f"Sentence {i} has exactly ten counted words for boundary testing."
+        for i in range(16)
+    )
+    general = _make_app(will_enhance=True)
+    finetuned = _make_app(will_enhance=True, local_model="stream-1-mini")
+
+    general._enhance_then_inject(text, 1.0)
+    finetuned._enhance_then_inject(text, 1.0)
+
+    general.llm_enhancer.enhance_chunk_with_outcome.assert_called()
+    finetuned.llm_enhancer.enhance_chunk_with_outcome.assert_not_called()
+    finetuned.llm_enhancer.enhance_with_outcome.assert_called_once()
 
 
 def test_chunked_path_applies_affixes_only_at_ends():

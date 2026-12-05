@@ -2692,10 +2692,10 @@ describe("Enhancement advanced timeout and chunk controls", () => {
     });
     const words = screen.getByRole("spinbutton", { name: "Words per chunk" });
     expect(timeout).toHaveValue(5);
-    expect(words).toHaveValue(300);
+    expect(words).toHaveValue(120);
     expect(
       screen.getByRole("switch", { name: "Limit first chunk to 60 words" }),
-    ).toHaveAttribute("aria-checked", "false");
+    ).toHaveAttribute("aria-checked", "true");
     expect(timeout).toHaveAttribute("aria-describedby", "enhancement-timeout-help");
     expect(words).toHaveAttribute(
       "aria-describedby",
@@ -2748,8 +2748,38 @@ describe("Enhancement advanced timeout and chunk controls", () => {
       enhancement_chunked_cleanup: false,
     });
     expect(onConfigChange).toHaveBeenCalledWith({
-      enhancement_limit_first_chunk: true,
+      enhancement_limit_first_chunk: false,
     });
+  });
+
+  it("shows the model's plan and no reset while automatic", () => {
+    renderEnhancement({
+      enhancement_words_per_chunk: 300,
+      enhancement_limit_first_chunk: false,
+      enhancement_chunk_plan_custom: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+
+    expect(screen.getByRole("spinbutton", { name: "Words per chunk" })).toHaveValue(300);
+    expect(screen.getByText(/Matches your cleanup model until you change it\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use model default" })).toBeNull();
+  });
+
+  it("offers a reset to the model default once the user set the plan", () => {
+    const onConfigChange = vi.fn();
+    renderEnhancement(
+      {
+        enhancement_words_per_chunk: 200,
+        enhancement_limit_first_chunk: true,
+        enhancement_chunk_plan_custom: true,
+      },
+      { onConfigChange },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+
+    expect(screen.getByText(/Your setting applies to every model\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use model default" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ enhancement_chunk_plan_custom: false });
   });
 });
 

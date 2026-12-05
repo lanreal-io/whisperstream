@@ -319,18 +319,18 @@ class TestConfigValidation(unittest.TestCase):
 
         self.assertEqual(conf.enhancement_timeout_seconds, 5.0)
         self.assertTrue(conf.enhancement_chunked_cleanup)
-        self.assertEqual(conf.enhancement_words_per_chunk, 300)
-        self.assertFalse(conf.enhancement_limit_first_chunk)
+        # Stored user values start on the standard plan; while automatic they
+        # are ignored and the active model's default applies.
+        self.assertEqual(conf.enhancement_words_per_chunk, 120)
+        self.assertTrue(conf.enhancement_limit_first_chunk)
+        self.assertFalse(conf.enhancement_chunk_plan_custom)
 
-    def test_chunk_defaults_match_production_plan(self):
-        from whisperstream.cleanup_chunker import (
-            PRODUCTION_LIMIT_FIRST_CHUNK,
-            PRODUCTION_TARGET_WORDS,
-        )
-
-        conf = WhisperstreamConfig()
-        self.assertEqual(conf.enhancement_words_per_chunk, PRODUCTION_TARGET_WORDS)
-        self.assertEqual(conf.enhancement_limit_first_chunk, PRODUCTION_LIMIT_FIRST_CHUNK)
+    def test_chunk_plan_custom_validation(self):
+        for value in (1, "true", None):
+            with self.subTest(value=value):
+                conf = WhisperstreamConfig(enhancement_chunk_plan_custom=value)
+                with self.assertRaisesRegex(ValueError, "enhancement_chunk_plan_custom"):
+                    conf.validate()
 
     def test_enhancement_timeout_and_chunk_fields_roundtrip(self):
         conf = WhisperstreamConfig(
@@ -338,9 +338,11 @@ class TestConfigValidation(unittest.TestCase):
             enhancement_chunked_cleanup=False,
             enhancement_words_per_chunk=240,
             enhancement_limit_first_chunk=False,
+            enhancement_chunk_plan_custom=True,
         )
 
         loaded = WhisperstreamConfig.from_dict(conf.to_dict())
+        self.assertTrue(loaded.enhancement_chunk_plan_custom)
 
         self.assertEqual(loaded.enhancement_timeout_seconds, 45)
         self.assertFalse(loaded.enhancement_chunked_cleanup)
@@ -2507,8 +2509,19 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def _toml(*, words, limit, version=None, custom=None):
+    lines = []
+    if version is not None:
+        lines.append(f"enhancement_chunk_plan_version = {version}")
+    if custom is not None:
+        lines.append(f"enhancement_chunk_plan_custom = {custom}")
+    lines.append(f"enhancement_words_per_chunk = {words}")
+    lines.append(f"enhancement_limit_first_chunk = {limit}")
+    return "".join(line + chr(10) for line in lines)
+
+
 class TestChunkPlanMigration(unittest.TestCase):
-    """One-time move of installs still on the 120-word/limited-first plan."""
+    """Pre-version-3 files become automatic only on their shipped default pair."""
 
     def _load(self, toml_text):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2520,44 +2533,50 @@ class TestChunkPlanMigration(unittest.TestCase):
             reloaded = mgr.load()
             return config, reloaded
 
-    def test_untouched_old_defaults_move_to_new_plan(self):
-        config, reloaded = self._load(
-            "enhancement_words_per_chunk = 120\nenhancement_limit_first_chunk = true\n"
-        )
-        for conf in (config, reloaded):
-            self.assertEqual(conf.enhancement_words_per_chunk, 300)
-            self.assertFalse(conf.enhancement_limit_first_chunk)
-            self.assertEqual(conf.enhancement_chunk_plan_version, 2)
+    def test_shipped_pairs_become_automatic(self):
+        for toml_text in (
+            # 2.0.x: version 1, 120 words with the 60-word first chunk.
+            _toml(words=120, limit="true"),
+            # Absent values read as version 1's shipped pair.
+            "",
+            # Development builds of version 2: one 300-word plan.
+            _toml(version=2, words=300, limit="false"),
+        ):
+            with self.subTest(toml_text=toml_text):
+                config, reloaded = self._load(toml_text)
+                for conf in (config, reloaded):
+                    self.assertFalse(conf.enhancement_chunk_plan_custom)
+                    self.assertEqual(conf.enhancement_chunk_plan_version, 3)
 
-    def test_customized_values_are_kept(self):
+    def test_other_values_become_user_set_and_are_kept(self):
         for toml_text, words, limit in (
-            ("enhancement_words_per_chunk = 200\nenhancement_limit_first_chunk = true\n", 200, True),
-            ("enhancement_words_per_chunk = 120\nenhancement_limit_first_chunk = false\n", 120, False),
+            (_toml(words=200, limit="true"), 200, True),
+            (_toml(words=120, limit="false"), 120, False),
+            # Version 2 already wrote 300; 120 there was a deliberate choice.
+            (_toml(version=2, words=120, limit="true"), 120, True),
         ):
             with self.subTest(words=words, limit=limit):
                 config, reloaded = self._load(toml_text)
                 for conf in (config, reloaded):
+                    self.assertTrue(conf.enhancement_chunk_plan_custom)
                     self.assertEqual(conf.enhancement_words_per_chunk, words)
                     self.assertEqual(conf.enhancement_limit_first_chunk, limit)
-                    self.assertEqual(conf.enhancement_chunk_plan_version, 2)
+                    self.assertEqual(conf.enhancement_chunk_plan_version, 3)
 
-    def test_deliberate_old_plan_after_migration_is_kept(self):
-        config, reloaded = self._load(
-            "enhancement_chunk_plan_version = 2\n"
-            "enhancement_words_per_chunk = 120\nenhancement_limit_first_chunk = true\n"
+    def test_current_files_are_not_reclassified(self):
+        config, _ = self._load(
+            _toml(version=3, words=200, limit="true", custom="false")
         )
-        for conf in (config, reloaded):
-            self.assertEqual(conf.enhancement_words_per_chunk, 120)
-            self.assertTrue(conf.enhancement_limit_first_chunk)
+        self.assertFalse(config.enhancement_chunk_plan_custom)
+        self.assertEqual(config.enhancement_words_per_chunk, 200)
 
     def test_client_payload_never_migrates(self):
-        payload = WhisperstreamConfig(
-            enhancement_words_per_chunk=120, enhancement_limit_first_chunk=True,
-        ).to_dict()
+        payload = WhisperstreamConfig(enhancement_words_per_chunk=200).to_dict()
         payload.pop("enhancement_chunk_plan_version")
+        payload.pop("enhancement_chunk_plan_custom")
         conf = WhisperstreamConfig.from_dict(payload)
-        self.assertEqual(conf.enhancement_words_per_chunk, 120)
-        self.assertTrue(conf.enhancement_limit_first_chunk)
+        self.assertFalse(conf.enhancement_chunk_plan_custom)
+        self.assertEqual(conf.enhancement_chunk_plan_version, 3)
 
     def test_plan_version_validation(self):
         for value in (-1, "2", True):

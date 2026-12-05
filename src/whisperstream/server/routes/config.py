@@ -139,6 +139,9 @@ def register_config_routes(
             new_config = _config_from_client_dict(merged_body, current=current_config(), config_manager=current_config_manager())
         except ValueError:
             return JSONResponse(status_code=400, content={"error": "invalid_config", "detail": "Invalid configuration."})
+        from ...config_manager import apply_chunk_plan_edit  # noqa: PLC0415
+
+        apply_chunk_plan_edit(current_config(), new_config, body)
         if history_disabled():
             if new_config.history_enabled or new_config.save_audio:
                 return _history_disabled_response()
