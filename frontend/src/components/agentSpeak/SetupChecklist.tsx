@@ -110,7 +110,7 @@ export function checklistTitles(
     speechEnabled
       ? "Hear the reply in Whisperstream."
       : "See the reply in Whisperstream.",
-    "Hold your dictation key and answer",
+    "Answer with your dictation key",
     "Press Enter to send your reply",
   ];
 }
@@ -136,6 +136,9 @@ export interface SetupChecklistProps {
   provider: CodingAgentProvider | null;
   /** `config.push_to_talk_shortcut`, rendered as line 3's inline key chip. */
   pushToTalkShortcut: string;
+  /** `config.toggle_shortcut`. Line 3 describes the toggle gesture when only
+   *  the toggle is bound, so the sentence never reads "Not set". */
+  toggleShortcut?: string;
   /** When false, line 2 shows visual/summary copy instead of audio playback copy. */
   speechEnabled?: boolean;
   className?: string;
@@ -149,6 +152,7 @@ export interface SetupChecklistProps {
 function subTextFor(
   index: number,
   pushToTalkShortcut: string,
+  toggleShortcut: string,
   provider: CodingAgentProvider | null,
   speechEnabled: boolean = true,
 ): ReactNode {
@@ -166,12 +170,23 @@ function subTextFor(
         ? "Listen for the reply through your speakers or headphones."
         : "Read the summary in the overlay.";
     case 2:
-      return (
-        <>
-          Hold <SetupKeyChip keys={pushToTalkShortcut} /> while speaking, then
-          release.
-        </>
-      );
+      if (pushToTalkShortcut) {
+        return (
+          <>
+            Hold <SetupKeyChip keys={pushToTalkShortcut} /> while speaking, then
+            release.
+          </>
+        );
+      }
+      if (toggleShortcut) {
+        return (
+          <>
+            Press <SetupKeyChip keys={toggleShortcut} />, speak, then press{" "}
+            <SetupKeyChip keys={toggleShortcut} /> again.
+          </>
+        );
+      }
+      return "Set a dictation shortcut in Controls to reply by voice.";
     default:
       return provider === null
         ? "Your words land in the HUD reply box. Press Enter to send them to your coding agent."
@@ -182,6 +197,7 @@ function subTextFor(
 export function SetupChecklist({
   states,
   pushToTalkShortcut,
+  toggleShortcut = "",
   provider,
   speechEnabled = true,
   className,
@@ -238,7 +254,7 @@ export function SetupChecklist({
             data-setup-checklist-subtext
             className="mt-1 pl-8 text-[12px] leading-relaxed text-steel"
           >
-            {subTextFor(index, pushToTalkShortcut, provider, speechEnabled)}
+            {subTextFor(index, pushToTalkShortcut, toggleShortcut, provider, speechEnabled)}
           </p>
         </div>
       ))}

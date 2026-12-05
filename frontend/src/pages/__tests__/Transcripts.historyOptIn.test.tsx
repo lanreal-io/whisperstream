@@ -194,7 +194,7 @@ describe("turning on transcript history", () => {
   it("opens the same setup from the settings toggle", async () => {
     setup("Windows");
     fireEvent.click(screen.getByRole("button", { name: "Transcript settings" }));
-    const settings = await screen.findByRole("menu", { name: "Transcript settings" });
+    const settings = await screen.findByRole("dialog", { name: "Transcript settings" });
     fireEvent.click(within(settings).getAllByRole("switch")[0]);
     expect(await screen.findByRole("dialog", { name: "Save transcripts on this PC?" })).toBeInTheDocument();
     expect(mocks.enableTranscriptHistory).not.toHaveBeenCalled();
@@ -240,7 +240,7 @@ describe("organization-disabled history", () => {
     expect(screen.queryByRole("button", { name: "Set up password" })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Save transcripts" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Transcript settings" }));
-    const menu = await screen.findByRole("menu", { name: "Transcript settings" });
+    const menu = await screen.findByRole("dialog", { name: "Transcript settings" });
     for (const label of ["Save transcripts", "Save audio"]) {
       const toggle = within(menu).getByRole("switch", { name: label });
       expect(toggle).toBeDisabled();

@@ -168,6 +168,15 @@ async function openVoicePicker(triggerName: string) {
 }
 
 describe("HudConfigModal adaptive voice controls", () => {
+  it("explains that Spoken summary reads only the one-line summary", () => {
+    renderModal(makeConfig({ agent_speech_enabled: true, agent_speech_content: "summary" }));
+    expect(screen.getByText("Reads only the agent's one-line summary. Choose Full response to hear everything.")).toBeInTheDocument();
+    cleanup();
+    renderModal(makeConfig({ agent_speech_enabled: true, agent_speech_content: "full" }));
+    expect(screen.getByText("Code blocks and raw links are skipped.")).toBeInTheDocument();
+    expect(screen.queryByText(/one-line summary/)).toBeNull();
+  });
+
   it("keeps idle unloading advanced and defaults legacy snapshots to 30 minutes", () => {
     const props = renderModal(makeConfig({ agent_speech_enabled: true }));
     const advanced = screen.getByRole("button", { name: "Advanced" });

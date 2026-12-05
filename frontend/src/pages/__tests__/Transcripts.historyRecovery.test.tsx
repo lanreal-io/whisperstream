@@ -251,13 +251,13 @@ describe("Recovery settings in the gear menu", () => {
     mocks.getHistoryRecoveryStatus.mockResolvedValue(baseStatus);
     setup();
     fireEvent.click(await screen.findByRole("button", { name: "Transcript settings" }));
-    const item = await screen.findByRole("menuitem", { name: "Recovery settings" });
+    const item = await screen.findByRole("button", { name: "Recovery settings" });
     fireEvent.click(item);
     expect(await screen.findByRole("heading", { name: "Recovery" })).toBeInTheDocument();
     // The menu leaves through an exit animation, so its removal lands in a
     // later render than the dialog heading.
     await waitFor(() =>
-      expect(screen.queryByRole("menu", { name: "Transcript settings" })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "Transcript settings" })).toBeNull(),
     );
   });
 
@@ -266,8 +266,8 @@ describe("Recovery settings in the gear menu", () => {
     mocks.getHistoryRecoveryStatus.mockResolvedValue({ ...baseStatus, has_recovery_key: false });
     setup();
     fireEvent.click(await screen.findByRole("button", { name: "Transcript settings" }));
-    await screen.findByRole("menu", { name: "Transcript settings" });
-    expect(screen.queryByRole("menuitem", { name: "Recovery settings" })).toBeNull();
+    await screen.findByRole("dialog", { name: "Transcript settings" });
+    expect(screen.queryByRole("button", { name: "Recovery settings" })).toBeNull();
   });
 
   it("is absent under Lockdown", async () => {
@@ -281,7 +281,7 @@ describe("Recovery settings in the gear menu", () => {
       recovery={{ status: baseStatus, refresh: vi.fn() }}
     /></ExperimentalProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Transcript settings" }));
-    await screen.findByRole("menu", { name: "Transcript settings" });
-    expect(screen.queryByRole("menuitem", { name: "Recovery settings" })).toBeNull();
+    await screen.findByRole("dialog", { name: "Transcript settings" });
+    expect(screen.queryByRole("button", { name: "Recovery settings" })).toBeNull();
   });
 });

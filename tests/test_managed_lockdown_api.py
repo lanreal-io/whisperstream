@@ -355,7 +355,10 @@ def test_history_policy_blocks_import_storage_with_stale_config(tmp_path, monkey
     app.config.enhancement_enabled = False
     app.stt_engine.transcribe.return_value = "synthetic imported phrase"
     app.text_injector.process.side_effect = lambda text: text
-    monkeypatch.setattr(main, "_load_audio_file", lambda *_: (np.ones(160, dtype=np.float32), 16000))
+    from tests._import_audio_stub import stub_import_audio
+
+    app.stt_engine.for_language.return_value = app.stt_engine
+    stub_import_audio(monkeypatch, lambda *_: (np.ones(160, dtype=np.float32), 16000))
     events = []
     server.broadcast = lambda event, **_: events.append(event)
     server._imports._run_selections(["synthetic.wav"])

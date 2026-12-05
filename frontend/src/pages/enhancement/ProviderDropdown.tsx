@@ -1,7 +1,7 @@
 import { ModelDeleteConfirmation, useModelDeleteConfirmation } from "./ModelDeleteConfirmation";
 import { type ProviderValue, providerDataTooltip, PROVIDERS, providerStaysLocal } from "./providerMetadata";
 import { type StatusState } from "./connectionStatus";
-import { useRef, Fragment } from "react";
+import { useCallback, useRef, Fragment } from "react";
 import { DownloadMiniIcon, ProviderDataGlyph } from "./Glyphs";
 import { motion, AnimatePresence } from "framer-motion";
 import { AnchoredPopover } from "../../components/AnchoredPopover";
@@ -166,11 +166,89 @@ export function ProviderDropdown(
   // card edge and was unclickable. `triggerRef` anchors the fixed-position
   // menu to the trigger button's bounding rect.
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Keyboard contract mirrors the shared Dropdown. The menu portals to the
+  // end of the page, so without moving focus a screen reader never learns it
+  // opened (NVDA testing, 2026-12).
+  const options = () =>
+    Array.from(
+      listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not([disabled])') ?? [],
+    );
+  const focusOption = (target: "selected" | "first" | "last" | 1 | -1) => {
+    const items = options();
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      target === "selected"
+        ? Math.max(0, items.findIndex((el) => el.getAttribute("aria-selected") === "true"))
+        : target === "first"
+          ? 0
+          : target === "last"
+            ? items.length - 1
+            : (current + target + items.length) % items.length;
+    items[next]?.focus();
+  };
+  const closeToTrigger = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  // AnchoredPopover mounts its content one render after `open` flips (it
+  // measures first), so focus from the listbox's own ref callback.
+  const attachList = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node;
+    if (node) focusOption("selected");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        focusOption(1);
+        return;
+      case "ArrowUp":
+        e.preventDefault();
+        focusOption(-1);
+        return;
+      case "Home":
+        e.preventDefault();
+        focusOption("first");
+        return;
+      case "End":
+        e.preventDefault();
+        focusOption("last");
+        return;
+      case "Escape":
+        e.preventDefault();
+        e.stopPropagation();
+        closeToTrigger();
+        return;
+    }
+  };
+
+  // Close once focus genuinely leaves the menu (Tab past the Local row's
+  // action included), without pulling focus back.
+  const onListBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    const next = e.relatedTarget as Node | null;
+    if (next && (listRef.current?.contains(next) || triggerRef.current?.contains(next))) return;
+    if (next) setOpen(false);
+  };
+
   return (
     <div ref={ref} className="relative">
       <button
         ref={triggerRef}
         onClick={() => setOpen(!open)}
+        onKeyDown={(e) => {
+          if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         aria-label={`${currentLabel}. ${providerDataTooltip(
           currentValue,
           customHost,
@@ -213,6 +291,11 @@ export function ProviderDropdown(
         {open && (
           <AnchoredPopover anchorRef={triggerRef} align="left" gap={8}>
           <motion.div
+            ref={attachList}
+            role="listbox"
+            aria-label="Enhancement provider"
+            onKeyDown={onListKeyDown}
+            onBlur={onListBlur}
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -287,6 +370,8 @@ export function ProviderDropdown(
                   >
                   <button
                     type="button"
+                    role="option"
+                    aria-selected={isSelected}
                     disabled={isDisabledByLockdown || isDisabledByCapability}
                     aria-disabled={isDisabledByLockdown || isDisabledByCapability || undefined}
                     onClick={() => {

@@ -141,6 +141,35 @@ export function SettingsPopover({
     setCoords({ right: Math.max(MARGIN, clampedRight), top, maxHeight });
   }, [open]);
 
+  // The panel portals to the end of <body>, so a screen reader cannot reach it
+  // in reading order. Move focus to its first enabled control on open and
+  // hand focus back to the gear whenever keyboard navigation leaves it.
+  const focusables = () =>
+    Array.from(
+      panelRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ) ?? [],
+    ).filter((el) => el.getAttribute("aria-disabled") !== "true");
+
+  const closeToTrigger = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (open && coords) focusables()[0]?.focus();
+  }, [open, coords]);
+
+  const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab") return;
+    const items = focusables();
+    const edge = e.shiftKey ? items[0] : items[items.length - 1];
+    if (edge && document.activeElement === edge) {
+      e.preventDefault();
+      closeToTrigger();
+    }
+  };
+
   // Close on outside click (trigger or panel), scroll/resize (fixed coords go
   // stale), and Esc. Same pattern as Dropdown. A click on a portal-rendered
   // Dropdown panel inside this popover is NOT inside panelRef, so guard by also
@@ -158,7 +187,9 @@ export function SettingsPopover({
     };
     const onScrollOrResize = () => setOpen(false);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      // A nested listbox that consumed Escape marks it handled; only the
+      // next Escape closes the popover.
+      if (e.key === "Escape" && !e.defaultPrevented) closeToTrigger();
     };
     document.addEventListener("mousedown", onPointerDown);
     window.addEventListener("scroll", onScrollOrResize, true);
@@ -178,7 +209,7 @@ export function SettingsPopover({
         ref={triggerRef}
         onClick={() => setOpen((o) => !o)}
         aria-label="Transcript settings"
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
         className="w-9 h-9 shrink-0 flex items-center justify-center rounded-full text-steel hover:text-slate cursor-pointer transition-colors duration-150"
         style={{
@@ -200,8 +231,9 @@ export function SettingsPopover({
           {open && coords && (
             <motion.div
               ref={panelRef}
-              role="menu"
+              role="dialog"
               aria-label="Transcript settings"
+              onKeyDown={onPanelKeyDown}
               initial={{ opacity: 0, y: -4, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -256,7 +288,6 @@ export function SettingsPopover({
 
               {onRecoverySettings && (
                 <button
-                  role="menuitem"
                   onClick={() => {
                     // Close first so the dialog opens unobscured by the panel.
                     setOpen(false);

@@ -52,7 +52,7 @@ describe("SetupChecklist - the live checklist over a selected coding-agent turn"
     expect(container.textContent).toContain("Send a message in Claude Code");
     expect(container.textContent).toContain("Hear the reply in Whisperstream");
     expect(container.textContent).toContain(
-      "Hold your dictation key and answer",
+      "Answer with your dictation key",
     );
     expect(container.textContent).toContain("Press Enter to send your reply");
   });
@@ -291,5 +291,34 @@ describe("SetupChecklist - the live checklist over a selected coding-agent turn"
       expect(style).not.toMatch(/#[0-9a-f]{3,8}\b/i);
       expect(style).not.toMatch(/rgba?\(/i);
     }
+  });
+});
+
+describe("SetupChecklist - step 3 follows the bound dictation shortcuts", () => {
+  function step3(pushToTalk: string, toggle?: string): string {
+    const { container } = render(
+      <SetupChecklist
+        states={["done", "done", "active", "pending"]}
+        pushToTalkShortcut={pushToTalk}
+        toggleShortcut={toggle}
+        provider="claude"
+      />,
+    );
+    const text = container.querySelectorAll("[data-setup-checklist-subtext]")[2]?.textContent ?? "";
+    return text.replace(/\s+/g, " ").trim();
+  }
+
+  it("keeps the hold sentence when push-to-talk is bound", () => {
+    expect(step3(PTT, "ctrl+alt+space")).toMatch(/^Hold .+ while speaking, then release\.$/);
+  });
+
+  it("describes the toggle gesture when only the toggle is bound", () => {
+    const text = step3("", "ctrl+alt+space");
+    expect(text).toMatch(/^Press .+, speak, then press .+ again\.$/);
+    expect(text).not.toMatch(/not set/i);
+  });
+
+  it("points to Controls when neither shortcut is bound", () => {
+    expect(step3("", "")).toBe("Set a dictation shortcut in Controls to reply by voice.");
   });
 });

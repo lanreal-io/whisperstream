@@ -1,6 +1,7 @@
 """Synthetic import admission regression; no model, audio file or provider access."""
 from unittest.mock import AsyncMock, MagicMock
 
+from tests._import_audio_stub import stub_import_audio
 import numpy as np
 import pytest
 
@@ -38,12 +39,13 @@ def test_import_retains_raw_and_only_enhances_with_current_permission(tmp_path, 
     app.config, app.transcript_store = cfg, store
     app.stt_engine = MagicMock()
     app.stt_engine.transcribe.return_value = "synthetic raw imported text"
+    app.stt_engine.for_language.return_value = app.stt_engine
     app.text_injector.process.side_effect = lambda text: text
     for name in ("_snapshot_enhancement_profile", "_enhance_with_bounded_outcome", "_apply_email_signature"):
         setattr(app, name, getattr(main.WhisperstreamApp, name).__get__(app, main.WhisperstreamApp))
     app._enhancement_provenance = main.WhisperstreamApp._enhancement_provenance
     app.llm_enhancer.enhance_with_outcome = AsyncMock(return_value=EnhancementResult("synthetic enhanced text", "success"))
-    monkeypatch.setattr(main, "_load_audio_file", lambda *_: (np.zeros(16000, dtype=np.float32), 16000))
+    stub_import_audio(monkeypatch, lambda *_: (np.zeros(16000, dtype=np.float32), 16000))
     server = WhisperstreamServer(app, port=0, register_hotkeys=False)
     server.broadcast = MagicMock()
     try:

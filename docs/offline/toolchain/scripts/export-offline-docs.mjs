@@ -75,9 +75,15 @@ const fonts = [
 ];
 const fontCss = fonts.map(([family, input, style]) => `@font-face { font-family: '${family}'; font-style:${style}; font-weight:100 900; src:url(data:font/${input.endsWith("ttf") ? "ttf" : "woff2"};base64,${fs.readFileSync(path.join(root, input)).toString("base64")}); }`).join("\n");
 const printCss = read("docs/offline/print.css");
+// print.css sets white-space:pre-wrap on running text so the PDF keeps the
+// space at each line wrap (screen readers otherwise join the words). Markdown
+// soft line breaks would become hard breaks under pre-wrap, so fold them into
+// spaces everywhere except code blocks.
+const foldSoftBreaks = markup => markup.split(/(<pre[\s\S]*?<\/pre>)/).map((part, i) =>
+  i % 2 ? part : part.replace(/>([^<]*)</g, (_, text) => `>${text.replace(/[ \t]*\n\s*/g, " ")}<`)).join("");
 const chapters = articles.map((a, i) => {
   const headings = a.headings.map(h => ({...h, id:`${a.id}--${h.id}`}));
-  const prose = renderToStaticMarkup(React.createElement(DocsMarkdown, {source:rewrite(a.markdown,a,"pdf"),headings}));
+  const prose = foldSoftBreaks(renderToStaticMarkup(React.createElement(DocsMarkdown, {source:rewrite(a.markdown,a,"pdf"),headings})));
   return `<article class="chapter" id="${a.id}"><header class="docs-article-header"><p class="eyebrow">Whisperstream / ${String(i+1).padStart(2,"0")}</p><h1>${escape(a.title)}</h1><p class="docs-article-description">${escape(a.description)}</p><dl class="docs-article-metadata"><div><dt>Edition</dt><dd>2.0.0</dd></div></dl></header>${prose}</article>`;
 }).join("\n");
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Whisperstream documentation</title><style>${fontCss}\n:root {${tokens}\n--font-outfit:Outfit;--font-inter:Inter;}\n${docCss}\n${printCss}</style></head><body><section class="cover"><p class="wordmark">whisperstream</p><p class="eyebrow">Whisperstream / 2.0.0</p><h1>Your complete<br>offline guide.</h1><p>Set up dictation, make it your own,<br>and keep your models available.</p><div class="cover-note">Everything in this guide is saved with the app.<br>No website connection is needed to read it.</div></section><nav class="contents"><p class="eyebrow">Whisperstream / Documentation</p><h1>Contents</h1>${articles.map((a,i) => `<a href="#${a.id}"><span>${String(i+1).padStart(2,"0")}</span>${escape(a.title)}</a>`).join("")}</nav>${chapters}</body></html>`;

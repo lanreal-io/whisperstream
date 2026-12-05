@@ -523,10 +523,10 @@ describe("ProfileEditorModal — hotkey card", () => {
     expect(screen.getByText("Press to switch to this profile.")).toBeInTheDocument();
   });
 
-  it("renders the captured shortcut without a resting clear action", () => {
+  it("renders the captured shortcut with a visually hidden, keyboard-reachable clear action", () => {
     render(<ProfileEditorModal {...makeProps({ hotkey: "ctrl+alt+1" })} />);
     expect(screen.getByText("Ctrl+Alt+1")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Clear shortcut" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Clear shortcut" }).className).toMatch(/opacity-0/);
   });
 
   it("reveals Clear during capture and clicking it fires onHotkeyChange('')", () => {

@@ -35,11 +35,24 @@ describe("Dictionary Boost", () => {
     fireEvent.change(screen.getByLabelText("Dictionary entry word"), { target: { value: "tanstack" } });
     fireEvent.click(screen.getByRole("button", { name: "Boost" }));
     expect(saved).toHaveBeenCalledTimes(1);
-    const row = screen.getByLabelText('Boost "TanStack"');
-    fireEvent.click(within(row).getByRole("button", { name: "Edit entry" }));
+    const row = screen.getAllByRole("listitem").find((item) => item.textContent?.includes("Boost TanStack"));
+    expect(row).toBeDefined();
+    fireEvent.click(within(row!).getByRole("button", { name: "Edit entry" }));
     fireEvent.change(screen.getByLabelText("Edit word"), { target: { value: "TanStack Query" } });
     fireEvent.keyDown(screen.getByLabelText("Edit word"), { key: "Enter" });
     expect(saved).toHaveBeenLastCalledWith({ word_boosts: ["TanStack Query"] });
+  });
+  it("reads each entry as one sentence with spaces between words", () => {
+    render(<DictionaryFixture overrides={{ word_replacements: { teh: "the" }, word_filters: ["um"], word_boosts: ["Kubernetes"] }} />);
+    const list = screen.getByRole("list", { name: "Dictionary entries" });
+    const spoken = within(list).getAllByRole("listitem").map((item) => {
+      // Text a screen reader reaches: everything except aria-hidden subtrees.
+      const clone = item.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll('[aria-hidden="true"], button').forEach((node) => node.remove());
+      return clone.textContent;
+    });
+    expect(spoken).toEqual(expect.arrayContaining(["Replace teh with the", "Filter out um", "Boost Kubernetes"]));
+    expect(spoken.join(" ")).not.toMatch(/REPLACE|FILTER|BOOST/);
   });
   it("preserves Enter-to-Filter and permits a Boost with the same source as another action", () => {
     const saved = vi.fn();

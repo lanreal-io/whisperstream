@@ -18,6 +18,11 @@ a { color: inherit; }
 .docs-article-header h1 { font-size:40px; }
 .docs-article-description { font-size:16px; }
 .docs-prose { font-size:13px;line-height:1.65; }
+/* Keep the space at each line wrap in the tagged PDF; without it screen readers
+   join the last word of a line to the first word of the next. pre-wrap is not
+   enough with the embedded Inter (Chromium still drops the hanging space);
+   break-spaces emits it. The exporter folds Markdown soft breaks first. */
+.docs-prose :is(p,li,td,th,dd,figcaption,h2,h3,h4),.docs-article-description,.cover p { white-space:break-spaces; }
 .docs-prose p,.docs-prose ul,.docs-prose ol { max-width:none; }
 .docs-prose-h2 { font-size:25px;margin-top:32px; }
 .docs-prose-h3 { font-size:19px;margin-top:26px; }
