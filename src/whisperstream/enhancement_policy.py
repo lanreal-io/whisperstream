@@ -106,10 +106,13 @@ class EnhancementModelPolicy:
             serving_contract=self.serving_contract,
         )
 
-    def generation_options(self) -> dict[str, object]:
+    def generation_options(self, *, input_words: int = 0) -> dict[str, object]:
+        """Local request settings; the output cap scales with *input_words*."""
         if self.provider != "local":
             return {}
-        options: dict[str, object] = dict(local_generation_options(self.prompt_key))
+        options: dict[str, object] = dict(
+            local_generation_options(self.prompt_key, input_words=input_words)
+        )
         if self.prompt_key in STREAM_MINI_PROMPT_KEYS:
             # Reuse the fixed system-prompt prefix across requests; each request
             # still carries only the current dictation, never prior turns.

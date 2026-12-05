@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from whisperstream.config_manager import WhisperstreamConfig
-from whisperstream.cleanup_chunker import chunk_for_cleanup
+from whisperstream.cleanup_chunker import production_cleanup_chunks
 from whisperstream.delivery_contract import (
     DeliveryFailure,
     DeliveryReceipt,
@@ -21,9 +21,8 @@ from whisperstream.delivery_contract import (
 from whisperstream.llm_enhancer import EnhancementResult
 from whisperstream.main import (
     WhisperstreamApp,
+    _CHUNK_LIMIT_FIRST,
     _CHUNK_TARGET_WORDS,
-    _CHUNK_FIRST_TARGET_WORDS,
-    _CHUNK_MIN_TAIL_WORDS,
 )
 from whisperstream.text_injector import DeliveryOutcome, DeliveryStatus
 
@@ -31,16 +30,11 @@ pytestmark = pytest.mark.usefixtures("accepted_eula")
 
 
 def _expected_chunks(text):
-    """Mirror the params main passes to chunk_for_cleanup."""
-    return chunk_for_cleanup(
-        text,
-        target_words=_CHUNK_TARGET_WORDS,
-        first_target_words=_CHUNK_FIRST_TARGET_WORDS,
-        min_tail_words=_CHUNK_MIN_TAIL_WORDS,
-    )
+    """Mirror the production plan main uses with default config."""
+    return production_cleanup_chunks(text)
 
 
-# ~300 words of multi-sentence dictation so it clears _CHUNK_THRESHOLD_WORDS (200).
+# ~480 words of multi-sentence dictation so it clears the 300-word default.
 LONG_TEXT = " ".join(
     f"This is sentence number {i} carrying a few filler words to pad the length out nicely."
     for i in range(30)
@@ -55,8 +49,8 @@ def _make_app(
     will_enhance=True,
     inject_suppressed=False,
     chunked_cleanup=True,
-    words_per_chunk=120,
-    limit_first_chunk=True,
+    words_per_chunk=_CHUNK_TARGET_WORDS,
+    limit_first_chunk=_CHUNK_LIMIT_FIRST,
     default_profile_id="chat",
 ):
     app = WhisperstreamApp.__new__(WhisperstreamApp)
@@ -513,7 +507,7 @@ def test_balanced_mini_retrieval_reaches_app_delivery_with_raw_chunk_fallback(mo
         return response
 
     monkeypatch.setattr(enhancer, "_get_client", lambda: MagicMock(post=post))
-    raw = "Use tan stack for this project. " + LONG_TEXT + " Discuss graph ql at the next meeting."
+    raw = "Use tan stack for this project. " + LONG_TEXT + " " + LONG_TEXT + " Discuss graph ql at the next meeting."
     app._enhance_then_inject(raw, 1.0)
     expected = _expected_chunks(raw) if chunked else [raw]
     assert len(captured) == len(expected)

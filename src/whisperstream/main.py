@@ -45,8 +45,7 @@ from .chunking import (
     supports_timed_chunks,
 )
 from .cleanup_chunker import (
-    PRODUCTION_FIRST_TARGET_WORDS as _CHUNK_FIRST_TARGET_WORDS,
-    PRODUCTION_MIN_TAIL_WORDS as _CHUNK_MIN_TAIL_WORDS,
+    PRODUCTION_LIMIT_FIRST_CHUNK as _CHUNK_LIMIT_FIRST,
     PRODUCTION_TARGET_WORDS as _CHUNK_TARGET_WORDS,
     production_cleanup_chunks,
 )
@@ -262,7 +261,7 @@ async def run_transcript_evaluation(
     mode: str,
     profile_id: str | None,
     target_words: int = _CHUNK_TARGET_WORDS,
-    limit_first_chunk: bool = True,
+    limit_first_chunk: bool = _CHUNK_LIMIT_FIRST,
 ) -> tuple[str, int]:
     """Run one saved-transcript evaluation without app pipeline side effects.
 
@@ -4758,7 +4757,7 @@ class WhisperstreamApp:
                 self.config, "enhancement_words_per_chunk", _CHUNK_TARGET_WORDS
             ),
             limit_first_chunk=getattr(
-                self.config, "enhancement_limit_first_chunk", True
+                self.config, "enhancement_limit_first_chunk", _CHUNK_LIMIT_FIRST
             ),
         )
         self.logger.info(

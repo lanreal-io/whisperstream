@@ -28,12 +28,16 @@ from typing import List, Optional
 # of newlines. Keeps the punctuation attached to the sentence it ends.
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 
-# Production cleanup plan (round 03, chosen from the GPU spike). Keep these
-# values here, beside the sentence planner, so live dictation and development
-# evaluators cannot silently drift onto different chunk boundaries.
-PRODUCTION_TARGET_WORDS = 120
+# Production cleanup plan. Keep these values here, beside the sentence planner,
+# so live dictation and development evaluators cannot silently drift onto
+# different chunk boundaries. 300 full-size chunks are the evaluated
+# November 2026 plan (owner decision); round 03 shipped 120 with a 60-word
+# first chunk.
+PRODUCTION_TARGET_WORDS = 300
+PRODUCTION_LIMIT_FIRST_CHUNK = False
+# Size of the optional shorter first chunk (enhancement_limit_first_chunk).
 PRODUCTION_FIRST_TARGET_WORDS = 60
-PRODUCTION_MIN_TAIL_WORDS = 40
+PRODUCTION_MIN_TAIL_WORDS = PRODUCTION_TARGET_WORDS // 3
 
 
 def _split_sentences(text: str) -> List[str]:
@@ -44,7 +48,7 @@ def _split_sentences(text: str) -> List[str]:
 def chunk_for_cleanup(
     text: str,
     *,
-    target_words: int = 120,
+    target_words: int = PRODUCTION_TARGET_WORDS,
     first_target_words: Optional[int] = None,
     min_tail_words: Optional[int] = None,
 ) -> List[str]:
@@ -70,7 +74,7 @@ def chunk_for_cleanup(
         return []
 
     first_target = first_target_words if first_target_words is not None else target_words
-    # Keep the production 120 -> 40 behavior while scaling down with a user's
+    # Keep the one-third tail rule (300 -> 100) while scaling with a user's
     # target. A fixed 40-word tail would otherwise swallow an entire extra
     # chunk when the configured target is small.
     tail_target = (
@@ -108,7 +112,7 @@ def production_cleanup_chunks(
     text: str,
     *,
     target_words: int = PRODUCTION_TARGET_WORDS,
-    limit_first_chunk: bool = True,
+    limit_first_chunk: bool = PRODUCTION_LIMIT_FIRST_CHUNK,
 ) -> List[str]:
     """Return the configured sentence-aligned plan used by live cleanup.
 

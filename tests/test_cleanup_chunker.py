@@ -136,17 +136,40 @@ def test_production_cleanup_chunks_pins_exact_live_boundaries():
     """The evaluator and live dictation must consume one production plan."""
     sentences = [
         f"Sentence {i} has exactly ten counted words for boundary testing."
-        for i in range(31)
+        for i in range(71)
     ]
     text = " ".join(sentences)
 
     chunks = production_cleanup_chunks(text)
 
-    assert [_wc(chunk) for chunk in chunks] == [60, 120, 130]
-    assert chunks[0] == " ".join(sentences[:6])
-    assert chunks[1] == " ".join(sentences[6:18])
-    assert chunks[2] == " ".join(sentences[18:])
+    # 300-word full-size chunks; a 110-word remainder clears the 100-word tail.
+    assert [_wc(chunk) for chunk in chunks] == [300, 300, 110]
+    assert chunks[0] == " ".join(sentences[:30])
+    assert chunks[1] == " ".join(sentences[30:60])
+    assert chunks[2] == " ".join(sentences[60:])
     assert " ".join(chunks).split() == text.split()
+
+
+def test_production_plan_is_300_full_size_chunks():
+    """Owner decision (Nov 2026): the evaluated long-300-full plan."""
+    from whisperstream.cleanup_chunker import (
+        PRODUCTION_LIMIT_FIRST_CHUNK,
+        PRODUCTION_MIN_TAIL_WORDS,
+        PRODUCTION_TARGET_WORDS,
+    )
+
+    assert PRODUCTION_TARGET_WORDS == 300
+    assert PRODUCTION_LIMIT_FIRST_CHUNK is False
+    assert PRODUCTION_MIN_TAIL_WORDS == 100
+
+
+def test_production_tail_folds_below_one_third_of_target():
+    sentences = [
+        f"Sentence {i} has exactly ten counted words for boundary testing."
+        for i in range(39)
+    ]
+    chunks = production_cleanup_chunks(" ".join(sentences))
+    assert [_wc(chunk) for chunk in chunks] == [390]
 
 
 def test_production_cleanup_chunks_short_input_is_one_chunk():
