@@ -15,7 +15,7 @@ import copy
 import logging
 import os
 import time
-from typing import Any, Callable, Literal, Mapping, Optional, cast
+from typing import Any, Callable, Literal, Mapping, NoReturn, Optional, cast
 
 import httpx
 
@@ -96,6 +96,43 @@ from .enhancement_prompts import (
 # ---------------------------------------------------------------------------
 # LLMEnhancer
 # ---------------------------------------------------------------------------
+
+def _refusal_of(provider: str, response: httpx.Response, *, has_workspace: bool = False) -> str | None:
+    """Fixed refusal code of a non-200 answer, read without logging the body."""
+    from .enhancement_response import provider_refusal
+
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    return provider_refusal(provider, response.status_code, data, has_workspace=has_workspace)
+
+
+def _openai_compat_route(cfg, provider: str, target) -> tuple[str, str, dict[str, str]]:
+    """URL, model and headers of an off-device OpenAI-compatible provider."""
+    if provider == "gemini":
+        return (
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            cfg.enhancement_gemini_model,
+            {"Authorization": f"Bearer {cfg.active_api_key()}"},
+        )
+    if provider == "openai":
+        return (
+            "https://api.openai.com/v1/chat/completions",
+            cfg.enhancement_openai_model,
+            {"Authorization": f"Bearer {cfg.active_api_key()}"},
+        )
+    if provider == "ollama":
+        return f"{target.endpoint}/v1/chat/completions", cfg.enhancement_ollama_model, {}
+    if provider == "custom":
+        endpoint = target.endpoint
+        # Accept base URLs with or without a trailing /v1 (mirror local/ollama normalization).
+        url = (f"{endpoint}/chat/completions" if endpoint.endswith("/v1")
+               else f"{endpoint}/v1/chat/completions")
+        return url, cfg.enhancement_custom_model, {"Authorization": f"Bearer {cfg.active_api_key()}"}
+    from .enhancement_security import EnhancementAdmissionError
+    raise EnhancementAdmissionError("provider_dispatch_mismatch")
+
 
 def _resolve_timeout_seconds(configured_timeout: float = 5.0) -> float:
     """Resolve the LLM HTTP call timeout.
@@ -941,6 +978,112 @@ class LLMEnhancer:
         assert outcome.enhanced_text is not None
         return outcome.enhanced_text
 
+    async def structured_completion(
+        self,
+        system_prompt: str,
+        user_content: str,
+        *,
+        json_schema: Mapping[str, Any],
+        json_object_hint: str,
+        max_tokens: int,
+        timeout_seconds: float,
+    ) -> str:
+        """One off-device request for a JSON answer (meeting notes drafting).
+
+        Admission runs here, at final dispatch, as for dictation; the effective
+        provider must be off-device (Lockdown forces Local, so this raises
+        there). OpenAI-compatible providers get a ``json_schema`` response
+        format, retried once as ``json_object`` with *json_object_hint* appended
+        to the system prompt when the endpoint rejects the schema (HTTP 400).
+        Anthropic gets the hint in the system prompt. Returns the final answer
+        text; the caller validates it. A Gemini, OpenAI or Anthropic refusal
+        for quota, model access or the key raises ``ProviderRefusal`` with a
+        fixed code (``enhancement_response.provider_refusal``); other non-200
+        answers raise ``ProviderTransportFailure``. Never logs content or
+        response bodies.
+        """
+        # TRANSCRIPT DATA - DO NOT LOG (system_prompt, user_content, response).
+        from .enhancement_security import EnhancementAdmissionError, require_enhancement_admission
+        from .enhancement_thinking import thinking_options
+
+        cfg = self._config
+        target = require_enhancement_admission(cfg)
+        provider = (cfg.effective_provider() or "").lower()
+        if provider == "local" or target.provider != provider:
+            raise EnhancementAdmissionError("provider_dispatch_mismatch")
+        hinted_system = f"{system_prompt}\n\n{json_object_hint}"
+        async with httpx.AsyncClient(
+            timeout=timeout_seconds, trust_env=False, follow_redirects=False,
+        ) as client:
+            if provider == "anthropic":
+                headers = {
+                    "x-api-key": cfg.active_api_key(),
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                }
+                if cfg.enhancement_anthropic_workspace_id:
+                    headers["anthropic-workspace-id"] = cfg.enhancement_anthropic_workspace_id
+                payload: dict[str, Any] = {
+                    "model": cfg.enhancement_anthropic_model,
+                    "max_tokens": max_tokens,
+                    "system": hinted_system,
+                    "messages": [{"role": "user", "content": user_content}],
+                }
+                payload.update(thinking_options(cfg))
+                if payload.get("thinking", {}).get("type") == "adaptive":
+                    # Thinking shares the output budget.
+                    payload["max_tokens"] = max_tokens + 4096
+                response = await client.post(
+                    "https://api.anthropic.com/v1/messages", json=payload, headers=headers,
+                )
+                if response.status_code != 200:
+                    self._raise_structured_failure(
+                        provider, response,
+                        has_workspace=bool(cfg.enhancement_anthropic_workspace_id),
+                    )
+                from .enhancement_response import parse_anthropic
+                return parse_anthropic(response.json())
+
+            url, model, headers = _openai_compat_route(cfg, provider, target)
+            payload = {
+                "model": model,
+                "stream": False,
+                "max_tokens": max_tokens,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                "response_format": {"type": "json_schema", "json_schema": dict(json_schema)},
+            }
+            payload.update(thinking_options(cfg))
+            response = await client.post(url, json=payload, headers=headers)
+            if response.status_code == 400 and _refusal_of(provider, response) is None:
+                payload["response_format"] = {"type": "json_object"}
+                payload["messages"] = [
+                    {"role": "system", "content": hinted_system},
+                    {"role": "user", "content": user_content},
+                ]
+                response = await client.post(url, json=payload, headers=headers)
+            if response.status_code != 200:
+                self._raise_structured_failure(provider, response)
+            from .enhancement_response import parse_openai
+            return parse_openai(response.json())
+
+    def _raise_structured_failure(
+        self, provider: str, response: httpx.Response, *, has_workspace: bool = False,
+    ) -> NoReturn:
+        # Status and a fixed refusal code only: the body is never logged.
+        from .enhancement_response import ProviderRefusal
+
+        refusal = _refusal_of(provider, response, has_workspace=has_workspace)
+        self._logger.warning(
+            "LLM provider %s returned HTTP %d refusal=%s",
+            provider, response.status_code, refusal or "none",
+        )
+        if refusal is not None:
+            raise ProviderRefusal(refusal)
+        raise ProviderTransportFailure(EnhancementFailure.HTTP, f"HTTP {response.status_code}")
+
     async def cancel_provider_request(self, request_id: str) -> bool:
         """Cancel one exact in-flight cloud/Ollama request generation."""
 
@@ -971,14 +1114,8 @@ class LLMEnhancer:
         # the stored enhancement_provider stays intact for restore-on-off.
         provider = cfg.effective_provider()
 
-        if provider == "gemini":
-            url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-            model = cfg.enhancement_gemini_model
-            headers = {"Authorization": f"Bearer {cfg.active_api_key()}"}
-        elif provider == "openai":
-            url = "https://api.openai.com/v1/chat/completions"
-            model = cfg.enhancement_openai_model
-            headers = {"Authorization": f"Bearer {cfg.active_api_key()}"}
+        if provider in {"gemini", "openai", "ollama", "custom"}:
+            url, model, headers = _openai_compat_route(cfg, provider, target)
         elif provider == "local":
             # llama-server speaks the same OpenAI-compat protocol as Ollama.
             # URL resolution priority:
@@ -1002,18 +1139,6 @@ class LLMEnhancer:
                    else f"{endpoint}/v1/chat/completions")
             model = cfg.enhancement_local_model
             headers = {}
-        elif provider == "ollama":
-            endpoint = target.endpoint
-            url = f"{endpoint}/v1/chat/completions"
-            model = cfg.enhancement_ollama_model
-            headers = {}
-        elif provider == "custom":
-            endpoint = target.endpoint
-            # Accept base URLs with or without a trailing /v1 (mirror local/ollama normalization).
-            url = (f"{endpoint}/chat/completions" if endpoint.endswith("/v1")
-                   else f"{endpoint}/v1/chat/completions")
-            model = cfg.enhancement_custom_model
-            headers = {"Authorization": f"Bearer {cfg.active_api_key()}"}
         else:
             raise EnhancementAdmissionError("provider_dispatch_mismatch")
 
@@ -1047,7 +1172,16 @@ class LLMEnhancer:
         payload.update(thinking_options(cfg))
 
         client = self._get_client()
-        response = await client.post(url, json=payload, headers=headers)
+        gate = getattr(supervisor, "request_gate", None) if provider == "local" else None
+        if gate is not None:
+            # Dictation goes ahead of queued meeting-notes steps on the same
+            # server; see llama_request_gate.
+            from .llama_request_gate import DICTATION
+
+            async with gate.slot(DICTATION):
+                response = await client.post(url, json=payload, headers=headers)
+        else:
+            response = await client.post(url, json=payload, headers=headers)
 
         if response.status_code != 200:
             # Do not log response.text: some providers echo the submitted

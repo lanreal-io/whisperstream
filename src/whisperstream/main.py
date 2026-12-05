@@ -718,6 +718,10 @@ class WhisperstreamApp:
         # metadata-only warning and leave the attribute None; callers must treat
         # a None store as "history unavailable" and no-op.
         self.transcript_store: Optional[TranscriptStore] = None
+        # Meetings (Windows capture; processing is platform-neutral). Owns its
+        # own capture streams, STT engine and diarization child, never
+        # dictation's. Built before the store so startup recovery can run.
+        self.meeting_controller = None if self._file_only else self._make_meeting_controller()
         if self._file_only:
             self.logger.info("app persistence surfaces disabled mode=file_only")
         # TranscriptStore construction creates/unwraps the encryption key and
@@ -1032,7 +1036,31 @@ class WhisperstreamApp:
                     "startup retention sweep failed reason=%s",
                     type(exc).__name__,
                 )
+            self._resume_pending_meetings()
             return store
+
+    def _make_meeting_controller(self):
+        from .meetings.controller import MeetingController
+        from .meetings.transcription import make_meeting_stt_engine
+
+        return MeetingController(
+            store=lambda: getattr(self, "transcript_store", None),
+            config=lambda: self.config,
+            broadcast=self._broadcast,
+            engine_factory=lambda: make_meeting_stt_engine(
+                self.config, logger=self.logger, config_manager=self.config_manager
+            ),
+            logger=self.logger,
+        )
+
+    def _resume_pending_meetings(self) -> None:
+        """Queue crash-interrupted meetings for processing, off the caller's thread."""
+        controller = getattr(self, "meeting_controller", None)
+        if controller is None or getattr(self, "_shutting_down", False):
+            return
+        threading.Thread(
+            target=controller.resume_pending, name="meeting-resume", daemon=True
+        ).start()
 
     def initialize_accepted_content_services(self, *, history_opt_in: bool = False) -> bool:
         """Activate services deferred until a durable exact acceptance."""
@@ -2594,6 +2622,16 @@ class WhisperstreamApp:
             except Exception:  # noqa: BLE001 - metadata cleanup remains best effort
                 self.logger.warning("application context close result=error")
 
+        meeting_notes = getattr(self, "meeting_notes", None)
+        if meeting_notes is not None:
+            meeting_notes.shutdown()
+        meeting_controller = getattr(self, "meeting_controller", None)
+        if meeting_controller is not None:
+            try:
+                meeting_controller.shutdown()
+            except Exception:  # noqa: BLE001 - recovery finalizes next launch
+                self.logger.warning("meeting controller shutdown result=error")
+
         with getattr(self, "_transcript_store_publish_lock", nullcontext()):
             store = getattr(self, "transcript_store", None)
             self.transcript_store = None
@@ -2795,6 +2833,15 @@ class WhisperstreamApp:
 
         try:
             self.keyboard.register_extra_hotkey(
+                getattr(self.config, "meeting_shortcut", ""),
+                self._on_meeting_shortcut_press,
+                key="meeting",
+            )
+        except Exception:
+            self.logger.warning("hotkey registration failed mode=meeting")
+
+        try:
+            self.keyboard.register_extra_hotkey(
                 getattr(self.config, "agents_toggle_shortcut", ""),
                 self._on_agents_toggle_press,
                 key="agents_toggle",
@@ -2844,6 +2891,56 @@ class WhisperstreamApp:
     def set_agents_toggle_handler(self, callback) -> None:
         """Install the server-owned Agents pause/resume action."""
         self._agents_toggle_handler = callback
+
+    def _on_meeting_shortcut_press(self) -> None:
+        """Tap gesture: end the recording meeting, or start one.
+
+        Runs the toggle off the hook thread because starting opens capture
+        devices. Starting goes through the server-installed gate so the
+        shortcut honors the same acceptance, Lockdown and history checks as
+        ``POST /api/meetings/start``; ending, like ``POST /end``, only needs
+        acceptance.
+        """
+        if getattr(self, "_shutting_down", False):
+            return
+        if not self._require_acceptance():
+            return
+        controller = getattr(self, "meeting_controller", None)
+        if controller is None:
+            return
+        threading.Thread(
+            target=self._toggle_meeting_from_shortcut,
+            args=(controller,),
+            name="meeting-shortcut",
+            daemon=True,
+        ).start()
+
+    def _toggle_meeting_from_shortcut(self, controller) -> None:
+        from .meetings.controller import MeetingControllerError
+
+        lock = self.__dict__.setdefault("_meeting_shortcut_lock", threading.Lock())
+        if not lock.acquire(blocking=False):
+            return
+        try:
+            if controller.state().get("phase") == "recording":
+                controller.end()
+                self.logger.info("meeting shortcut action=end")
+                return
+            start = getattr(self, "_meeting_shortcut_start", None)
+            if not callable(start):
+                self.logger.info("meeting shortcut ignored reason=server_unavailable")
+                return
+            denial = start()
+            if denial:
+                self.logger.info("meeting shortcut start refused reason=%s", denial)
+            else:
+                self.logger.info("meeting shortcut action=start")
+        except MeetingControllerError as exc:
+            self.logger.info("meeting shortcut refused reason=%s", exc.code)
+        except Exception as exc:  # noqa: BLE001 - a hotkey must not kill the hook
+            self.logger.warning("meeting shortcut failed error_type=%s", type(exc).__name__)
+        finally:
+            lock.release()
 
     def _on_hotkey_release(self) -> None:
         """Handle hotkey release - stop recording if currently recording."""
@@ -5087,6 +5184,7 @@ class WhisperstreamApp:
         old_paste_shortcut = self.config.paste_last_shortcut
         old_paste_original = self.config.paste_last_original_shortcut
         old_claude_view = self.config.claude_view_shortcut
+        old_meeting_shortcut = getattr(self.config, "meeting_shortcut", "")
         old_agents_toggle = getattr(self.config, "agents_toggle_shortcut", "")
         old_device = self.config.audio_input_device
         old_clipboard_behavior = self.config.clipboard_behavior
@@ -5175,6 +5273,7 @@ class WhisperstreamApp:
             or new_config.paste_last_shortcut != old_paste_shortcut
             or new_config.paste_last_original_shortcut != old_paste_original
             or new_config.claude_view_shortcut != old_claude_view
+            or getattr(new_config, "meeting_shortcut", "") != old_meeting_shortcut
             or getattr(new_config, "agents_toggle_shortcut", "") != old_agents_toggle
         ):
             self.logger.info("hotkey config changed action=re_register")

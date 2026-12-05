@@ -17,6 +17,7 @@ import type { AppConfig } from "./api/config";
 import { GeminiFlashHero } from "../components/spotlight/heroes/GeminiFlashHero";
 import { CohereTranscribeHero } from "../components/spotlight/heroes/CohereTranscribeHero";
 import { HistoryRecoveryHero } from "../components/spotlight/heroes/HistoryRecoveryHero";
+import { MeetingNotesHero } from "../components/spotlight/heroes/MeetingNotesHero";
 
 /** Cheap, model-agnostic hardware eligibility signal, read at launch. `capable`
  *  answers "could this machine plausibly run a heavier model?" without loading
@@ -34,6 +35,11 @@ export interface SpotlightContext {
   historyRecoveryNeedsSetup?: boolean;
   /** "mac" / "windows" for platform wording. */
   platform?: "mac" | "windows";
+  /** The backend reports meeting capture is available (the Meetings tab shows). */
+  meetingsAvailable?: boolean;
+  /** The user has at least one meeting. Undefined while unknown, which keeps
+   *  the Meetings offer hidden until the list has been checked. */
+  hasMeetings?: boolean;
 }
 
 /** Navigation surface handed to a `deep-link` CTA's `run`. The App supplies the
@@ -121,6 +127,8 @@ const CURRENT_GEMINI_MODELS = new Set([
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
   "gemini-3.7-flash",
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
   "gemini-3.5-flash",
   "gemini-3.1-pro-preview",
 ]);
@@ -173,6 +181,29 @@ export const OFFERS: SpotlightOffer[] = [
       config.enhancement_provider === "gemini" &&
       !CURRENT_GEMINI_MODELS.has(config.enhancement_gemini_model),
     priority: 10,
+  },
+  {
+    id: "meeting-notes",
+    eyebrow: "NEW",
+    headline: "Record meetings and get notes",
+    body: "Record calls and in-person meetings. Whisperstream labels who said what and drafts notes with decisions and action items. The audio stays on this PC.",
+    bodyFor: ({ platform }) =>
+      platform === "mac"
+        ? "Record calls and in-person meetings. Whisperstream labels who said what and drafts notes with decisions and action items. The audio stays on this Mac."
+        : "Record calls and in-person meetings. Whisperstream labels who said what and drafts notes with decisions and action items. The audio stays on this PC.",
+    hero: createElement(MeetingNotesHero),
+    accent: "frost",
+    cta: {
+      kind: "deep-link",
+      label: "Open Meetings",
+      run: (nav) => nav.goToTab("meetings"),
+    },
+    // Only where the Meetings tab exists (the backend reports meeting capture
+    // available, on Windows or Mac). Never to someone who already has a
+    // meeting (or has started one).
+    targeting: ({ config, meetingsAvailable, hasMeetings }) =>
+      meetingsAvailable === true && hasMeetings === false && !config.meeting_consent_shown,
+    priority: 15,
   },
   {
     id: "cohere-transcribe",

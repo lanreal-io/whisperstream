@@ -24,6 +24,25 @@ from pathlib import Path
 from typing import Any
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Atomically write *data* to *path* (same contract as ``atomic_write_text``)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None:
     """Atomically write *text* to *path*.
 

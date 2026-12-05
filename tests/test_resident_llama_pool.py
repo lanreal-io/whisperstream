@@ -10,6 +10,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from whisperstream.resident_llama_pool import (
+    HEADROOM_FRACTION,
+    TRANSIENT_HEADROOM_MB,
     MemoryAdmissionError,
     ResidentLlamaLoadError,
     ResidentLlamaPool,
@@ -725,3 +727,158 @@ async def test_stop_all_drains_ready_and_warming_owned_entries_but_not_borrowed(
             model_path=tmp_path / "after.gguf",
             catalog_ram_mb=1000,
         )
+
+
+@pytest.mark.asyncio
+async def test_transient_borrow_skips_dormant_production_headroom_and_release_frees_it(
+    tmp_path: Path,
+):
+    # The case seen in verification: a dormant Stream-1 Mini blocked a
+    # notes-only Gemma borrow that fits on its own.
+    production_path = _sparse_model(tmp_path / "configured-production.gguf", 1)
+    candidate_path = _sparse_model(tmp_path / "candidate.gguf", 1)
+    admission = ResidentMemoryAdmission(
+        memory_probe=lambda: MemorySnapshot(10_000, 1762 + 2048)
+    )
+    created: list[_FakeSupervisor] = []
+
+    def factory(path, **_kwargs):
+        created.append(_FakeSupervisor(path))
+        return created[-1]
+
+    pool = _pool(tmp_path, factory, admission=admission)
+    pool.check_admission(model_path=candidate_path, catalog_ram_mb=1000)
+    resident = await pool.acquire(
+        model_id="candidate",
+        model_path=candidate_path,
+        catalog_ram_mb=1000,
+        production_model_path=production_path,
+        production_catalog_ram_mb=1000,
+        transient=True,
+    )
+    assert resident.owned_by_pool and admission.reserved_mb == 1762
+
+    await pool.release(resident)
+
+    assert created[0].stop_calls == 1
+    assert admission.reserved_mb == 0 and not pool.has_resident()
+    await pool.release(resident)  # idempotent
+    assert created[0].stop_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_release_keeps_process_lifetime_and_promoted_entries(tmp_path: Path):
+    model_path = _sparse_model(tmp_path / "shared.gguf", 1)
+    supervisors: list[_FakeSupervisor] = []
+
+    def factory(path, **_kwargs):
+        supervisors.append(_FakeSupervisor(path))
+        return supervisors[-1]
+
+    pool = _pool(tmp_path, factory)
+    borrowed = await pool.acquire(model_id="m", model_path=model_path, catalog_ram_mb=1000, transient=True)
+    lifetime = await pool.acquire(model_id="m", model_path=model_path, catalog_ram_mb=1000)
+    assert borrowed is lifetime
+    await pool.release(borrowed)
+    assert pool.has_resident(model_path) and supervisors[0].stop_calls == 0
+
+    # Two overlapping transient borrows: only the last release frees it.
+    other = _sparse_model(tmp_path / "other.gguf", 1)
+    first = await pool.acquire(model_id="o", model_path=other, catalog_ram_mb=1000, transient=True)
+    second = await pool.acquire(model_id="o", model_path=other, catalog_ram_mb=1000, transient=True)
+    await pool.release(first)
+    assert pool.has_resident(other)
+    await pool.release(second)
+    assert not pool.has_resident(other) and supervisors[1].stop_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_transient_borrow_of_production_unpins_instead_of_stopping(tmp_path: Path):
+    model_path = _sparse_model(tmp_path / "gemma.gguf", 1)
+    production = _FakeSupervisor(model_path)
+    production.is_running = True
+    production.is_ready = True
+    production.release_calls = 0
+
+    def release_resident():
+        production.release_calls += 1
+
+    production.release_resident = release_resident
+    pool = _pool(tmp_path, MagicMock())
+    entry = await pool.acquire(
+        model_id="gemma", model_path=model_path, catalog_ram_mb=1000,
+        production_supervisor=production, transient=True,
+    )
+    assert entry.supervisor is production and production.pin_calls == 1
+    await pool.release(entry)
+    assert production.release_calls == 1 and production.stop_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_transient_borrow_keeps_a_fixed_reserve_not_the_pool_headroom(tmp_path: Path):
+    # The verification case: 32 GB total, 9.2 GB free, a ~4.2 GB Gemma
+    # estimate. The pool's 20% headroom (6.4 GB) refuses it; a one-draft
+    # borrow only keeps TRANSIENT_HEADROOM_MB free.
+    model_path = _sparse_model(tmp_path / "gemma.gguf", 1)
+    estimate = math.ceil(2950 * 1.25) + 512
+    assert estimate == 4200
+    admission = ResidentMemoryAdmission(memory_probe=lambda: MemorySnapshot(32_768, 9_200))
+    created: list[_FakeSupervisor] = []
+
+    def factory(path, **_kwargs):
+        created.append(_FakeSupervisor(path))
+        return created[-1]
+
+    pool = _pool(tmp_path, factory, admission=admission)
+
+    # Pool (process-lifetime, e.g. Bakeoff) admission is unchanged.
+    with pytest.raises(MemoryAdmissionError) as error:
+        await pool.acquire(model_id="gemma", model_path=model_path, catalog_ram_mb=2950)
+    assert error.value.reason == "insufficient_initial_memory"
+    assert error.value.required_mb == estimate + math.ceil(32_768 * HEADROOM_FRACTION)
+    assert admission.reserved_mb == 0 and not created
+
+    pool.check_admission(model_path=model_path, catalog_ram_mb=2950)
+    borrowed = await pool.acquire(
+        model_id="gemma", model_path=model_path, catalog_ram_mb=2950, transient=True,
+    )
+    assert admission.reserved_mb == estimate
+    await pool.release(borrowed)
+    assert admission.reserved_mb == 0 and created[0].stop_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_transient_borrow_still_reports_insufficient_memory(tmp_path: Path):
+    model_path = _sparse_model(tmp_path / "gemma.gguf", 1)
+    estimate = math.ceil(2950 * 1.25) + 512
+    probe = _snapshots(MemorySnapshot(32_768, 5_000), MemorySnapshot(32_768, 5_000))
+    pool = _pool(tmp_path, MagicMock(), admission=ResidentMemoryAdmission(memory_probe=probe))
+    with pytest.raises(MemoryAdmissionError) as error:
+        pool.check_admission(model_path=model_path, catalog_ram_mb=2950)
+    assert error.value.reason == "insufficient_initial_memory"
+    assert (error.value.required_mb, error.value.available_mb) == (
+        estimate + TRANSIENT_HEADROOM_MB, 5_000,
+    )
+    with pytest.raises(MemoryAdmissionError):
+        await pool.acquire(model_id="gemma", model_path=model_path, catalog_ram_mb=2950, transient=True)
+
+
+def test_check_reports_the_failed_check_without_reserving(tmp_path: Path):
+    admission = ResidentMemoryAdmission(
+        memory_probe=lambda: MemorySnapshot(10_000, 3_000)
+    )
+    with pytest.raises(MemoryAdmissionError) as error:
+        admission.check(tmp_path / "big.gguf", catalog_ram_mb=1000)
+    assert error.value.reason == "insufficient_initial_memory"
+    assert (error.value.required_mb, error.value.available_mb) == (1762 + 2048, 3_000)
+    assert admission.reserved_mb == 0
+
+
+def test_empty_ledger_restarts_its_budget_from_the_live_probe(tmp_path: Path):
+    probe = _snapshots(MemorySnapshot(10_000, 3_000), MemorySnapshot(10_000, 9_000))
+    admission = ResidentMemoryAdmission(memory_probe=probe)
+    with pytest.raises(MemoryAdmissionError):
+        admission.reserve(tmp_path / "one.gguf", catalog_ram_mb=1000)
+    # Memory freed since the first probe; nothing is reserved, so it counts.
+    assert admission.reserve(tmp_path / "one.gguf", catalog_ram_mb=1000).created
+    assert admission.initial_available_mb == 9_000

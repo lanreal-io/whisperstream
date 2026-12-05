@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "WhisperstreamAsrBridge", type: .static,
                         targets: ["WhisperstreamAsrBridge"])],
     dependencies: [.package(url: "https://github.com/FluidInference/FluidAudio.git",
-        revision: "56607d90b97de7d95a731200563bf49aa5beef20")],
+        revision: "c8b41f98eae668794dd0083bbe028fe7e6585051", traits: ["Diarizer"])],
     targets: [.target(name: "WhisperstreamAsrBridge",
         dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
         path: "swift")],

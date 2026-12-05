@@ -469,3 +469,24 @@ def test_worker_diagnostic_cleanup_defers_a_persistently_locked_windows_file(
     assert removed == 1
     assert locked.is_file()
     assert not removable.exists()
+
+
+@pytest.mark.parametrize("inherit", [True, False])
+def test_environment_inheritance_can_be_turned_off(monkeypatch, tmp_path, inherit):
+    seen: dict[str, str] = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake_popen(*args, env=None, **kwargs):
+        seen.update(env)
+        raise Stop
+
+    monkeypatch.setenv("PATH", "inherited-path")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    process = SttWorkerProcess(["worker"], backend="prototype", diagnostic_dir=tmp_path,
+                               environment={"ONLY": "1"}, inherit_environment=inherit)
+    with pytest.raises(Stop):
+        process.start(timeout=1.0)
+    assert seen["ONLY"] == "1" and "WHISPERSTREAM_STT_WORKER_DIAGNOSTIC_DIR" in seen
+    assert ("PATH" in seen) is inherit

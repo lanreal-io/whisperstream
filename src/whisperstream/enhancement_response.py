@@ -95,3 +95,107 @@ def workspace_error_code(status, data, *, has_workspace):
         if re.search(r"\bworkspace(?:\s+[`\"'][^`\"'\r\n]{1,128}[`\"'])?\s+(?:not found|does not exist|is not accessible|is unavailable)\b", message):
             return "workspace_unavailable"
     return None
+
+
+# Why an off-device provider refused a request, for meeting-notes drafts. Each
+# value is a fixed code; the body is read only to classify and never logged,
+# stored or echoed.
+QUOTA = "quota"
+MODEL_UNAVAILABLE = "model_unavailable"
+KEY_REJECTED = "key_rejected"
+
+# Google ErrorInfo reasons meaning the key itself is invalid, expired or absent.
+_GOOGLE_KEY_REASONS = frozenset({"API_KEY_INVALID", "API_KEY_EXPIRED", "CREDENTIALS_MISSING"})
+_ANTHROPIC_SPEND_RE = re.compile(r"credit balance is too low|usage limits?\b")
+_GEMINI_NO_FREE_TIER_RE = re.compile(r"free quota tier|\blimit: 0\b")
+
+
+class ProviderRefusal(ProviderTransportFailure):
+    """A non-200 answer classified as quota, model or key refusal."""
+
+    def __init__(self, refusal):
+        self.refusal = refusal
+        super().__init__(EnhancementFailure.HTTP, refusal)
+
+
+def _error_object(data):
+    # Gemini's OpenAI-compatible endpoint wraps its error in a one-item list.
+    if isinstance(data, list) and data:
+        data = data[0]
+    error = data.get("error") if isinstance(data, dict) else None
+    return error if isinstance(error, dict) else {}
+
+
+def _message(error):
+    message = error.get("message")
+    return message.lower() if isinstance(message, str) and len(message) <= 4096 else ""
+
+
+def _google_details(error, type_suffix):
+    details = error.get("details")
+    if not isinstance(details, list):
+        return []
+    return [d for d in details if isinstance(d, dict) and str(d.get("@type", "")).endswith(type_suffix)]
+
+
+def _gemini_refusal(status, error):
+    reasons = {str(d.get("reason", "")) for d in _google_details(error, "google.rpc.ErrorInfo")}
+    if status == 401 or reasons & _GOOGLE_KEY_REASONS:
+        return KEY_REJECTED
+    if status == 403 and "reported as leaked" in _message(error):
+        return KEY_REJECTED
+    if status == 404:
+        return MODEL_UNAVAILABLE
+    if status == 429:
+        # A model without a free tier answers 429 with a zero free-tier limit.
+        for failure in _google_details(error, "google.rpc.QuotaFailure"):
+            for violation in failure.get("violations") or []:
+                if isinstance(violation, dict) and str(violation.get("quotaValue", "")) == "0":
+                    return MODEL_UNAVAILABLE
+        if _GEMINI_NO_FREE_TIER_RE.search(_message(error)):
+            return MODEL_UNAVAILABLE
+        return QUOTA
+    if status == 402:
+        return QUOTA
+    return None
+
+
+def _openai_refusal(status, error):
+    if status == 401:
+        return KEY_REJECTED
+    if status == 404 or (status == 403 and error.get("code") == "model_not_found"):
+        return MODEL_UNAVAILABLE
+    if status == 429:
+        return QUOTA
+    return None
+
+
+def _anthropic_refusal(status, error, data, *, has_workspace):
+    kind = error.get("type")
+    if status == 401:
+        return KEY_REJECTED
+    if status == 404 and kind == "not_found_error":
+        if workspace_error_code(status, data, has_workspace=has_workspace):
+            return None
+        return MODEL_UNAVAILABLE
+    if status in (402, 429) or (
+        status == 400 and kind == "invalid_request_error"
+        and _ANTHROPIC_SPEND_RE.search(_message(error))
+    ):
+        return QUOTA
+    return None
+
+
+def provider_refusal(provider, status, data, *, has_workspace=False):
+    """Classify a non-200 Gemini, OpenAI or Anthropic answer, or return None.
+
+    ``data`` is the parsed JSON body (or None). Other providers return None.
+    """
+    error = _error_object(data)
+    if provider == "gemini":
+        return _gemini_refusal(status, error)
+    if provider == "openai":
+        return _openai_refusal(status, error)
+    if provider == "anthropic":
+        return _anthropic_refusal(status, error, data, has_workspace=has_workspace)
+    return None

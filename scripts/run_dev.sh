@@ -152,7 +152,7 @@ WORKER="$WORKER_DIR/target/release/whisperstream-macos-stt-worker"
 WORKER_NEEDS_BUILD=0
 if [ ! -x "$WORKER" ]; then
   WORKER_NEEDS_BUILD=1
-elif find "$WORKER_DIR/src" "$WORKER_DIR/Cargo.toml" "$WORKER_DIR/Cargo.lock" -type f -newer "$WORKER" -print -quit | grep -q .; then
+elif find "$WORKER_DIR/src" "$WORKER_DIR/swift" "$WORKER_DIR/Cargo.toml" "$WORKER_DIR/Cargo.lock" -type f -newer "$WORKER" -print -quit | grep -q .; then
   WORKER_NEEDS_BUILD=1
 fi
 if [ "$WORKER_NEEDS_BUILD" -eq 1 ]; then

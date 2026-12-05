@@ -41,6 +41,8 @@ mod windows_engine_adapter;
 #[cfg(target_os = "windows")]
 #[cfg_attr(debug_assertions, allow(dead_code))]
 mod windows_process_adapter;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod tray_meeting;
 #[cfg(target_os = "windows")]
 #[cfg_attr(debug_assertions, allow(dead_code))]
 mod windows_window_lifecycle;

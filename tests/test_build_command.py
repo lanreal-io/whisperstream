@@ -85,6 +85,8 @@ def test_nuitka_includes_lazy_windows_platform_adapters():
     assert "--include-module=whisperstream.keyboard_shortcuts" in argv
     assert "--include-module=whisperstream.windows_delivery_adapter" in argv
     assert "--include-module=whisperstream.windows_app_context" in argv
+    assert "--include-module=whisperstream.meetings.diarizer_nemotron_windows" in argv
+    assert "--include-module=whisperstream.stt_worker_diarize_stream" in argv
     excluded_macos_modules = {
         argument.removeprefix("--nofollow-import-to=")
         for argument in argv
@@ -129,6 +131,11 @@ def _write_portable_inputs(tmp_path, monkeypatch):
     sidecar.write_bytes(b"llama")
     for filename in (*build_script._PORTABLE_LLAMA_DLLS, *build_script._PORTABLE_LLAMA_NOTICES):
         (binaries / filename).write_bytes(filename.encode("ascii"))
+    nemo = binaries / "nemo-speech"
+    (nemo / "licenses").mkdir(parents=True)
+    (nemo / "nemo-speech.exe").write_bytes(b"nemo")
+    (nemo / "ggml.dll").write_bytes(b"nemo ggml")
+    (nemo / "licenses" / "LICENSE").write_bytes(b"apache")
 
     shortcuts: list[Path] = []
     monkeypatch.setattr(build_script.b, "REPO_ROOT", repo_root)
@@ -155,6 +162,11 @@ def test_portable_payload_matches_windows_bundle_runtime_contract(tmp_path, monk
     assert {
         path.name for path in (portable / "binaries").iterdir() if path.is_file()
     } == set(build_script._PORTABLE_LLAMA_DLLS) | set(build_script._PORTABLE_LLAMA_NOTICES)
+    # NeMo-Speech keeps its own folder: its ggml DLLs differ from llama-server's.
+    nemo = portable / "binaries" / "nemo-speech"
+    assert (nemo / "nemo-speech.exe").read_bytes() == b"nemo"
+    assert (nemo / "ggml.dll").read_bytes() == b"nemo ggml"
+    assert (nemo / "licenses" / "LICENSE").read_bytes() == b"apache"
 
     tauri_windows = json.loads(
         (REPO_ROOT / "src-tauri" / "tauri.windows.conf.json").read_text(
@@ -164,7 +176,7 @@ def test_portable_payload_matches_windows_bundle_runtime_contract(tmp_path, monk
     configured_dlls = {
         Path(item).name
         for item in tauri_windows["bundle"]["resources"]
-        if item.lower().endswith(".dll")
+        if item.lower().endswith(".dll") and not item.startswith("binaries/nemo-speech/")
     }
     assert set(build_script._PORTABLE_LLAMA_DLLS) == configured_dlls
 

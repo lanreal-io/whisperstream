@@ -469,6 +469,11 @@ class ModelId(str, Enum):
     # Agent-speech TTS voices use pinned Hugging Face files or archives.
     SUPERTONIC_3_INT8 = "supertonic-3-int8-2026-05-11"
     KOKORO_82M_FP32 = "kokoro-82m-fp32-en-us-sherpa-v1_0"
+    # Meeting-notes speaker diarization (kind="diarization"), fetched on demand.
+    # Nemotron 3 Diarization for the NeMo-Speech.cpp runtime (Windows).
+    DIARIZATION_NEMOTRON3 = "nemotron-3-diarization-q8"
+    # Mac-only Nemotron 3 Diarization CoreML bundle (kind="diarization").
+    NEMOTRON3_DIARIZATION_COREML = "nemotron-3-diarization-coreml-offline"
 
 
 @dataclass(frozen=True)
@@ -656,6 +661,32 @@ DOWNLOAD_REGISTRY: dict[ModelId, ModelSpec] = {
         kind="tts",
         download_bytes=360545851,
         installed_bytes=360545851,
+    ),
+    # -------------------------------------------------------------------
+    # Meeting-notes speaker diarization (kind="diarization"). Downloaded on
+    # demand the first time a meeting is processed; excluded from STT sweeps.
+    # -------------------------------------------------------------------
+    ModelId.DIARIZATION_NEMOTRON3: ModelSpec(
+        id=ModelId.DIARIZATION_NEMOTRON3.value,
+        files=("Nemotron-3-Diarization.q8_0.gguf",),
+        dir_name="nemotron-3-diarization-q8",
+        kind="diarization",
+        download_bytes=107_012_128,
+        installed_bytes=107_012_128,
+    ),
+    ModelId.NEMOTRON3_DIARIZATION_COREML: ModelSpec(
+        id=ModelId.NEMOTRON3_DIARIZATION_COREML.value,
+        files=(
+            "learnable_sil_emb.bin",
+            "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/analytics/coremldata.bin",
+            "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/coremldata.bin",
+            "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/model.mil",
+            "monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/weights/weight.bin",
+        ),
+        dir_name="nemotron-3-diarization-coreml",
+        kind="diarization",
+        download_bytes=199_162_403,
+        installed_bytes=199_162_403,
     ),
 }
 

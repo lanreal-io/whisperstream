@@ -46,6 +46,7 @@ export function AnchoredPopover({
   children: ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<(() => void) | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -87,12 +88,24 @@ export function AnchoredPopover({
     const raf = requestAnimationFrame(measure);
     window.addEventListener("scroll", measure, true);
     window.addEventListener("resize", measure);
+    measureRef.current = measure;
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("scroll", measure, true);
       window.removeEventListener("resize", measure);
     };
   }, [anchorRef, align, gap, width, children]);
+
+  // Content that grows while open (an expanding section) re-places too, so it
+  // can flip above or clamp instead of running off the window.
+  const placed = pos !== null;
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!placed || !el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measureRef.current?.());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [placed]);
 
   if (!pos) return null;
 

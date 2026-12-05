@@ -436,6 +436,11 @@ class LlamaServerSupervisor:
         self._device_index_provider = device_index_provider
         self._model_id_provider = model_id_provider
         self._acceleration = acceleration
+        # One request at a time with dictation first: parallel slots share one
+        # KV cache, so overlapping requests can both fail (llama_request_gate).
+        from .llama_request_gate import RequestGate
+
+        self.request_gate = RequestGate()
         self._process: Optional[asyncio.subprocess.Process | WindowsJobProcess | MacOSGuardianProcess] = None
         self.port: int = 0
         self._runtime_metadata = LlamaServerRuntimeMetadata(
@@ -626,6 +631,14 @@ class LlamaServerSupervisor:
         with self._lock:
             self._residency_pinned = True
             self._cancel_idle_timer_locked()
+
+    def release_resident(self) -> None:
+        """End runtime residency; the configured idle offload applies again."""
+        with self._lock:
+            if not self._residency_pinned:
+                return
+            self._residency_pinned = False
+            self._reset_idle_timer_locked()
 
     @property
     def is_residency_pinned(self) -> bool:

@@ -21,6 +21,32 @@ LINKS = {
 }
 
 
+MEETING_NOTES_DISCLOSURE_VERSION = "meeting-notes-v1"
+
+
+def meeting_notes_disclosure_lines(target: ConsentTarget) -> list[str]:
+    """Canonical cloud meeting-notes notice; its hash binds the consent record.
+
+    Shown before the first cloud draft for a recipient and model, in addition
+    to the connection's own privacy notice. The meetings API returns these
+    exact lines with ``cloud_meeting_consent_required`` and the dialog renders
+    them verbatim: a heading, the recipient label, endpoint and model, then
+    the notice paragraphs.
+    """
+    label = LABELS[target.provider]
+    return [
+        "Meeting notes privacy",
+        label,
+        f"Endpoint: {target.endpoint}",
+        f"Model: {target.model}",
+        f"Drafting notes sends the full transcript to {label}, including what other people said.",
+        "It also sends speaker names and the notes profile's instructions.",
+        "Make sure everyone in the meeting is comfortable with this.",
+        "Meeting audio stays on this device.",
+        "Allowing this covers the endpoint and model shown. Changing either asks again.",
+    ]
+
+
 def legal_resource_identity() -> dict[str, str]:
     from .eula import load_eula_policy_status, _find_bundled_resource_path
     policy = load_eula_policy_status()

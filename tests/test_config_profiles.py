@@ -90,13 +90,13 @@ def test_legacy_profile_migration_preserves_mode_and_prompt(mode, custom_prompt,
     assert config.default_profile_id == default
     assert rows[default]["prompt"] == expected_prompt
     assert rows["email"]["prompt"] == EMAIL_PROMPT
-    assert list(rows) == ["chat", "code", "email"] + (["custom"] if mode == "custom" else [])
+    assert list(rows) == ["chat", "code", "email", "meeting"] + (["custom"] if mode == "custom" else [])
 
 
-def test_explicit_empty_profiles_only_receive_email_backfill():
+def test_explicit_empty_profiles_only_receive_bundled_backfills():
     config = WhisperstreamConfig.from_dict({"profiles": [], "default_profile_id": ""})
     config.validate()
-    assert [row["id"] for row in config.profiles] == ["email"]
+    assert [row["id"] for row in config.profiles] == ["email", "meeting"]
     assert config.default_profile_id == ""
 
 

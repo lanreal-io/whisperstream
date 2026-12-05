@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, useReducedMotion } from "framer-motion";
 import type { AppConfig } from "../../lib/api/config";
 import type { AppEvent } from "../../lib/socket/events";
 import type { EnhancementModelCapabilities } from "../../lib/api/enhancement";
@@ -22,7 +22,7 @@ interface ProfilesSectionProps {
   subscribe: (handler: (event: AppEvent) => void) => () => void;
   send: (msg: Record<string, unknown>) => boolean;
   connected: boolean;
-  advancedCapabilities: AdvancedCapabilityReport;
+  advancedCapabilities: AdvancedCapabilityReport | null;
   testerGate: PromptTesterGate;
   activeModelCapabilities: EnhancementModelCapabilities;
   /** Display name of the active local model ("Stream-1 Mini"), used in the
@@ -32,6 +32,14 @@ interface ProfilesSectionProps {
   reduceMotion: boolean;
   /** Close any editor, then open the local model picker on the page. */
   onChangeModel: () => void;
+  /** Host only the existing-profile editor, opened from elsewhere (Meeting
+   *  settings). The list and new-profile flow are not rendered; the caller
+   *  owns which profile is open and is told when the editor closes. */
+  editOnly?: {
+    profileId: string | null;
+    onClose: () => void;
+    purpose: "notes";
+  };
 }
 
 /** Page-private owner for profile drafts, editing and routing. App remains the
@@ -40,7 +48,7 @@ interface ProfilesSectionProps {
 export function ProfilesSection({
   config, onConfigChange, subscribe, send, connected, advancedCapabilities,
   testerGate, activeModelCapabilities, activeModelLabel, activeProvider, reduceMotion,
-  onChangeModel,
+  onChangeModel, editOnly,
 }: ProfilesSectionProps) {
   const appIdentityCapability = advancedCapabilityDecision(
     advancedCapabilities,
@@ -60,8 +68,16 @@ export function ProfilesSection({
   // editor lifted out of the row into a full-window overlay so the prompt
   // textarea + tester never fight the tab's vertical budget. `editorFocusName`
   // focuses the name field on open (the new-profile flow sets it true).
-  const [editorProfileId, setEditorProfileId] = useState<string | null>(null);
+  const [ownEditorProfileId, setOwnEditorProfileId] = useState<string | null>(null);
   const [editorFocusName, setEditorFocusName] = useState(false);
+  const editorProfileId = editOnly ? editOnly.profileId : ownEditorProfileId;
+  const setEditorProfileId = (id: string | null) => {
+    if (editOnly) {
+      if (id === null) editOnly.onClose();
+      return;
+    }
+    setOwnEditorProfileId(id);
+  };
 
   // Active manual-override (issue 14). Set by the transient `active_profile_override`
   // WS signal: null = no override (auto-routing); non-null = a hotkey override is
@@ -481,6 +497,7 @@ export function ProfilesSection({
 
   return (
     <>
+      {!editOnly && <>
         <div className="flex items-center justify-between mb-1">
           <div className="text-[13px] font-medium text-slate">Profiles</div>
           <SecondaryButton
@@ -541,6 +558,7 @@ export function ProfilesSection({
             No default profile. Apps you haven't routed get raw text.
           </p>
         )}
+      </>}
       {/* Profile editor MODAL (round 04, single-column) — full-window overlay
           where the name input, Default toggle, "Activated when using" chips,
           cleanup-prompt card, and "Try it" tester live. Drives both an existing
@@ -641,6 +659,7 @@ export function ProfilesSection({
             key={editorProfileId ?? "none"}
             open={editorProfileId !== null}
             mode="existing"
+            purpose={editOnly?.purpose ?? "dictation"}
             profile={editorProfile}
             isDefault={editorProfile?.id === config.default_profile_id}
             isBuiltin={editorProfile ? isBuiltinId(editorProfile.id) : false}
@@ -800,5 +819,42 @@ export function ProfilesSection({
         onClose={() => setAddAppOpen(false)}
       />
     </>
+  );
+}
+
+// Notes drafting never uses a fixed-prompt model, so the notes editor always
+// treats the profile text as editable; the tester and cleanup modes it would
+// otherwise gate are hidden for the notes purpose.
+const NOTES_EDITOR_CAPABILITIES: EnhancementModelCapabilities = {
+  family: "customizable",
+  editable_prompt: true,
+  supported_modes: null,
+};
+
+/** Meeting settings' Edit: the same editor and profile state as the
+ * Enhancement tab, for one notes profile, without leaving Meetings. */
+export function NotesProfileEditor({
+  profileId,
+  onClose,
+  ...shared
+}: Pick<
+  ProfilesSectionProps,
+  "config" | "onConfigChange" | "subscribe" | "send" | "connected" | "advancedCapabilities"
+> & {
+  profileId: string;
+  onClose: () => void;
+}) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <ProfilesSection
+      {...shared}
+      testerGate="disabled"
+      activeModelCapabilities={NOTES_EDITOR_CAPABILITIES}
+      activeModelLabel=""
+      activeProvider=""
+      reduceMotion={!!reduceMotion}
+      onChangeModel={() => {}}
+      editOnly={{ profileId, onClose, purpose: "notes" }}
+    />
   );
 }

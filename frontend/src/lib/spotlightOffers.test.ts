@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { OFFERS, pickOffer } from "./spotlightOffers";
 import type { SpotlightContext, HardwareSignal } from "./spotlightOffers";
 import type { AppConfig } from "./api/config";
@@ -36,6 +36,8 @@ describe("Gemini offer targeting", () => {
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
       "gemini-3.7-flash",
+      "gemini-3.8-flash",
+      "gemini-4-hydrogen",
       "gemini-3.5-flash",
       "gemini-3.1-pro-preview",
     ]) {
@@ -125,5 +127,40 @@ describe("History recovery required offer", () => {
       "Your history is saved on this PC with no backup. A recovery key lets you get it back if this PC loses its encryption key. It takes a minute.",
     );
     expect(recovery.bodyFor?.({ platform: "mac" })).toContain("saved on this Mac");
+  });
+});
+
+describe("Meetings offer", () => {
+  const meetings = OFFERS.find((o) => o.id === "meeting-notes")!;
+
+  it("targets Windows and Mac only when meeting capture is available", () => {
+    expect(meetings.targeting({ ...ctx(), meetingsAvailable: true, platform: "windows", hasMeetings: false })).toBe(true);
+    expect(meetings.targeting({ ...ctx(), meetingsAvailable: false, platform: "windows", hasMeetings: false })).toBe(false);
+    expect(meetings.targeting({ ...ctx(), meetingsAvailable: true, platform: "mac", hasMeetings: false })).toBe(true);
+    expect(meetings.targeting({ ...ctx(), meetingsAvailable: false, platform: "mac", hasMeetings: false })).toBe(false);
+    expect(meetings.bodyFor?.({ platform: "mac" })).toContain("stays on this Mac");
+    expect(meetings.bodyFor?.({ platform: "windows" })).toContain("stays on this PC");
+    expect(meetings.targeting(ctx())).toBe(false);
+  });
+
+  it("stops once the user has a meeting, and waits while that is unknown", () => {
+    const base = { ...ctx(), meetingsAvailable: true, platform: "windows" as const };
+    expect(meetings.targeting({ ...base, hasMeetings: true })).toBe(false);
+    expect(meetings.targeting({ ...base, hasMeetings: undefined })).toBe(false);
+    expect(meetings.targeting({ ...base, hasMeetings: false, config: { ...base.config, meeting_consent_shown: true } })).toBe(false);
+  });
+
+  it("deep-links to the Meetings tab", () => {
+    expect(meetings.cta.kind).toBe("deep-link");
+    const goToTab = vi.fn();
+    if (meetings.cta.kind === "deep-link") meetings.cta.run({ goToTab, switchToGeminiFlash: vi.fn() });
+    expect(goToTab).toHaveBeenCalledWith("meetings");
+  });
+
+  it("is in the production pool, below Gemini", () => {
+    expect(meetings.devOnly).toBeUndefined();
+    const both = { ...ctx(), meetingsAvailable: true, platform: "windows" as const, hasMeetings: false };
+    expect(pickOffer(OFFERS, both, [])?.id).toBe("gemini-3-5-flash");
+    expect(pickOffer(OFFERS, both, ["gemini-3-5-flash"])?.id).toBe("meeting-notes");
   });
 });

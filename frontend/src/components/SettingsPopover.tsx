@@ -77,11 +77,12 @@ function Row({
 // switch). Lucide "settings" gear silhouette: a hollow ring of trapezoidal
 // teeth around a center circle. viewBox is 24-based to carry the path coords;
 // width/height stay 16 so it sits with the sibling icons.
-function GearIcon() {
+export function GearIcon({ size = 16, className }: { size?: number; className?: string } = {}) {
   return (
     <svg
-      width="16"
-      height="16"
+      className={className}
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

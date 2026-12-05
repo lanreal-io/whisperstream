@@ -56,7 +56,8 @@ def _capability(provider, endpoint, model, metadata):
     if provider == "gemini":
         if model in {"gemini-2.5-flash", "gemini-2.5-flash-lite"}:
             return "configurable", ("off", *_EFFORT), "off", "openai"
-        if model in {"gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-3.7-flash"}:
+        if model in {"gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-3.7-flash",
+                     "gemini-3.8-flash", "gemini-4-hydrogen"}:
             return "mandatory", _EFFORT, "low", "openai"
         if model == "gemini-3.5-flash-lite":
             return "mandatory", ("minimal", *_EFFORT), "minimal", "openai"

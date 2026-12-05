@@ -7,14 +7,13 @@ supervisor. The Unit 01 fixture canary remains available through `--fixture` for
 direct bridge checks.
 
 The original Swift FFI in `swift/WhisperstreamAsrBridge.swift` depends directly
-on Apache-2.0 FluidAudio `0.14.8`, revision
-`56607d90b97de7d95a731200563bf49aa5beef20`. `Package.resolved` freezes that
-revision. The former `fluidaudio-rs` dependency is removed; none of its wrapper
-implementation is copied or linked. FluidAudio 0.14.8 has no package traits, so
-its whole library target, TTS code included, is compiled in. That closure
-(FluidAudio, fastcluster, and Supertonic- and StyleTTS2-derived code) was
+on Apache-2.0 FluidAudio `0.18.3`, revision
+`c8b41f98eae668794dd0083bbe028fe7e6585051`, with only its `Diarizer` package
+trait enabled (TTS and the prebuilt NeMo text-normalization library are not
+linked; this needs Swift tools 6.2). `Package.resolved` freezes that revision. The former `fluidaudio-rs` dependency is removed; none of its wrapper
+implementation is copied or linked. The compiled closure (FluidAudio, fastcluster and FunASR-derived code) was
 reviewed for distribution; `license-audit.toml` records it and the notices are
-in `THIRD_PARTY_LICENSES.txt`. Review it again when the pin changes.
+in `THIRD_PARTY_LICENSES.txt`. Review it again when the pin or trait set changes.
 
 The bridge loads exact cached CoreML models directly, without download or
 recovery helpers. Every final decode creates a fresh `TdtDecoderState`. It
@@ -72,3 +71,52 @@ cleanup. The canary and worker require the preselected model already present in
 their isolated FluidAudio cache. They never acquire missing model assets. Before
 the first compile, run `swift package resolve --package-path native/macos-stt-worker`.
 Subsequent Cargo builds disable automatic resolution and use the committed pin.
+
+## Meeting computer-audio capture
+
+The same executable hosts meeting computer audio, so the app bundle keeps one
+native helper. `--system-audio-capture` creates a private, listen-only mono
+Core Audio process tap of every process's output (macOS 14.2+) through a
+private aggregate device and streams float32 samples with host times to stdout
+until stdin closes; `--system-audio-supported` prints whether this macOS can
+create taps. The implementation is `swift/WhisperstreamSystemAudioTap.swift`
+(Apple frameworks only) and `src/system_audio.rs`; the wire format and the
+Python client live in `src/whisperstream/macos_system_audio.py`. macOS asks
+for "System Audio Recording" the first time a tap starts, attributed to the
+app that launched the helper; the app's Info.plist carries
+`NSAudioCaptureUsageDescription`. The helper never logs audio; a failure
+prints one fixed `system_audio_failed stage=<stage> status=<OSStatus>` line.
+
+```sh
+native/macos-stt-worker/target/release/whisperstream-macos-stt-worker --system-audio-supported
+```
+
+Mac hardware verification before a release covers the first compile, a helper
+smoke test and in-app verification.
+
+## Meeting speaker diarization
+
+`--diarize-nemotron <model_root> <preset> <wav>` diarizes one 16 kHz mono PCM16
+WAV with Nemotron 3 Diarization (FluidAudio's `Nemotron3Diarizer`) and prints
+`{"turns": [[start, end, speaker], ...], "frames": n}`. `model_root` holds the
+pinned `FluidInference/nemotron-3-diarization-coreml` files in their repository
+layout (`learnable_sil_emb.bin` and `monolithic/v2/<bundle>.mlmodelc`); the
+bridge (`swift/WhisperstreamDiarizeBridge.swift`) loads exactly those files and
+never calls FluidAudio's download helpers. Presets: `offline` (the app's choice),
+`fast128`, `fast32`. A failure prints one fixed `diarize_failed stage=<stage>`
+line; audio, paths and turns are never logged. The Python adapter is
+`src/whisperstream/meetings/diarizer_nemotron_mac.py`.
+
+```sh
+native/macos-stt-worker/target/release/whisperstream-macos-stt-worker \
+  --diarize-nemotron <model_root> offline <meeting.wav>
+```
+
+`--diarize-nemotron-stream <model_root> <preset>` labels one meeting channel
+live: little-endian PCM16 16 kHz mono on stdin; it prints `{"ready":true}` once
+the model loads, a `{"turns":[...]}` line whenever turns finish (seconds from
+the first sample, stable labels), and at stdin EOF flushes, closes open turns and
+prints `{"done":true}`. FluidAudio's streaming path is frame-exact with the
+whole-file run and the bridge cuts turns the same way, so the turns equal the
+`--diarize-nemotron` output for the same audio. Only FluidAudio's chunk buffer
+is held, so memory does not grow with the meeting.

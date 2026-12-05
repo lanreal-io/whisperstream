@@ -2223,6 +2223,87 @@ icon = ["chat"]
 
         self.assertEqual(conf.claude_view_shortcut, "")
 
+    def test_meeting_shortcut_defaults_unset_and_normalizes(self):
+        self.assertEqual(WhisperstreamConfig().meeting_shortcut, "")
+        self.assertEqual(WhisperstreamConfig.from_dict({}).meeting_shortcut, "")
+        self.assertEqual(
+            WhisperstreamConfig.from_dict(
+                {"meeting_shortcut": "CTRL+ALT+M"}
+            ).meeting_shortcut,
+            "ctrl+alt+m",
+        )
+
+    def test_meeting_shortcut_clears_on_any_action_conflict(self):
+        for field in (
+            "push_to_talk_shortcut", "toggle_shortcut", "paste_last_shortcut",
+            "paste_last_original_shortcut", "claude_view_shortcut",
+        ):
+            conf = WhisperstreamConfig(meeting_shortcut="CTRL+ALT+M", **{field: "ctrl+alt+m"})
+            conf.validate()
+            self.assertEqual(conf.meeting_shortcut, "", field)
+            self.assertEqual(getattr(conf, field), "ctrl+alt+m", field)
+
+    def test_meeting_shortcut_clears_on_profile_conflict_and_reserves_profiles(self):
+        conf = WhisperstreamConfig(
+            meeting_shortcut="ctrl+alt+m",
+            profile_hotkeys={"profile-1": "CTRL+ALT+M"},
+        )
+        conf.validate()
+        self.assertEqual(conf.meeting_shortcut, "")
+
+        kept = WhisperstreamConfig(meeting_shortcut="ctrl+alt+m")
+        kept.validate()
+        self.assertEqual(kept.meeting_shortcut, "ctrl+alt+m")
+
+    def test_meeting_shortcut_must_be_a_string(self):
+        with self.assertRaises(ValueError):
+            WhisperstreamConfig(meeting_shortcut=5).validate()
+
+    # --- Meeting notes model ---
+
+    def test_meeting_notes_model_defaults_to_following_enhancement(self):
+        for conf in (WhisperstreamConfig(), WhisperstreamConfig.from_dict({})):
+            self.assertEqual((conf.meeting_notes_provider, conf.meeting_notes_model), ("", ""))
+        # An existing config keeps its dictation selection and gains no notes model.
+        existing = WhisperstreamConfig.from_dict(
+            {"enhancement_provider": "gemini", "enhancement_gemini_model": "gemini-3.5-flash-lite"}
+        )
+        self.assertEqual((existing.meeting_notes_provider, existing.meeting_notes_model), ("", ""))
+        self.assertEqual(existing.enhancement_gemini_model, "gemini-3.5-flash-lite")
+
+    def test_meeting_notes_model_normalizes_and_validates(self):
+        cases = {
+            ("OpenAI", " gpt-5.6-terra "): ("openai", "gpt-5.6-terra"),
+            ("local", "ignored"): ("local", ""),
+            ("gemini", ""): ("", ""),
+            ("ollama", "llama3.2"): ("", ""),
+            ("gemini", "bad\nid"): ("", ""),
+            (5, "x"): ("", ""),
+        }
+        for (provider, model), expected in cases.items():
+            conf = WhisperstreamConfig.from_dict(
+                {"meeting_notes_provider": provider, "meeting_notes_model": model}
+            )
+            self.assertEqual((conf.meeting_notes_provider, conf.meeting_notes_model), expected, provider)
+            conf.validate()
+        for provider, model in (("ollama", ""), ("gemini", ""), ("local", "gemma"), ("", "x")):
+            with self.assertRaises(ValueError, msg=provider):
+                WhisperstreamConfig(meeting_notes_provider=provider, meeting_notes_model=model).validate()
+
+    def test_meeting_notes_model_round_trips_through_config_manager(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            manager = ConfigManager(config_path=root / "config.toml", models_root=root / "models")
+            manager.save(WhisperstreamConfig(
+                meeting_notes_provider="anthropic", meeting_notes_model="claude-sonnet-5",
+            ))
+            reloaded = manager.load()
+        self.assertEqual(
+            (reloaded.meeting_notes_provider, reloaded.meeting_notes_model),
+            ("anthropic", "claude-sonnet-5"),
+        )
+        self.assertEqual(reloaded.enhancement_provider, WhisperstreamConfig().enhancement_provider)
+
     # --- Enhancement output guard rollout mode ---
 
     def test_enhancement_output_guard_mode_dataclass_and_existing_file_default_off(self):

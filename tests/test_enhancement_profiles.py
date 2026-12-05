@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 from whisperstream.config_manager import ConfigManager, WhisperstreamConfig
+from whisperstream.config_profiles import meeting_profile
 from whisperstream.llm_enhancer import (
     CHAT_PROMPT,
     CODE_PROMPT,
@@ -179,9 +180,9 @@ class TestProfileTomlRoundTrip(unittest.TestCase):
         # row on reload because this saved config predates it.
         self.assertEqual(reloaded.profiles[:3], profiles)
         self.assertEqual(
-            [p["id"] for p in reloaded.profiles], ["chat", "code", "custom", "email"]
+            [p["id"] for p in reloaded.profiles], ["chat", "code", "custom", "email", "meeting"]
         )
-        self.assertEqual(reloaded.profiles[-1]["prompt"], EMAIL_PROMPT)
+        self.assertEqual(reloaded.profiles[-2]["prompt"], EMAIL_PROMPT)
         self.assertEqual(reloaded.default_profile_id, "custom")
         # The nasty custom prompt survives the """...""" escaping exactly.
         self.assertEqual(reloaded.profiles[2]["prompt"], nasty_prompt)
@@ -242,7 +243,7 @@ class TestMigration(unittest.TestCase):
             {"enhancement_mode": "default", "enhancement_custom_prompt": "MYPROMPT"}
         )
         self.assertEqual(conf.default_profile_id, "chat")
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email"])
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting"])
         self.assertEqual(conf.profiles[0]["prompt"], CHAT_PROMPT)
         self.assertEqual(conf.profiles[1]["prompt"], CODE_PROMPT)
         self.assertEqual(conf.profiles[2]["prompt"], EMAIL_PROMPT)
@@ -252,7 +253,7 @@ class TestMigration(unittest.TestCase):
             {"enhancement_mode": "chat", "enhancement_custom_prompt": "MYPROMPT"}
         )
         self.assertEqual(conf.default_profile_id, "chat")
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email"])
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting"])
         self.assertEqual(conf.profiles[0]["prompt"], CHAT_PROMPT)
         self.assertEqual(conf.profiles[1]["prompt"], CODE_PROMPT)
         self.assertEqual(conf.profiles[2]["prompt"], EMAIL_PROMPT)
@@ -262,7 +263,7 @@ class TestMigration(unittest.TestCase):
             {"enhancement_mode": "code", "enhancement_custom_prompt": "MYPROMPT"}
         )
         self.assertEqual(conf.default_profile_id, "code")
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email"])
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting"])
         self.assertEqual(conf.profiles[1]["prompt"], CODE_PROMPT)
         self.assertEqual(conf.profiles[2]["prompt"], EMAIL_PROMPT)
 
@@ -272,7 +273,7 @@ class TestMigration(unittest.TestCase):
         )
         self.assertEqual(conf.default_profile_id, "custom")
         self.assertEqual(
-            [p["id"] for p in conf.profiles], ["chat", "code", "email", "custom"]
+            [p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting", "custom"]
         )
         self.assertEqual(conf.profiles[0]["prompt"], CHAT_PROMPT)
         self.assertEqual(conf.profiles[1]["prompt"], CODE_PROMPT)
@@ -289,7 +290,7 @@ class TestMigration(unittest.TestCase):
         )
         self.assertEqual(conf.default_profile_id, "custom")
         self.assertEqual(
-            [p["id"] for p in conf.profiles], ["chat", "code", "email", "custom"]
+            [p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting", "custom"]
         )
         custom = next(p for p in conf.profiles if p["id"] == "custom")
         self.assertEqual(custom["prompt"], CHAT_PROMPT)
@@ -298,13 +299,13 @@ class TestMigration(unittest.TestCase):
         """Any unrecognized legacy mode maps the default pointer to chat."""
         conf = WhisperstreamConfig.from_dict({"enhancement_mode": "bogus"})
         self.assertEqual(conf.default_profile_id, "chat")
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email"])
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting"])
 
     def test_migration_empty_dict_seeds_chat_default(self):
         """A config dict with no enhancement_mode key migrates as 'default' -> chat."""
         conf = WhisperstreamConfig.from_dict({})
         self.assertEqual(conf.default_profile_id, "chat")
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email"])
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting"])
 
     def test_legacy_migration_seeds_email_built_in(self):
         """Task 1.4: a legacy `enhancement_mode`-only config (no `profiles` key)
@@ -312,7 +313,7 @@ class TestMigration(unittest.TestCase):
         carrying the exact EMAIL_PROMPT and default_profile_id untouched."""
         conf = WhisperstreamConfig.from_dict({"enhancement_mode": "chat"})
         ids = [p["id"] for p in conf.profiles]
-        self.assertEqual(ids, ["chat", "code", "email"])
+        self.assertEqual(ids, ["chat", "code", "email", "meeting"])
         email_profile = next(p for p in conf.profiles if p["id"] == "email")
         self.assertEqual(email_profile["name"], "Email")
         self.assertEqual(email_profile["prompt"], EMAIL_PROMPT)
@@ -332,8 +333,8 @@ class TestMigration(unittest.TestCase):
             }
         )
         ids = [p["id"] for p in conf.profiles]
-        self.assertEqual(ids, ["chat", "code", "email"])
-        email_profile = conf.profiles[-1]
+        self.assertEqual(ids, ["chat", "code", "email", "meeting"])
+        email_profile = conf.profiles[-2]
         self.assertEqual(email_profile["id"], "email")
         self.assertEqual(email_profile["name"], "Email")
         self.assertEqual(email_profile["prompt"], EMAIL_PROMPT)
@@ -357,8 +358,8 @@ class TestMigration(unittest.TestCase):
             }
         )
         ids = [p["id"] for p in conf.profiles]
-        self.assertEqual(ids, ["chat", "code", "mine", "email"])
-        self.assertEqual(conf.profiles[-1]["prompt"], EMAIL_PROMPT)
+        self.assertEqual(ids, ["chat", "code", "mine", "email", "meeting"])
+        self.assertEqual(conf.profiles[-2]["prompt"], EMAIL_PROMPT)
         self.assertEqual(conf.default_profile_id, "mine")
         # The user's custom profile is preserved.
         self.assertEqual(conf.profiles[2]["prompt"], "my own prompt")
@@ -385,8 +386,8 @@ class TestMigrationIdempotency(unittest.TestCase):
         # built-in backfill (Task 1.4) appends email because none was present,
         # but it never re-seeds or clobbers the existing entries.
         self.assertEqual(conf.profiles[:3], user_edited)
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "mine", "email"])
-        self.assertEqual(conf.profiles[-1]["prompt"], EMAIL_PROMPT)
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "mine", "email", "meeting"])
+        self.assertEqual(conf.profiles[-2]["prompt"], EMAIL_PROMPT)
         self.assertEqual(conf.default_profile_id, "mine")
         self.assertEqual(conf.profiles[0]["prompt"], "USER EDITED CHAT")
 
@@ -425,8 +426,8 @@ class TestMigrationIdempotency(unittest.TestCase):
             }
         )
         # Exactly one email profile, no duplication, profiles preserved.
-        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email"])
-        self.assertEqual(conf.profiles, profiles)
+        self.assertEqual([p["id"] for p in conf.profiles], ["chat", "code", "email", "meeting"])
+        self.assertEqual(conf.profiles[:3], profiles)
 
     def test_email_backfill_preserves_user_edited_email_prompt(self):
         """Task 1.4: a user who has EDITED the email profile's prompt is never
@@ -451,7 +452,7 @@ class TestMigrationIdempotency(unittest.TestCase):
         # The user's edited prompt is preserved byte-identical.
         self.assertEqual(email_profiles[0]["prompt"], custom_email_prompt)
         # The whole profiles array round-trips unchanged.
-        self.assertEqual(conf.profiles, profiles)
+        self.assertEqual(conf.profiles[:-1], profiles)
         self.assertEqual(conf.default_profile_id, "email")
 
     def test_email_backfill_does_not_reseed_when_email_renamed(self):
@@ -472,7 +473,7 @@ class TestMigrationIdempotency(unittest.TestCase):
         self.assertEqual(len(email_profiles), 1)
         self.assertEqual(email_profiles[0]["name"], "My Mail")
         self.assertEqual(email_profiles[0]["prompt"], "renamed and edited")
-        self.assertEqual(conf.profiles, profiles)
+        self.assertEqual(conf.profiles[:-1], profiles)
 
 
 class TestNewInstallSeeding(unittest.TestCase):
@@ -491,6 +492,7 @@ class TestNewInstallSeeding(unittest.TestCase):
                 {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},
                 {"id": "code", "name": "Code", "prompt": CODE_PROMPT},
                 {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT},
+                meeting_profile(),
             ],
         )
         self.assertEqual(config.default_profile_id, "chat")
@@ -505,7 +507,7 @@ class TestNewInstallSeeding(unittest.TestCase):
             config = mgr.load()
 
         # Email profile is the third entry.
-        self.assertEqual(len(config.profiles), 3)
+        self.assertEqual(len(config.profiles), 4)
         email_profile = config.profiles[2]
         self.assertEqual(email_profile["id"], "email")
         self.assertEqual(email_profile["name"], "Email")
@@ -514,13 +516,14 @@ class TestNewInstallSeeding(unittest.TestCase):
         # Default stays chat (email is selected by routing / manual pick).
         self.assertEqual(config.default_profile_id, "chat")
 
-        # The full set is exactly chat, code, email in order.
+        # The full set is exactly chat, code, email, meeting in order.
         self.assertEqual(
             config.profiles,
             [
                 {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},
                 {"id": "code", "name": "Code", "prompt": CODE_PROMPT},
                 {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT},
+                meeting_profile(),
             ],
         )
         config.validate()  # The seeded config with three built-ins must validate.
