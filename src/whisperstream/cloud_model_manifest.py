@@ -71,6 +71,8 @@ def validate_manifest(
         if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_MODELS_PER_PROVIDER:
             raise ManifestValidationError("provider model count is invalid")
         validated: list[dict[str, Any]] = []
+        if sum(isinstance(row, dict) and row.get("notes_recommended") is True for row in rows) > 1:
+            raise ManifestValidationError("each provider catalog has at most one notes recommendation")
         for row in rows:
             validated_row = _validate_row(row)
             model_key = validated_row["id"].casefold()
@@ -87,7 +89,7 @@ def validate_manifest(
 
 
 def _validate_row(row: Any) -> dict[str, Any]:
-    allowed = {"id", "label", "recommended", "minimum_app_version"}
+    allowed = {"id", "label", "recommended", "notes_recommended", "minimum_app_version"}
     if not isinstance(row, dict) or not {"id", "label"} <= set(row) or not set(row) <= allowed:
         raise ManifestValidationError("model row keys are invalid")
     model_id = row["id"]
@@ -101,6 +103,9 @@ def _validate_row(row: Any) -> dict[str, Any]:
     recommended = row.get("recommended", False)
     if not isinstance(recommended, bool):
         raise ManifestValidationError("recommended must be boolean")
+    notes_recommended = row.get("notes_recommended", False)
+    if not isinstance(notes_recommended, bool):
+        raise ManifestValidationError("notes_recommended must be boolean")
     minimum = row.get("minimum_app_version")
     if minimum is not None:
         _parse_version(minimum, field="minimum version")
@@ -108,9 +113,25 @@ def _validate_row(row: Any) -> dict[str, Any]:
     cleaned: dict[str, Any] = {"id": model_id, "label": label}
     if recommended:
         cleaned["recommended"] = True
+    if notes_recommended:
+        cleaned["notes_recommended"] = True
     if minimum is not None:
         cleaned["minimum_app_version"] = minimum
     return cleaned
+
+
+def notes_recommended_row(
+    catalog: dict[str, list[dict[str, Any]]], provider: str,
+) -> dict[str, Any] | None:
+    """The provider's compatible row flagged for meeting notes, if any.
+
+    ``notes_recommended`` marks the model the meeting-notes suggestion offers;
+    it never changes a stored selection or the dictation recommendation.
+    """
+    for row in catalog.get(provider) or []:
+        if row.get("notes_recommended") is True:
+            return dict(row)
+    return None
 
 
 def _parse_version(value: Any, *, field: str) -> tuple[int, int, int]:

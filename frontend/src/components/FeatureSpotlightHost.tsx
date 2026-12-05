@@ -42,6 +42,10 @@ export interface FeatureSpotlightHostProps {
   /** Standard history needs a recovery key (required one-time offer). */
   historyRecoveryNeedsSetup?: boolean;
   platform?: "mac" | "windows";
+  /** Meeting capture is available (gates the Meetings offer). */
+  meetingsAvailable?: boolean;
+  /** The user has a meeting already (undefined while unknown). */
+  hasMeetings?: boolean;
 }
 
 export function FeatureSpotlightHost({
@@ -53,6 +57,8 @@ export function FeatureSpotlightHost({
   gatesClear,
   historyRecoveryNeedsSetup = false,
   platform,
+  meetingsAvailable = false,
+  hasMeetings,
 }: FeatureSpotlightHostProps) {
   const ctx = {
     config,
@@ -60,6 +66,8 @@ export function FeatureSpotlightHost({
     lockdown: lockdownEnabled,
     historyRecoveryNeedsSetup,
     platform,
+    meetingsAvailable,
+    hasMeetings,
   };
   const [offer, setOffer] = useState<SpotlightOffer | null>(null);
   const [inBenchmark, setInBenchmark] = useState(false);
@@ -97,7 +105,7 @@ export function FeatureSpotlightHost({
       if (picked.required) onResolveOffer(picked.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [forced, gatesClear, popupsClear, config, hardwareCapable, lockdownEnabled, historyRecoveryNeedsSetup, platform]);
+  }, [forced, gatesClear, popupsClear, config, hardwareCapable, lockdownEnabled, historyRecoveryNeedsSetup, platform, meetingsAvailable, hasMeetings]);
 
   if (!offer) return null;
 

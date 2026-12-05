@@ -1,0 +1,874 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnchoredPopover } from "../../components/AnchoredPopover";
+import { HoverTooltip } from "../../components/HoverTooltip";
+import { CopyGlyph } from "../../components/CopyGlyph";
+import { PrimaryButton } from "../../components/PrimaryButton";
+import { SecondaryButton } from "../../components/SecondaryButton";
+import { WaveformPlayer } from "../../components/WaveformPlayer";
+import type { AdvancedCapabilityReport } from "../../lib/advancedCapabilities";
+import { NotesProfileEditor } from "../enhancement/ProfilesSection";
+import type { AppConfig } from "../../lib/api/config";
+import {
+  deleteMeeting,
+  draftNotes,
+  fetchMeetingFile,
+  getNotesProfiles,
+  meetingAudioUrl,
+  meetingExportUrl,
+  MeetingApiError,
+  mergeSpeakers,
+  patchMeeting,
+  reassignTurn,
+  recordNotesConsent,
+  renameSpeaker,
+  undoMerge,
+  type MeetingRecord,
+  type MeetingStateSnapshot,
+  type NotesModelInfo,
+  type NotesProfile,
+  type NotesSection,
+  type NotesSectionId,
+} from "../../lib/api/meetings";
+import { errorType } from "../../lib/logCapture";
+import { saveBlob } from "../../lib/saveBlob";
+import type { AppEvent } from "../../lib/socket/events";
+import { ExportGlyph, NoteGlyph, TrashGlyph, WaveGlyph } from "./icons";
+import { EditableTitle } from "./EditableTitle";
+import { copyRich, hasDraftedNotes, notesHtml, notesMarkdown, transcriptPlainText } from "./meetingClipboard";
+import { DeleteMeetingDialog, MergeSpeakersDialog, NotesConsentDialog, RedraftConfirmDialog } from "./MeetingDialogs";
+import {
+  formatClock,
+  formatMeetingLength,
+  formatMeetingWhen,
+  hasNoSpeech,
+  micSpeakerIds,
+  orderedSpeakers,
+  providerLabel,
+  speakerAt,
+  speakerNames,
+  speakerShares,
+  speakersWithTurns,
+  speakerTint,
+  turnCount,
+  turnIndexAt,
+  turnPeaks,
+  turnText,
+  spkVar,
+} from "./meetingFormat";
+import { failureText } from "./MeetingsList";
+import { NoSpeechCard, NotesView, type NotesProblem } from "./NotesView";
+import {
+  choiceLabel,
+  notesModelChoice,
+  notesModelPatch,
+  suggestionDismissId,
+  useConnectNotesProvider,
+  useNotesModelChooser,
+  type NotesModelChoice,
+} from "./notesModel";
+import { BackLink } from "./ProcessingView";
+import { SpeakerCard, SpeakerFilterPill, SpeakerRow } from "./SpeakerRename";
+import { TranscriptTurns } from "./TranscriptTurns";
+import { Banner, MenuItem, SpeakerDot, popSurface, smallButton, useDismiss, type ToastState } from "./ui";
+
+// Finished meeting: Notes (default) and Transcript tabs, speaker rename /
+// merge (with undo) / reassign, playback with click-to-seek, notes drafting
+// and redraft, copy and export. Meeting content is never logged.
+
+export interface MeetingDetailProps {
+  record: MeetingRecord;
+  state: MeetingStateSnapshot | null;
+  config: AppConfig;
+  /** For the in-place notes profile editor (Edit style). */
+  editor?: {
+    onConfigChange: (patch: Partial<AppConfig>) => void;
+    send: (msg: Record<string, unknown>) => boolean;
+    connected: boolean;
+    advancedCapabilities?: AdvancedCapabilityReport | null;
+  };
+  /** Saves a config patch now (the notes model suggestion and its dismissal). */
+  onCommitConfig?: (patch: Partial<AppConfig>) => Promise<void>;
+  subscribe: (handler: (event: AppEvent) => void) => () => void;
+  onBack: () => void;
+  onRefresh: () => Promise<void>;
+  onToast: (toast: Omit<ToastState, "id">) => void;
+  onNavigate: (tab: "enhancement" | "transcripts") => void;
+  onOpenSettings: () => void;
+  /** The meeting was deleted; leave its page. */
+  onDeleted: () => void;
+  /** A delete started (true) or failed (false); the page stops refetching
+   *  meanwhile, since the deletion's change event can beat the response. */
+  onDeleting?: (pending: boolean) => void;
+}
+
+const SAVE_FAILED = "Couldn't save that change. Try again.";
+
+/** The banner for a `meeting.notes` failure. Known reasons get their own
+ *  message; a cancelled draft (deleted or shut down) shows nothing. */
+function notesProblemFor(error: string | undefined): NotesProblem {
+  switch (error) {
+    case "insufficient_memory":
+    case "no_transcript":
+    case "needs_customizable_model":
+    case "enhancement_unavailable":
+    case "notes_model_unavailable":
+    case "provider_quota":
+    case "provider_model_unavailable":
+    case "provider_key_rejected":
+      return error;
+    case "cancelled":
+      return null;
+    default:
+      return "failed";
+  }
+}
+
+function fileStem(record: MeetingRecord): string {
+  const d = new Date(record.created_at);
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const title = record.title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return title ? `${title} ${date}` : `meeting-${date}`;
+}
+
+export function MeetingDetail({
+  record,
+  state,
+  config,
+  editor,
+  onCommitConfig,
+  subscribe,
+  onBack,
+  onRefresh,
+  onToast,
+  onNavigate,
+  onOpenSettings,
+  onDeleted,
+  onDeleting,
+}: MeetingDetailProps) {
+  const id = record.id;
+  const [view, setView] = useState<"notes" | "transcript">("notes");
+  const [profiles, setProfiles] = useState<NotesProfile[] | null>(null);
+  const [notesModel, setNotesModel] = useState<NotesModelInfo | null>(null);
+  const [suggestionBusy, setSuggestionBusy] = useState(false);
+  const [suggestionHidden, setSuggestionHidden] = useState(false);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>(
+    record.profile_id || config.meeting_notes_profile_id || "meeting",
+  );
+  const [drafting, setDrafting] = useState(record.notes_status === "drafting");
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [problem, setProblem] = useState<NotesProblem>(record.notes_status === "failed" ? "failed" : null);
+  const [redraft, setRedraft] = useState<NotesSectionId[] | null>(null);
+  const [consent, setConsent] = useState<{ provider: string; model: string; lines: string[] } | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [rename, setRename] = useState<{ id: string; anchor: HTMLElement } | null>(null);
+  // Transcript filter: one speaker's turns only (null shows everyone).
+  const [only, setOnly] = useState<string | null>(null);
+  const [mergeSource, setMergeSource] = useState<string | null>(null);
+  const [reassign, setReassign] = useState<{ index: number; anchor: HTMLElement } | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [seek, setSeek] = useState<{ seconds: number; nonce: number; play?: boolean } | null>(null);
+  const [flash, setFlash] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const pendingJump = useRef<number | null>(null);
+  // Drafting is order-independent: a fast terminal `meeting.notes` event can
+  // arrive before the 202 from POST /draft-notes. `draftRequest` numbers each
+  // request; `terminalFor` records the latest request a terminal event has
+  // already answered, so a late 202 never turns "Drafting notes..." back on.
+  const draftRequest = useRef(0);
+  const terminalFor = useRef(0);
+
+  const busy = (record.state !== "ready" && record.state !== "failed") || state?.processing?.meeting_id === id;
+  const allSpeakers = useMemo(() => orderedSpeakers(record.speakers, record.turns), [record]);
+  const names = useMemo(() => speakerNames(allSpeakers), [allSpeakers]);
+  const tints = useMemo(() => Object.fromEntries(allSpeakers.map((s, i) => [s.id, speakerTint(s.id, i)])), [allSpeakers]);
+  // Speakers with no turns left stay in the record but are hidden from chips,
+  // menus and counts.
+  const speakers = useMemo(() => speakersWithTurns(allSpeakers, record.turns), [allSpeakers, record]);
+  const noSpeech = (record.state === "ready" || record.state === "failed") && hasNoSpeech(record.turns);
+  const shares = useMemo(() => speakerShares(record.turns), [record]);
+  const mic = useMemo(() => micSpeakerIds(record.turns), [record]);
+  const drafted = hasDraftedNotes(record);
+  // A filtered speaker that no longer has turns (merged away, every turn
+  // reassigned) clears the filter.
+  const shownOnly = only && speakers.some((s) => s.id === only) ? only : null;
+  const profileName = profiles?.find((p) => p.id === selectedProfileId)?.name ?? "Meeting notes";
+
+  useEffect(() => {
+    if (record.profile_id) setSelectedProfileId(record.profile_id);
+  }, [record.profile_id]);
+  useEffect(() => {
+    if (record.notes_status === "drafting") setDrafting(true);
+    else if (record.notes_status === "ready") setDrafting(false);
+  }, [record.notes_status]);
+
+  const loadProfiles = useCallback(
+    (isCancelled: () => boolean = () => false) =>
+      getNotesProfiles()
+        .then((res) => {
+          if (isCancelled()) return;
+          setProfiles(res.profiles);
+          setNotesModel(res.notes_model ?? null);
+          if (!record.profile_id && !res.profiles.some((p) => p.id === config.meeting_notes_profile_id)) {
+            setSelectedProfileId(res.default_id);
+          }
+        })
+        .catch((err) => {
+          console.error(`[Meetings] notes profiles failed error_type=${errorType(err)}`);
+          if (!isCancelled()) setProfiles([]);
+        }),
+    // Reads the latest record/config through the closure at call time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id, record.profile_id, config.meeting_notes_profile_id],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadProfiles(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+    // Profiles load once per meeting page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // The notes model suggestion: shown where notes are read, until used or dismissed.
+  const suggestion = notesModel?.suggestion ?? null;
+  const showSuggestion =
+    !!suggestion &&
+    !!onCommitConfig &&
+    !suggestionHidden &&
+    !(config.dismissed_offer_ids ?? []).includes(suggestionDismissId(suggestion));
+  const applyNotesModel = async (choice: NotesModelChoice) => {
+    if (!onCommitConfig) return;
+    await onCommitConfig(notesModelPatch(choice));
+    setSuggestionHidden(true);
+    const label = suggestion && suggestion.model === choice.model ? suggestion.label : choiceLabel(notesModel, choice);
+    onToast({ message: `Notes model set to ${label}` });
+    void loadProfiles();
+  };
+  const { choose: chooseNotesModel, consentModal: notesModelConsent } = useNotesModelChooser(applyNotesModel);
+  const connectProvider = useConnectNotesProvider(applyNotesModel);
+  const acceptSuggestion = async () => {
+    if (!suggestion) return;
+    setSuggestionBusy(true);
+    try {
+      await chooseNotesModel({ provider: suggestion.provider, model: suggestion.model });
+    } catch (err) {
+      console.error(`[Meetings] notes model change failed error_type=${errorType(err)}`);
+      onToast({ message: "Couldn't change the notes model. Try again." });
+    } finally {
+      setSuggestionBusy(false);
+    }
+  };
+  const dismissSuggestion = () => {
+    if (!suggestion || !onCommitConfig) return;
+    setSuggestionHidden(true);
+    const dismissed = config.dismissed_offer_ids ?? [];
+    onCommitConfig({ dismissed_offer_ids: [...dismissed, suggestionDismissId(suggestion)] }).catch((err) => {
+      console.error(`[Meetings] notes suggestion dismiss failed error_type=${errorType(err)}`);
+    });
+  };
+
+  const profileNameRef = useRef(profileName);
+  profileNameRef.current = profileName;
+  useEffect(
+    () =>
+      subscribe((event) => {
+        if (event.type !== "meeting.notes" || event.meeting_id !== id) return;
+        if (event.phase === "drafting") {
+          setDrafting(true);
+          setProgress(event.progress);
+        } else if (event.phase === "ready") {
+          terminalFor.current = draftRequest.current;
+          setDrafting(false);
+          setProgress(null);
+          setProblem(null);
+          void onRefresh();
+          onToast({ message: `Notes drafted with ${profileNameRef.current}` });
+        } else {
+          terminalFor.current = draftRequest.current;
+          setDrafting(false);
+          setProgress(null);
+          setProblem(notesProblemFor(event.error));
+          void onRefresh();
+        }
+      }),
+    [subscribe, id, onRefresh, onToast],
+  );
+
+  // ------------------------------------------------------------ notes
+
+  const draft = async (overwrite = false) => {
+    setRedraft(null);
+    const request = ++draftRequest.current;
+    try {
+      const outcome = await draftNotes(id, { profile_id: selectedProfileId, ...(overwrite ? { overwrite_edited: true } : {}) });
+      if (request !== draftRequest.current) return;
+      switch (outcome.kind) {
+        case "drafting":
+          // The job already finished (or failed) before this 202 arrived.
+          if (terminalFor.current >= request) break;
+          setDrafting(true);
+          setProblem(null);
+          if (drafted) onToast({ message: `Redrafting notes with ${profileName}` });
+          break;
+        case "edited_sections":
+          setRedraft(outcome.sections.length ? outcome.sections : ["summary"]);
+          break;
+        case "cloud_meeting_consent_required":
+          setConsent({ provider: outcome.provider, model: outcome.model, lines: outcome.lines });
+          break;
+        case "needs_customizable_model":
+        case "enhancement_unavailable":
+        case "notes_model_unavailable":
+        case "insufficient_memory":
+        case "no_transcript":
+          setProblem(outcome.kind);
+          break;
+        case "meeting_busy":
+          onToast({ message: "Wait until the meeting finishes processing." });
+          break;
+      }
+    } catch (err) {
+      console.error(`[Meetings] draft notes failed error_type=${errorType(err)}`);
+      if (request === draftRequest.current) setProblem("failed");
+    }
+  };
+
+  // ------------------------------------------------------------ delete
+
+  const doDelete = async () => {
+    setDeleting(true);
+    onDeleting?.(true);
+    try {
+      await deleteMeeting(id);
+      setConfirmDelete(false);
+      onToast({ message: "Meeting deleted" });
+      onDeleted();
+    } catch (err) {
+      onDeleting?.(false);
+      console.error(`[Meetings] delete failed error_type=${errorType(err)}`);
+      setConfirmDelete(false);
+      onToast({
+        message:
+          err instanceof MeetingApiError && err.code === "meeting_busy"
+            ? "This meeting is still processing. Try again when it finishes."
+            : "Couldn't delete this meeting. Try again.",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const acceptConsent = async () => {
+    if (!consent) return;
+    setConsentBusy(true);
+    try {
+      await recordNotesConsent(consent.provider, consent.model);
+      setConsent(null);
+      await draft(false);
+    } catch (err) {
+      console.error(`[Meetings] notes consent failed error_type=${errorType(err)}`);
+      setConsent(null);
+      setProblem("failed");
+    } finally {
+      setConsentBusy(false);
+    }
+  };
+
+  const saveSections = async (sections: NotesSection[]) => {
+    try {
+      await patchMeeting(id, { sections });
+      await onRefresh();
+    } catch (err) {
+      console.error(`[Meetings] sections save failed error_type=${errorType(err)}`);
+      onToast({ message: SAVE_FAILED });
+    }
+  };
+
+  const saveNotes = async (notes: string) => {
+    try {
+      await patchMeeting(id, { notes });
+      await onRefresh();
+    } catch (err) {
+      console.error(`[Meetings] notes save failed error_type=${errorType(err)}`);
+      onToast({ message: SAVE_FAILED });
+    }
+  };
+
+  // ------------------------------------------------------------ speakers
+
+  const doRename = async (speakerId: string, name: string) => {
+    setRename(null);
+    const previous = record.speakers.find((s) => s.id === speakerId)?.display_name ?? null;
+    try {
+      await renameSpeaker(id, speakerId, name);
+      const n = turnCount(record.turns, speakerId);
+      onToast({
+        message: `Renamed to ${name} in ${n} ${n === 1 ? "turn" : "turns"}`,
+        undo: () => void renameSpeaker(id, speakerId, previous).then(onRefresh).catch(() => onToast({ message: SAVE_FAILED })),
+      });
+      await onRefresh();
+    } catch (err) {
+      console.error(`[Meetings] rename failed error_type=${errorType(err)}`);
+      onToast({ message: SAVE_FAILED });
+    }
+  };
+
+  const doMerge = async (sourceId: string, targetId: string) => {
+    setMergeSource(null);
+    const targetName = names[targetId];
+    try {
+      await mergeSpeakers(id, sourceId, targetId);
+      if (only === sourceId) setOnly(targetId);
+      onToast({
+        message: `Merged into ${targetName}`,
+        undo: () => void undoMerge(id, sourceId).then(onRefresh).catch(() => onToast({ message: SAVE_FAILED })),
+      });
+      await onRefresh();
+    } catch (err) {
+      console.error(`[Meetings] merge failed error_type=${errorType(err)}`);
+      onToast({ message: SAVE_FAILED });
+    }
+  };
+
+  const doReassign = async (index: number, speakerId: string) => {
+    setReassign(null);
+    const previous = record.turns[index]?.speaker_id;
+    if (!previous || previous === speakerId) return;
+    try {
+      await reassignTurn(id, index, speakerId);
+      onToast({
+        message: `Turn moved to ${names[speakerId]}`,
+        undo: () => void reassignTurn(id, index, previous).then(onRefresh).catch(() => onToast({ message: SAVE_FAILED })),
+      });
+      await onRefresh();
+    } catch (err) {
+      console.error(`[Meetings] reassign failed error_type=${errorType(err)}`);
+      onToast({ message: SAVE_FAILED });
+    }
+  };
+
+  const playFrom = (seconds: number) => {
+    setView("transcript");
+    setSeek({ seconds, nonce: Date.now(), play: true });
+  };
+
+  const playSample = (speakerId: string) => {
+    setRename(null);
+    const own = record.turns.filter((t) => t.speaker_id === speakerId);
+    if (!own.length) return;
+    const longest = own.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
+    playFrom(longest.start);
+  };
+
+  const toggleFilter = (speakerId: string, anchor: HTMLElement) => {
+    setRename(null);
+    setOnly(shownOnly === speakerId ? null : speakerId);
+    anchor.focus();
+  };
+
+  // ------------------------------------------------------------ jump
+
+  const jumpTo = (seconds: number) => {
+    pendingJump.current = turnIndexAt(record.turns, seconds);
+    setOnly(null);
+    setView("transcript");
+    setSeek({ seconds, nonce: Date.now(), play: false });
+  };
+  useEffect(() => {
+    if (view !== "transcript" || pendingJump.current == null) return;
+    const idx = pendingJump.current;
+    pendingJump.current = null;
+    const row = document.querySelector<HTMLElement>(`[data-turn-index="${idx}"]`);
+    row?.scrollIntoView?.({ block: "center" });
+    setFlash(idx);
+    const t = setTimeout(() => setFlash(null), 1400);
+    return () => clearTimeout(t);
+  }, [view]);
+
+  // ------------------------------------------------------------ copy/export
+
+  const copyNotes = async () => {
+    try {
+      await copyRich(notesHtml(record, names), notesMarkdown(record, names));
+      onToast({ message: "Notes copied" });
+    } catch (err) {
+      console.error(`[Meetings] copy notes failed error_type=${errorType(err)}`);
+    }
+  };
+  const copyTranscript = async () => {
+    try {
+      await navigator.clipboard.writeText(transcriptPlainText(record, names));
+      onToast({ message: "Transcript copied with speaker names and timestamps" });
+    } catch (err) {
+      console.error(`[Meetings] copy transcript failed error_type=${errorType(err)}`);
+    }
+  };
+  const copyTurn = async (index: number) => {
+    const t = record.turns[index];
+    if (!t) return;
+    try {
+      await navigator.clipboard.writeText(`${names[t.speaker_id]} [${formatClock(t.start)}]\n${turnText(t)}\n`);
+      onToast({ message: "Turn copied" });
+    } catch (err) {
+      console.error(`[Meetings] copy turn failed error_type=${errorType(err)}`);
+    }
+  };
+  const exportFile = async (kind: "markdown" | "audio") => {
+    setExportOpen(false);
+    try {
+      const blob = await fetchMeetingFile(kind === "markdown" ? meetingExportUrl(id) : meetingAudioUrl(id, true));
+      const result = await saveBlob(blob, `${fileStem(record)}.${kind === "markdown" ? "md" : "wav"}`, kind === "markdown" ? "md" : "wav");
+      if (result === "saved") onToast({ message: kind === "markdown" ? "Markdown file saved" : "Audio saved" });
+    } catch (err) {
+      console.error(`[Meetings] export failed kind=${kind} error_type=${errorType(err)}`);
+      onToast({ message: "Couldn't export this meeting. Try again." });
+    }
+  };
+
+  // ------------------------------------------------------------ render
+
+  const durationS = (record.duration_ms ?? 0) / 1000 || (record.turns[record.turns.length - 1]?.end ?? 0);
+  const peaks = useMemo(() => turnPeaks(record.turns, durationS), [record, durationS]);
+  const barColor = useCallback(
+    (f: number) => {
+      const who = speakerAt(record.turns, f * durationS);
+      if (shownOnly && who !== shownOnly) return "color-mix(in srgb, var(--color-steel) 22%, transparent)";
+      return who ? `var(--spk-${tints[who] ?? 1})` : "var(--color-frost)";
+    },
+    [record, durationS, tints, shownOnly],
+  );
+  const onlySegments = useMemo(
+    () => (shownOnly ? record.turns.filter((t) => t.speaker_id === shownOnly).map((t) => ({ start: t.start, end: t.end })) : null),
+    [record, shownOnly],
+  );
+  const renameRow = rename ? speakers.find((s) => s.id === rename.id) : undefined;
+  const mergeRow = mergeSource ? speakers.find((s) => s.id === mergeSource) : undefined;
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="mb-2.5">
+          <BackLink onClick={onBack} />
+        </div>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <EditableTitle meetingId={id} title={record.title} size="page" onSaved={() => void onRefresh()} onError={() => onToast({ message: SAVE_FAILED })} />
+            <div className="text-[11px] mt-[3px]" style={{ color: "color-mix(in srgb, var(--color-steel) 75%, transparent)" }}>
+              {formatMeetingWhen(record.created_at)}
+              {record.duration_ms != null && ` · ${formatMeetingLength(record.duration_ms)}`}
+              {!noSpeech && ` · ${speakers.length} ${speakers.length === 1 ? "speaker" : "speakers"}`}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PrimaryButton onClick={() => void copyNotes()} disabled={!drafted} className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[12px]">
+              <CopyGlyph size={13} />
+              Copy notes
+            </PrimaryButton>
+            <SecondaryButton type="button" onClick={() => void copyTranscript()} disabled={noSpeech} className={`${smallButton} disabled:opacity-50`}>
+              Copy transcript
+            </SecondaryButton>
+            <ExportButton open={exportOpen} setOpen={setExportOpen} hasAudio={record.has_audio} onExport={(k) => void exportFile(k)} />
+            <HoverTooltip content="Delete meeting" side="bottom-right">
+              <SecondaryButton
+                type="button"
+                aria-label="Delete meeting"
+                onClick={() => setConfirmDelete(true)}
+                disabled={busy}
+                className="w-7 h-7 rounded-full inline-flex items-center justify-center text-steel hover:text-rose disabled:opacity-50"
+              >
+                <TrashGlyph size={14} />
+              </SecondaryButton>
+            </HoverTooltip>
+          </div>
+        </div>
+        <div
+          role="tablist"
+          aria-label="Meeting view"
+          className="inline-flex p-[3px] gap-0.5 rounded-full mt-3.5"
+          style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
+        >
+          {(["notes", "transcript"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+              className={`h-[26px] px-3 rounded-full text-[12px] font-medium cursor-pointer ${view === v ? "text-white" : "text-steel hover:text-slate"}`}
+              style={view === v ? { background: "var(--accent-fill)" } : undefined}
+            >
+              {v === "notes" ? "Notes" : "Transcript"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {record.state === "failed" && <Banner tone="err">{failureText(record.failure_reason)}</Banner>}
+
+      {view === "notes" ? (
+        <NotesView
+          record={record}
+          names={names}
+          tints={tints}
+          profiles={profiles}
+          selectedProfileId={selectedProfileId}
+          onSelectProfile={setSelectedProfileId}
+          drafting={drafting}
+          noSpeech={noSpeech}
+          progress={progress}
+          problem={problem}
+          onDraft={() => void draft(false)}
+          onSaveSections={(s) => void saveSections(s)}
+          onSaveNotes={(n) => void saveNotes(n)}
+          onJump={jumpTo}
+          onManageProfiles={() => onNavigate("enhancement")}
+          onEditStyle={editor ? setEditingProfileId : undefined}
+          notesModel={
+            onCommitConfig
+              ? {
+                  info: notesModel,
+                  choice: notesModelChoice(config),
+                  onSelect: (choice) => void chooseNotesModel(choice),
+                  onConnectProvider: connectProvider.open,
+                }
+              : undefined
+          }
+          onOpenSettings={onOpenSettings}
+          suggestion={showSuggestion && suggestion ? { label: suggestion.label, busy: suggestionBusy } : null}
+          onUseSuggestion={() => void acceptSuggestion()}
+          onDismissSuggestion={dismissSuggestion}
+        />
+      ) : noSpeech ? (
+        <NoSpeechCard onOpenSettings={onOpenSettings} />
+      ) : (
+        <>
+          <SpeakerRow
+            speakers={speakers.map((s) => ({ id: s.id, name: names[s.id], tint: tints[s.id] ?? 1, unnamed: !s.display_name }))}
+            only={shownOnly}
+            openId={rename?.id ?? null}
+            onOpenCard={(speakerId, anchor) => setRename({ id: speakerId, anchor })}
+          />
+
+          {shownOnly && (
+            <SpeakerFilterPill
+              className="sticky top-3 z-10"
+              name={names[shownOnly]}
+              tint={tints[shownOnly] ?? 1}
+              shown={turnCount(record.turns, shownOnly)}
+              total={record.turns.length}
+              onClear={() => setOnly(null)}
+            />
+          )}
+
+          {record.has_audio && (
+            <WaveformPlayer
+              peaks={peaks}
+              audioUrl={meetingAudioUrl(id)}
+              durationMs={record.duration_ms ?? durationS * 1000}
+              barColor={barColor}
+              seekRequest={seek}
+              segments={onlySegments}
+            />
+          )}
+
+          <TranscriptTurns
+            turns={record.turns}
+            names={names}
+            tints={tints}
+            flashIndex={flash}
+            only={shownOnly}
+            onNameClick={(speakerId, anchor) => setRename({ id: speakerId, anchor })}
+            actions={{
+              onPlay: (i) => playFrom(record.turns[i].start),
+              onReassign: (i, anchor) => setReassign({ index: i, anchor }),
+              onCopy: (i) => void copyTurn(i),
+              reassignDisabled: busy,
+              openIndex: reassign?.index ?? null,
+            }}
+          />
+        </>
+      )}
+
+      {rename && renameRow && (
+        <SpeakerCard
+          anchor={rename.anchor}
+          meetingId={id}
+          label={names[rename.id]}
+          currentName={renameRow.display_name ?? ""}
+          tint={tints[rename.id] ?? 1}
+          live={false}
+          turns={turnCount(record.turns, rename.id)}
+          share={shares[rename.id] ?? 0}
+          source={mic.has(rename.id) ? "mic" : "computer"}
+          usedNames={speakers.map((s) => names[s.id])}
+          busy={busy}
+          onRename={(name) => void doRename(rename.id, name)}
+          onClose={() => setRename(null)}
+          filtered={shownOnly === rename.id}
+          onToggleFilter={() => toggleFilter(rename.id, rename.anchor)}
+          onMerge={
+            speakers.length > 1
+              ? () => {
+                  setMergeSource(rename.id);
+                  setRename(null);
+                }
+              : undefined
+          }
+          onPlaySample={record.has_audio ? () => playSample(rename.id) : undefined}
+        />
+      )}
+
+      {reassign && !busy && (
+        <ReassignMenu
+          anchor={reassign.anchor}
+          current={record.turns[reassign.index]?.speaker_id ?? ""}
+          speakers={speakers.map((s) => s.id)}
+          names={names}
+          tints={tints}
+          onPick={(speakerId) => void doReassign(reassign.index, speakerId)}
+          onClose={() => setReassign(null)}
+        />
+      )}
+
+      {mergeRow && !busy && (
+        <MergeSpeakersDialog
+          source={mergeRow}
+          speakers={speakers}
+          names={names}
+          initialTarget={speakers.find((s) => s.id !== mergeRow.id)?.id ?? ""}
+          turns={turnCount(record.turns, mergeRow.id)}
+          onMerge={(target) => void doMerge(mergeRow.id, target)}
+          onCancel={() => setMergeSource(null)}
+        />
+      )}
+
+      {confirmDelete && (
+        <DeleteMeetingDialog busy={deleting} onConfirm={() => void doDelete()} onCancel={() => setConfirmDelete(false)} />
+      )}
+
+      {redraft && (
+        <RedraftConfirmDialog sections={redraft} profileName={profileName} onConfirm={() => void draft(true)} onCancel={() => setRedraft(null)} />
+      )}
+
+      {editor && editingProfileId && (
+        <NotesProfileEditor
+          profileId={editingProfileId}
+          onClose={() => {
+            setEditingProfileId(null);
+            void loadProfiles();
+          }}
+          config={config}
+          onConfigChange={editor.onConfigChange}
+          subscribe={subscribe}
+          send={editor.send}
+          connected={editor.connected}
+          advancedCapabilities={editor.advancedCapabilities ?? null}
+        />
+      )}
+
+      {notesModelConsent}
+      {connectProvider.dialog}
+      {consent && (
+        <NotesConsentDialog
+          provider={providerLabel(consent.provider)}
+          lines={consent.lines}
+          busy={consentBusy}
+          onAccept={() => void acceptConsent()}
+          onCancel={() => setConsent(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ExportButton({
+  open,
+  setOpen,
+  hasAudio,
+  onExport,
+}: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  hasAudio: boolean;
+  onExport: (kind: "markdown" | "audio") => void;
+}) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDismiss(open, [anchorRef, panelRef], () => setOpen(false));
+  return (
+    <>
+      <span ref={anchorRef} className="inline-flex">
+        <SecondaryButton type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={smallButton}>
+          <ExportGlyph size={14} />
+          Export
+        </SecondaryButton>
+      </span>
+      {open && (
+        <AnchoredPopover anchorRef={anchorRef} align="right" width={262} gap={6}>
+          <div ref={panelRef} role="menu" aria-label="Export" className="p-2" style={popSurface}>
+            <div className="text-[13px] font-medium text-slate px-2 pt-1 pb-1.5">Export</div>
+            <MenuItem onClick={() => onExport("markdown")}>
+              <span className="text-steel"><NoteGlyph size={13} /></span>
+              <span>
+                Markdown file
+                <span className="block text-[11px] text-steel mt-px">Notes and the full transcript (.md)</span>
+              </span>
+            </MenuItem>
+            <MenuItem onClick={() => onExport("audio")} disabled={!hasAudio}>
+              <span className="text-steel"><WaveGlyph size={13} /></span>
+              <span>
+                Save audio
+                <span className="block text-[11px] text-steel mt-px">WAV (.wav)</span>
+              </span>
+            </MenuItem>
+            <p className="text-[11px] text-steel leading-normal px-2 pt-1 pb-0.5">
+              Exported files are saved unencrypted and aren't deleted with your transcripts.
+            </p>
+          </div>
+        </AnchoredPopover>
+      )}
+    </>
+  );
+}
+
+function ReassignMenu({
+  anchor,
+  current,
+  speakers,
+  names,
+  tints,
+  onPick,
+  onClose,
+}: {
+  anchor: HTMLElement;
+  current: string;
+  speakers: string[];
+  names: Record<string, string>;
+  tints: Record<string, number>;
+  onPick: (speakerId: string) => void;
+  onClose: () => void;
+}) {
+  const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDismiss(true, [anchorRef, panelRef], onClose);
+  return (
+    <AnchoredPopover anchorRef={anchorRef} align="right" width={240} gap={6}>
+      <div ref={panelRef} role="menu" aria-label="Who said this?" className="p-2" style={popSurface}>
+        <div className="text-[13px] font-medium text-slate px-2 pt-1">Who said this?</div>
+        <div className="text-[11px] text-steel px-2 pb-1.5">Changes this turn only.</div>
+        {speakers.map((sid) => (
+          <MenuItem key={sid} role="menuitemradio" selected={sid === current} onClick={() => onPick(sid)} style={spkVar(tints[sid] ?? 1)}>
+            <SpeakerDot />
+            {names[sid]}
+            {sid === current && <span className="ml-auto text-[11px] text-steel">Current</span>}
+          </MenuItem>
+        ))}
+      </div>
+    </AnchoredPopover>
+  );
+}

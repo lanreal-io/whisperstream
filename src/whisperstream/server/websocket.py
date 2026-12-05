@@ -33,6 +33,8 @@ _DICTATION_ORIGINS = frozenset({"push_to_talk", "toggle", "hud"})
 _CONTENT_WS_EVENT_TYPES = frozenset(
     {
         "audio.level",
+        "meeting.transcript",
+        "meeting.speakers",
         "transcription.preview",
         "transcription.result",
         "import.progress",

@@ -2437,6 +2437,9 @@ interface TranscriptsProps {
   recovery?: HistoryRecoveryHandle;
   /** Bumped by the one-time launch prompt to open the required setup. */
   recoverySetupRequest?: number;
+  /** The recovery setup dialog closed; `completed` when the key was set up.
+   *  Lets the page that asked for setup (Meetings) take the user back. */
+  onRecoverySetupClosed?: (completed: boolean) => void;
 }
 
 /** Inline mint confirmation under the controls row (copy-review sections 3, 4, 6). */
@@ -2475,6 +2478,7 @@ export function Transcripts({
   capabilities,
   recovery: recoveryProp,
   recoverySetupRequest = 0,
+  onRecoverySetupClosed,
 }: TranscriptsProps) {
   const experimentalEnabled = useExperimental();
   const platform = historyPlatform(capabilities?.platform);
@@ -2559,6 +2563,7 @@ export function Transcripts({
       setNotice(reason === "required" ? "required-done" : "setup-done");
     }
     void refreshRecovery();
+    onRecoverySetupClosed?.(true);
   };
 
   const noticeNode =
@@ -2761,11 +2766,13 @@ export function Transcripts({
         onKeyMissing={() => {
           setSetupDialog(null);
           void refreshRecovery();
+          onRecoverySetupClosed?.(false);
         }}
         onComplete={finishSetup}
         onCancel={() => {
           setSetupDialog(null);
           void refreshRecovery();
+          onRecoverySetupClosed?.(false);
         }}
       />
 

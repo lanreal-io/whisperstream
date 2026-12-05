@@ -19,7 +19,7 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::ffi::CStr;
 use std::sync::{Mutex, OnceLock};
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -1009,8 +1009,19 @@ pub(crate) fn install(
         eprintln!("[tauri] macOS recording control hover tracking unavailable reason={error}");
     }
     let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    // Starts disabled until the poller reads the engine's meeting state.
+    let meeting_item = MenuItem::with_id(
+        app,
+        crate::tray_meeting::MEETING_ITEM_ID,
+        crate::tray_meeting::START_LABEL,
+        false,
+        None::<&str>,
+    )?;
+    let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&settings_item, &meeting_item, &separator, &quit_item])?;
+    let tray_meeting = crate::tray_meeting::TrayMeeting::spawn(meeting_item.clone());
+    let menu_meeting = tray_meeting.clone();
     let icon = Image::from_bytes(include_bytes!("../icons/macos-menu-bar-template.png"))?;
     let _menu_bar_item = TrayIconBuilder::new()
         .icon(icon)
@@ -1018,12 +1029,26 @@ pub(crate) fn install(
         .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip("Whisperstream")
-        .on_menu_event(|app, event| match event.id.as_ref() {
+        .on_menu_event(move |app, event| match event.id.as_ref() {
             "settings" => show_main_window(app),
+            crate::tray_meeting::MEETING_ITEM_ID => menu_meeting.activate(app),
             "quit" => request(app, WindowRole::Main, WindowAction::Quit),
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
+        .on_tray_icon_event(move |tray, event| {
+            // Hovering, or the right-click that opens the menu, refreshes the
+            // meeting item. The poller updates the open menu in place.
+            if matches!(
+                event,
+                TrayIconEvent::Enter { .. }
+                    | TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Down,
+                        ..
+                    }
+            ) {
+                tray_meeting.refresh();
+            }
             if matches!(
                 event,
                 TrayIconEvent::Click {

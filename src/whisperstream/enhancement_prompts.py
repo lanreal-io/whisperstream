@@ -782,3 +782,14 @@ def local_generation_options(prompt_key: str) -> dict[str, int | float]:
         "top_k": 64,
         "max_tokens": 512,
     }
+
+
+# Bundled "Meeting notes" profile. Meeting notes are drafted by
+# meetings/notes_drafter.py, whose fixed system prompts own the JSON shape and
+# faithfulness rules; a notes profile's prompt only adds style guidance. Never a
+# dictation cleanup prompt: enhancement_policy treats the meeting mode as
+# unsupported for dictation instead of falling back to Chat.
+MEETING_NOTES_PROMPT = (
+    "Write clear, neutral meeting notes. Keep each point short and specific. "
+    "Use the names people go by in the meeting."
+)

@@ -47,8 +47,14 @@ EXPECTED_VERSION = json.loads(
 )["version"]
 EXPECTED_MINIMUM_MACOS = "14.0"
 EXPECTED_USAGE_DESCRIPTION = (
-    "Whisperstream uses the microphone only while you dictate. Your speech is "
-    "transcribed on this Mac, and the audio never leaves it."
+    "Whisperstream uses the microphone only while you dictate or record a meeting. "
+    "Your speech is transcribed on this Mac, and the audio never leaves it."
+)
+# Core Audio process taps (meeting computer audio) need this key; without it
+# macOS refuses System Audio Recording.
+EXPECTED_AUDIO_CAPTURE_USAGE_DESCRIPTION = (
+    "Whisperstream records computer audio only during a meeting you start, so it "
+    "can transcribe the other people on a call. The audio stays on this Mac."
 )
 EXPECTED_ICON_FILE = "icon.icns"
 EXPECTED_ICON_SOURCE_SHA256 = (
@@ -386,6 +392,7 @@ def audit(
         "executable": plist.get("CFBundleExecutable"),
         "icon_file": plist.get("CFBundleIconFile"),
         "microphone_usage_description": plist.get("NSMicrophoneUsageDescription"),
+        "audio_capture_usage_description": plist.get("NSAudioCaptureUsageDescription"),
     }
     expected_identity = {
         "identifier": INTERNAL_IDENTIFIER,
@@ -393,6 +400,7 @@ def audit(
         "minimum_system_version": EXPECTED_MINIMUM_MACOS,
         "icon_file": EXPECTED_ICON_FILE,
         "microphone_usage_description": EXPECTED_USAGE_DESCRIPTION,
+        "audio_capture_usage_description": EXPECTED_AUDIO_CAPTURE_USAGE_DESCRIPTION,
     }
     for key, value in expected_identity.items():
         if identity.get(key) != value:

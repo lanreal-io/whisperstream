@@ -58,6 +58,7 @@ from .routes.consent import register_consent_status_route, register_consent_muta
 from .routes.config import register_config_routes
 from .config_payload import _config_payload, _coerce_enhancement_under_lockdown
 from .routes.transcripts import register_transcript_list_route, register_transcript_record_routes
+from .routes.meetings import register_meeting_routes
 from .routes.stats import register_stats_routes
 from .routes.system import register_application_inventory_routes, register_version_route
 from .routes.speech import register_speech_routes
@@ -1222,6 +1223,7 @@ class WhisperstreamServer:
             run_retention_sweep(
                 self._app.config, store, raise_on_error=True
             )
+            self._resume_pending_meetings()
             return True
         except Exception:
             try:
@@ -1252,6 +1254,12 @@ class WhisperstreamServer:
                 )
         except Exception:  # noqa: BLE001 - best effort; startup retries
             self._logger.warning("lockdown unlock repair status=retryable")
+
+    def _resume_pending_meetings(self) -> None:
+        """Process meetings a crash or lock left unfinished, off the request."""
+        resume = getattr(getattr(self._app, "meeting_controller", None), "resume_pending", None)
+        if callable(resume):
+            threading.Thread(target=resume, name="meeting-resume", daemon=True).start()
 
     def _clear_store_key(self) -> None:
         """Drop the transcript store's in-memory data key on lock / idle."""
@@ -1733,18 +1741,11 @@ class WhisperstreamServer:
                 )
                 return JSONResponse(status_code=409, content={"error": code})
             profile_id = str(profile["id"])
-            configured_mode = profile.get("mode")
-            profile_mode = (
-                profile_id
-                if profile_id in {"chat", "code", "email"}
-                else (
-                    str(configured_mode)
-                    if configured_mode in {"chat", "code", "email"}
-                    else "chat"
-                )
-            )
+            from ..enhancement_policy import MEETING_MODE, profile_mode_for
+
+            profile_mode = profile_mode_for(profile_id, profile)
             trained_modes = model.get("trained_modes")
-            if (
+            if profile_mode == MEETING_MODE or (
                 model.get("source") == "candidate"
                 and isinstance(trained_modes, list)
                 and profile_mode not in trained_modes
@@ -5607,6 +5608,28 @@ class WhisperstreamServer:
             current_store_adapter=lambda: self._history_store_adapter,
             unavailable_response=self._history_unavailable_response,
             broadcast=self.broadcast,
+        )
+
+        meeting_notes = self._make_meeting_notes_service()
+        start_meeting_from_shortcut = register_meeting_routes(
+            api,
+            notes=lambda: meeting_notes,
+            controller=lambda: getattr(self._app, "meeting_controller", None),
+            current_store=lambda: getattr(self._app, "transcript_store", None),
+            request_grant=self._request_acceptance_grant,
+            acceptance_is_current=self._acceptance_is_current,
+            blocked_response=self._content_blocked_response,
+            locked_response=self._transcript_locked_response,
+            history_availability=self._history_availability,
+            diagnostics_locked=self._diagnostics_locked,
+            note_activity=lambda: self._lockdown_state.note_activity(),
+            unavailable_response=self._history_unavailable_response,
+            save_config=self._save_meeting_notes_connection,
+            check_notes_connection=self._check_meeting_notes_connection,
+        )
+        # The meeting shortcut starts through the same gates as POST /start.
+        self._app._meeting_shortcut_start = lambda: start_meeting_from_shortcut(
+            self._current_acceptance_grant()
         )
 
         register_import_route(
@@ -11130,6 +11153,158 @@ class WhisperstreamServer:
             return bool(pool.has_resident(model_path))
         except (OSError, TypeError, ValueError):
             return False
+
+    def _make_meeting_notes_service(self):
+        """Notes drafting for meetings; attaches the controller's auto-draft hook."""
+        from ..meetings.notes_service import MeetingNotesService
+
+        service = MeetingNotesService(
+            store=lambda: getattr(self._app, "transcript_store", None),
+            config=lambda: self._app.config,
+            controller=lambda: getattr(self._app, "meeting_controller", None),
+            broadcast=self.broadcast,
+            loop=lambda: self._loop,
+            acquire_local=self._acquire_meeting_notes_llama,
+            release_local=self._release_meeting_notes_llama,
+            check_local=self._check_meeting_notes_memory,
+            cloud_enhancer=self._meeting_notes_cloud_enhancer,
+            cloud_catalog=self._meeting_notes_catalog,
+            logger=self._logger,
+        )
+        self._app.meeting_notes = service
+        controller = getattr(self._app, "meeting_controller", None)
+        if controller is not None:
+            controller.draft_notes_hook = service.auto_draft
+        return service
+
+    def _save_meeting_notes_connection(self, cfg) -> None:
+        """Persist a notes provider connection (its key and the notes model),
+        as the consent routes save a config, and tell open windows."""
+        self._app.config_manager.save(cfg)
+        self._app.reload_config(cfg)
+
+    async def _check_meeting_notes_connection(self, view) -> str | None:
+        """Send the connection check over a notes config view with the new key.
+
+        ``None`` when the provider answers; ``invalid_key`` when it rejects the
+        key; ``connection_failed`` otherwise. Nothing is logged but the code.
+        """
+        from ..enhancement_response import KEY_REJECTED, ProviderRefusal
+        from ..llm_enhancer import LLMEnhancer
+
+        enhancer = LLMEnhancer(view, self._logger)
+        try:
+            # The same minimal request as LLMEnhancer.check_connection, which
+            # reports only a message; here the refusal type matters.
+            result = await enhancer._call_provider("Hi", "Reply with OK.", use_vocabulary=False)
+        except ProviderRefusal as exc:
+            return "invalid_key" if exc.refusal == KEY_REJECTED else "connection_failed"
+        except Exception as exc:  # noqa: BLE001 - any failure is a failed check
+            self._logger.info("meeting notes connection check failed error_type=%s", type(exc).__name__)
+            return "connection_failed"
+        return None if isinstance(result, str) and result.strip() else "connection_failed"
+
+    def _meeting_notes_cloud_enhancer(self, notes_config):
+        """The enhancer a cloud notes draft dispatches through.
+
+        Notes that follow Enhancement use the app's enhancer. A separate notes
+        model gets its own enhancer over the notes config view, so admission,
+        key, consent and thinking resolve for that provider and model only.
+        """
+        if notes_config is self._app.config:
+            return self._app.llm_enhancer
+        from ..llm_enhancer import LLMEnhancer
+
+        return LLMEnhancer(notes_config, self._logger)
+
+    @staticmethod
+    def _meeting_notes_catalog():
+        from ..cloud_model_manifest import load_bundled_manifest
+
+        return load_bundled_manifest(app_version=_SOFTWARE_VERSION)
+
+    def _meeting_notes_gemma(self):
+        """(catalog row, artifact path) of the Customizable model, or ``None``."""
+        from ..enhancement_models import get_local_bundled_model, resolve_local_model_path
+        from ..meetings.notes_service import CUSTOMIZABLE_MODEL_ID
+
+        model = get_local_bundled_model(CUSTOMIZABLE_MODEL_ID)
+        model_path = resolve_local_model_path(model) if model is not None else None
+        if model is None or model.get("prompt_key") != "gemma" or model_path is None:
+            return None
+        return model, model_path
+
+    def _log_notes_memory_refusal(self, exc) -> None:
+        # Content-free: which admission check failed and the RAM figures.
+        self._logger.warning(
+            "meeting notes memory admission refused check=%s required_mb=%s available_mb=%s",
+            exc.reason, exc.required_mb, exc.available_mb,
+        )
+
+    def _check_meeting_notes_memory(self) -> str | None:
+        """``insufficient_memory`` when a Gemma borrow would be refused now."""
+        from ..llama_server import find_bundled_llama_server
+        from ..resident_llama_pool import MemoryAdmissionError
+
+        gemma = self._meeting_notes_gemma()
+        binary_path = find_bundled_llama_server()
+        if gemma is None or binary_path is None:
+            return None  # the draft reports model_unavailable itself
+        model, model_path = gemma
+        pool = self._ensure_resident_llama_pool(binary_path)
+        try:
+            pool.check_admission(
+                model_path=model_path,
+                catalog_ram_mb=model.get("ram_mb", 0),
+                production_supervisor=self._app.llama_server,
+            )
+        except MemoryAdmissionError as exc:
+            if exc.reason in {"insufficient_initial_memory", "insufficient_current_memory"}:
+                self._log_notes_memory_refusal(exc)
+                return "insufficient_memory"
+            return None
+        return None
+
+    async def _acquire_meeting_notes_llama(self):
+        """Borrow the Customizable model for one draft (never Stream-1 Mini).
+
+        When Gemma is the active model the pool borrows the production
+        supervisor; otherwise it starts a pool-owned Gemma process. The borrow
+        is transient: ``_release_meeting_notes_llama`` stops that process (or
+        unpins the production one) after the draft, so a dormant Stream-1
+        Mini needs no reserved re-warm room while it runs.
+        """
+        from ..llama_server import find_bundled_llama_server
+        from ..meetings.notes_drafter import NotesDraftError
+        from ..meetings.notes_service import CUSTOMIZABLE_MODEL_ID
+        from ..resident_llama_pool import MemoryAdmissionError
+
+        gemma = self._meeting_notes_gemma()
+        if gemma is None:
+            raise NotesDraftError("model_unavailable")
+        model, model_path = gemma
+        binary_path = find_bundled_llama_server()
+        if binary_path is None:
+            raise NotesDraftError("model_unavailable")
+        pool = self._ensure_resident_llama_pool(binary_path)
+        try:
+            return await pool.acquire(
+                model_id=CUSTOMIZABLE_MODEL_ID,
+                model_path=model_path,
+                catalog_ram_mb=model.get("ram_mb", 0),
+                production_supervisor=self._app.llama_server,
+                transient=True,
+            )
+        except MemoryAdmissionError as exc:
+            if exc.reason in {"insufficient_initial_memory", "insufficient_current_memory"}:
+                self._log_notes_memory_refusal(exc)
+                raise NotesDraftError("insufficient_memory") from exc
+            raise
+
+    async def _release_meeting_notes_llama(self, resident) -> None:
+        pool = self._resident_llama_pool()
+        if pool is not None:
+            await pool.release(resident)
 
     def _ensure_resident_llama_pool(self, binary_path: Path):
         """Create the process-lifetime pool without loading any model."""

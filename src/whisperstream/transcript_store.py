@@ -33,6 +33,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import shutil
 import sqlite3
 from contextlib import closing
 import threading
@@ -83,6 +85,81 @@ CREATE TABLE IF NOT EXISTS recordings (
 """
 
 _CREATE_INDEX = "CREATE INDEX IF NOT EXISTS idx_recordings_created_at ON recordings(created_at)"
+
+# ── meetings ──────────────────────────────────────────────────────────────── #
+# Meetings share this store's connection, lock and data key. Only lifecycle
+# metadata is readable; title, speakers, notes, drafted sections, profile id
+# (``meta``), timed turns (``turns`` plus append-only ``meeting_turn_batches``)
+# and the title/notes search text each use their own nonce/ciphertext pair.
+# ``PRAGMA user_version`` records the store schema that added them.
+MEETINGS_SCHEMA_VERSION = 1
+MEETING_PAYLOAD_VERSION = 1
+MEETING_STATES = frozenset({"recording", "processing", "ready", "failed", "recovering"})
+# Active meetings are never age-purged; their capture or processing owns them.
+_MEETING_ACTIVE_STATES = ("recording", "processing", "recovering")
+_MEETINGS_DIR = "meetings"
+
+_CREATE_MEETINGS_TABLE = """
+CREATE TABLE IF NOT EXISTS meetings (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    duration_ms INTEGER,
+    state TEXT NOT NULL,
+    audio_path TEXT,
+    payload_version INTEGER NOT NULL,
+    meta_ciphertext BLOB NOT NULL,
+    meta_nonce BLOB NOT NULL,
+    turns_ciphertext BLOB NOT NULL,
+    turns_nonce BLOB NOT NULL,
+    search_ciphertext BLOB NOT NULL,
+    search_nonce BLOB NOT NULL
+)
+"""
+
+_CREATE_MEETINGS_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_meetings_created_at ON meetings(created_at)"
+)
+
+_CREATE_MEETING_BATCHES_TABLE = """
+CREATE TABLE IF NOT EXISTS meeting_turn_batches (
+    meeting_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    ciphertext BLOB NOT NULL,
+    nonce BLOB NOT NULL,
+    PRIMARY KEY (meeting_id, seq)
+)
+"""
+
+_MEETING_META_FIELDS = ("title", "speakers", "notes", "sections", "profile_id")
+# Optional meta: {"provider", "model"} of the route that drafted the notes.
+# Written only once a draft records it, so meetings drafted earlier keep the
+# exact payload they had.
+_MEETING_OPTIONAL_META_FIELDS = ("drafted_with",)
+_DRAFTED_WITH_MAX_CHARS = 128
+_UNSET: Any = object()
+_MEETING_ID_RE = re.compile(r"[0-9a-f]{32}")
+_MEETING_BLOB_LABEL_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_MEETING_BLOB_NONCE_BYTES = 12
+# Content-free, typed reason for a ``failed`` meeting (readable column).
+_MEETING_FAILURE_REASON_RE = re.compile(r"[a-z][a-z_]{0,63}")
+_MEETING_COLUMNS = (
+    "id, created_at, ended_at, duration_ms, state, failure_reason, audio_path, payload_version, "
+    "meta_ciphertext, meta_nonce, turns_ciphertext, turns_nonce"
+)
+
+
+class MeetingStoreUnavailableError(RuntimeError):
+    """The data key is unavailable (Lockdown locked, account key failure).
+
+    Meeting content is never silently dropped: callers must surface this state
+    and retry after unlock. Carries no content.
+    """
+
+
+class MeetingNotFoundError(LookupError):
+    """The requested meeting id has no row. Carries no content."""
+
 
 _PEAKS_CIPHERTEXT_COLUMN = "peaks_ciphertext"
 _PEAKS_NONCE_COLUMN = "peaks_nonce"
@@ -135,15 +212,19 @@ def _encrypted_history_exists_without_key(db_path: Path) -> bool:
     try:
         uri = f"{db_path.resolve().as_uri()}?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
-            table = connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recordings'"
-            ).fetchone()
-            if table is None:
-                return False
-            row = connection.execute(
-                "SELECT 1 FROM recordings LIMIT 1"
-            ).fetchone()
-            return row is not None
+            for table_name in ("recordings", "meetings"):
+                table = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table_name,),
+                ).fetchone()
+                if table is None:
+                    continue
+                row = connection.execute(
+                    f"SELECT 1 FROM {table_name} LIMIT 1"
+                ).fetchone()
+                if row is not None:
+                    return True
+            return False
     except sqlite3.Error:
         # A malformed or inaccessible existing index is not a fresh-store
         # signal. Keep key creation closed and let store initialization surface
@@ -162,6 +243,7 @@ class TranscriptStore:
         app_dir = get_app_dir()
         self._db_path = app_dir / "transcripts.db"
         self._recordings_dir = app_dir / "recordings"
+        self._meetings_dir = app_dir / _MEETINGS_DIR
         self._data_key_path = app_dir / "transcript.key"
         self._protected_secret_store = protected_secret_store
         # One re-entrant lock owns the connection, the in-memory key lifetime,
@@ -220,6 +302,7 @@ class TranscriptStore:
         self._conn.execute(_CREATE_INDEX)
         self._ensure_encrypted_peaks_schema()
         self._ensure_encrypted_provenance_schema()
+        self._ensure_meetings_schema()
         self._conn.commit()
         migration_result = self.migrate_legacy_peaks()
         if self._data_key is not None and migration_result is None:
@@ -396,6 +479,23 @@ class TranscriptStore:
             self._conn.execute(
                 f"ALTER TABLE recordings ADD COLUMN {_PROVENANCE_NONCE_COLUMN} BLOB"
             )
+
+    def _ensure_meetings_schema(self) -> None:
+        """Create the meeting tables and record the schema version.
+
+        Needs no content key, so a locked Lockdown store migrates too.
+        """
+        self._conn.execute(_CREATE_MEETINGS_TABLE)
+        self._conn.execute(_CREATE_MEETINGS_INDEX)
+        self._conn.execute(_CREATE_MEETING_BATCHES_TABLE)
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(meetings)").fetchall()
+        }
+        if "failure_reason" not in columns:
+            self._conn.execute("ALTER TABLE meetings ADD COLUMN failure_reason TEXT")
+        version = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
+        if version < MEETINGS_SCHEMA_VERSION:
+            self._conn.execute(f"PRAGMA user_version = {MEETINGS_SCHEMA_VERSION}")
 
     @staticmethod
     def _validated_provenance(
@@ -670,6 +770,8 @@ class TranscriptStore:
             return (
                 self._conn.execute("SELECT 1 FROM recordings LIMIT 1").fetchone()
                 is not None
+                or self._conn.execute("SELECT 1 FROM meetings LIMIT 1").fetchone()
+                is not None
             )
 
     def record_count(self) -> int:
@@ -701,13 +803,19 @@ class TranscriptStore:
             rows = self._conn.execute(
                 "SELECT raw_text, raw_nonce FROM recordings"
             ).fetchall()
+            meeting_rows = self._conn.execute(
+                "SELECT meta_ciphertext, meta_nonce FROM meetings"
+            ).fetchall()
         opened = 0
         for row in rows:
             if row["raw_text"] is None or row["raw_nonce"] is None:
                 continue
             if decrypt_text(data_key, row["raw_nonce"], row["raw_text"]) is not None:
                 opened += 1
-        return opened, len(rows)
+        for row in meeting_rows:
+            if decrypt(data_key, row["meta_nonce"], row["meta_ciphertext"]) is not None:
+                opened += 1
+        return opened, len(rows) + len(meeting_rows)
 
     def key_opens_history(self, data_key: bytes) -> bool:
         """Return whether *data_key* is the key of saved history (True when empty).
@@ -998,11 +1106,632 @@ class TranscriptStore:
                         ) is None:
                             result = False
                             break
+                if result:
+                    result = self._probe_meetings_locked()
             except (OSError, sqlite3.Error, TypeError, ValueError):
                 result = False
             self._integrity_cache_revision = self._integrity_revision
             self._integrity_cache_result = result
             return result
+
+    # ── meetings ──────────────────────────────────────────────────────────── #
+    # ============================================================================
+    # MEETING DATA — DO NOT LOG
+    # Titles, speaker names, turns, words, notes and drafted sections are
+    # transcript-class content. Log only states, counts and exception classes.
+    # Never log key material, nonces or ciphertext.
+    # ============================================================================
+
+    @staticmethod
+    def _validated_meeting_id(meeting_id: str) -> str:
+        if not isinstance(meeting_id, str) or not _MEETING_ID_RE.fullmatch(meeting_id):
+            raise ValueError("invalid meeting id")
+        return meeting_id
+
+    def meeting_dir(self, meeting_id: str) -> Path:
+        """Directory that owns a meeting's audio (``meetings/<id>/``).
+
+        Only returns the path; the capture owner creates and writes it.
+        """
+        return self._meetings_dir / self._validated_meeting_id(meeting_id)
+
+    @staticmethod
+    def _meeting_blob_aad(meeting_id: str, label: str) -> bytes:
+        if not isinstance(label, str) or not _MEETING_BLOB_LABEL_RE.fullmatch(label):
+            raise ValueError("invalid meeting blob label")
+        return b"whisperstream.meeting-blob.v1\0" + meeting_id.encode("ascii") + b"\0" + label.encode("ascii")
+
+    def seal_meeting_blob(self, meeting_id: str, label: str, data: bytes) -> bytes:
+        """Encrypt meeting audio/manifest bytes with the store's data key.
+
+        Returns ``nonce || ciphertext``. The meeting id and file ``label`` are
+        authenticated, so a blob cannot be moved to another meeting or file.
+        Raises ``MeetingStoreUnavailableError`` when the key is unavailable.
+        """
+        # MEETING DATA — DO NOT LOG.
+        aad = self._meeting_blob_aad(self._validated_meeting_id(meeting_id), label)
+        with self._lock:
+            data_key = self._require_meeting_key_locked()
+            nonce, ciphertext = encrypt(data_key, bytes(data), aad)
+        return nonce + ciphertext
+
+    def open_meeting_blob(self, meeting_id: str, label: str, blob: bytes) -> bytes | None:
+        """Decrypt a ``seal_meeting_blob`` result; ``None`` if it fails to authenticate."""
+        # MEETING DATA — DO NOT LOG.
+        aad = self._meeting_blob_aad(self._validated_meeting_id(meeting_id), label)
+        with self._lock:
+            data_key = self._require_meeting_key_locked()
+        if len(blob) <= _MEETING_BLOB_NONCE_BYTES:
+            return None
+        return decrypt(
+            data_key, blob[:_MEETING_BLOB_NONCE_BYTES], blob[_MEETING_BLOB_NONCE_BYTES:], aad
+        )
+
+    def meeting_ids_in_states(self, states: tuple[str, ...] | list[str]) -> list[str]:
+        """Ids of meetings in the given lifecycle states, oldest first. No decryption."""
+        wanted = tuple(states)
+        if not wanted or any(state not in MEETING_STATES for state in wanted):
+            raise ValueError("invalid meeting state")
+        marks = ", ".join("?" for _ in wanted)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT id FROM meetings WHERE state IN ({marks}) ORDER BY created_at",
+                wanted,
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def _require_meeting_key_locked(self) -> bytes:
+        data_key = self._data_key
+        if not self.decryptable or data_key is None:
+            raise MeetingStoreUnavailableError("meeting store unavailable")
+        return data_key
+
+    @staticmethod
+    def _validated_audio_path(meeting_id: str, audio_path: str | None) -> str | None:
+        if audio_path is None:
+            return None
+        if not isinstance(audio_path, str) or "\\" in audio_path:
+            raise ValueError("invalid meeting audio path")
+        parts = audio_path.split("/")
+        if (
+            len(parts) < 2
+            or parts[0] != _MEETINGS_DIR
+            or parts[1] != meeting_id
+            or any(p in {"", ".", ".."} for p in parts)
+        ):
+            raise ValueError("invalid meeting audio path")
+        return audio_path
+
+    @staticmethod
+    def _validated_meta(meta: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(meta.get("title"), str):
+            raise ValueError("invalid meeting title")
+        if not isinstance(meta.get("notes"), str):
+            raise ValueError("invalid meeting notes")
+        if not isinstance(meta.get("speakers"), list):
+            raise ValueError("invalid meeting speakers")
+        if not isinstance(meta.get("sections"), list):
+            raise ValueError("invalid meeting sections")
+        profile_id = meta.get("profile_id")
+        if profile_id is not None and not isinstance(profile_id, str):
+            raise ValueError("invalid meeting profile id")
+        drafted_with = meta.get("drafted_with")
+        if drafted_with is not None and not (
+            isinstance(drafted_with, dict)
+            and set(drafted_with) == {"provider", "model"}
+            and all(
+                isinstance(drafted_with[k], str) and len(drafted_with[k]) <= _DRAFTED_WITH_MAX_CHARS
+                for k in ("provider", "model")
+            )
+        ):
+            raise ValueError("invalid meeting drafted_with")
+        return meta
+
+    @staticmethod
+    def _search_text(meta: dict[str, Any]) -> str:
+        """Title, user notes and drafted section text; never the transcript.
+
+        Speaker placeholders in drafted text (``{s2}``) are searched under the
+        speaker's current name. The meta is rewritten on every rename or
+        merge, so this text follows them.
+        """
+        from .meetings.model import note_speaker_names, render_note_text
+
+        parts: list[str] = [meta["title"], meta["notes"]]
+        names = note_speaker_names(meta["speakers"])
+
+        def collect(value: Any) -> None:
+            if isinstance(value, str):
+                parts.append(render_note_text(value, names))
+            elif isinstance(value, dict):
+                for item in value.values():
+                    collect(item)
+            elif isinstance(value, list):
+                for item in value:
+                    collect(item)
+
+        collect(meta["sections"])
+        return "\n".join(parts).lower()
+
+    @staticmethod
+    def _json_bytes(value: Any) -> bytes:
+        try:
+            return json.dumps(
+                value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("meeting content is not serializable") from exc
+
+    def _decrypt_json_locked(self, ciphertext: bytes | None, nonce: bytes | None) -> Any:
+        data_key = self._data_key
+        if ciphertext is None or nonce is None or data_key is None:
+            self._raise_integrity_failure_locked()
+        plaintext = decrypt(data_key, nonce, ciphertext)
+        if plaintext is None:
+            self._raise_integrity_failure_locked()
+        try:
+            return json.loads(plaintext.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._raise_integrity_failure_locked()
+
+    def _decrypt_meta_locked(self, row: sqlite3.Row) -> dict[str, Any]:
+        payload = self._decrypt_json_locked(row["meta_ciphertext"], row["meta_nonce"])
+        if (
+            not isinstance(payload, dict)
+            or payload.get("v") != MEETING_PAYLOAD_VERSION
+            or not {"v", *_MEETING_META_FIELDS} <= set(payload)
+            or not set(payload) <= {"v", *_MEETING_META_FIELDS, *_MEETING_OPTIONAL_META_FIELDS}
+        ):
+            self._raise_integrity_failure_locked()
+        payload.pop("v")
+        try:
+            return self._validated_meta(payload)
+        except ValueError:
+            self._raise_integrity_failure_locked()
+
+    def _decrypt_turns_locked(self, meeting_id: str, row: sqlite3.Row) -> list[Any]:
+        turns = self._decrypt_json_locked(row["turns_ciphertext"], row["turns_nonce"])
+        if not isinstance(turns, list):
+            self._raise_integrity_failure_locked()
+        batches = self._conn.execute(
+            "SELECT ciphertext, nonce FROM meeting_turn_batches "
+            "WHERE meeting_id = ? ORDER BY seq",
+            (meeting_id,),
+        ).fetchall()
+        for batch in batches:
+            decoded = self._decrypt_json_locked(batch["ciphertext"], batch["nonce"])
+            if not isinstance(decoded, list):
+                self._raise_integrity_failure_locked()
+            turns.extend(decoded)
+        return turns
+
+    def _encrypted_meta_locked(
+        self, data_key: bytes, meta: dict[str, Any]
+    ) -> tuple[bytes, bytes, bytes, bytes]:
+        """Return fresh (meta_nonce, meta_ct, search_nonce, search_ct)."""
+        meta_nonce, meta_ct = encrypt(
+            data_key,
+            self._json_bytes(
+                {
+                    "v": MEETING_PAYLOAD_VERSION,
+                    **{k: meta[k] for k in _MEETING_META_FIELDS},
+                    **{k: meta[k] for k in _MEETING_OPTIONAL_META_FIELDS if meta.get(k) is not None},
+                }
+            ),
+        )
+        search_nonce, search_ct = encrypt_text(data_key, self._search_text(meta))
+        return meta_nonce, meta_ct, search_nonce, search_ct
+
+    def create_meeting(
+        self,
+        *,
+        title: str = "",
+        created_at: int | None = None,
+        state: str = "recording",
+    ) -> str:
+        """Create an encrypted meeting row and return its id.
+
+        Raises ``MeetingStoreUnavailableError`` when the key is unavailable.
+        """
+        # MEETING DATA — DO NOT LOG.
+        if state not in MEETING_STATES:
+            raise ValueError("invalid meeting state")
+        meta = self._validated_meta(
+            {"title": title, "speakers": [], "notes": "", "sections": [], "profile_id": None}
+        )
+        mid = uuid.uuid4().hex
+        ts = int(created_at) if created_at is not None else int(time.time() * 1000)
+        with self._lock:
+            data_key = self._require_meeting_key_locked()
+            meta_nonce, meta_ct, search_nonce, search_ct = self._encrypted_meta_locked(
+                data_key, meta
+            )
+            turns_nonce, turns_ct = encrypt(data_key, b"[]")
+            try:
+                self._conn.execute(
+                    "INSERT INTO meetings (id, created_at, ended_at, duration_ms, state, "
+                    "audio_path, payload_version, meta_ciphertext, meta_nonce, "
+                    "turns_ciphertext, turns_nonce, search_ciphertext, search_nonce) "
+                    "VALUES (?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        mid, ts, state, MEETING_PAYLOAD_VERSION, meta_ct, meta_nonce,
+                        turns_ct, turns_nonce, search_ct, search_nonce,
+                    ),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            self._advance_integrity_cache_after_trusted_mutation_locked()
+        return mid
+
+    def append_meeting_turns(self, meeting_id: str, turns: list[Any]) -> int:
+        """Append one encrypted batch of turns and return its sequence number.
+
+        Used during recording so each committed window persists without
+        re-encrypting the whole transcript.
+        """
+        # MEETING DATA — DO NOT LOG.
+        self._validated_meeting_id(meeting_id)
+        if not isinstance(turns, list):
+            raise ValueError("invalid meeting turns")
+        plaintext = self._json_bytes(turns)
+        with self._lock:
+            data_key = self._require_meeting_key_locked()
+            exists = self._conn.execute(
+                "SELECT 1 FROM meetings WHERE id = ?", (meeting_id,)
+            ).fetchone()
+            if exists is None:
+                raise MeetingNotFoundError("meeting not found")
+            seq = int(
+                self._conn.execute(
+                    "SELECT COALESCE(MAX(seq), -1) + 1 FROM meeting_turn_batches "
+                    "WHERE meeting_id = ?",
+                    (meeting_id,),
+                ).fetchone()[0]
+            )
+            nonce, ciphertext = encrypt(data_key, plaintext)
+            try:
+                self._conn.execute(
+                    "INSERT INTO meeting_turn_batches (meeting_id, seq, ciphertext, nonce) "
+                    "VALUES (?, ?, ?, ?)",
+                    (meeting_id, seq, ciphertext, nonce),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            self._advance_integrity_cache_after_trusted_mutation_locked()
+        return seq
+
+    def update_meeting(
+        self,
+        meeting_id: str,
+        *,
+        title: Any = _UNSET,
+        speakers: Any = _UNSET,
+        notes: Any = _UNSET,
+        sections: Any = _UNSET,
+        profile_id: Any = _UNSET,
+        drafted_with: Any = _UNSET,
+        turns: Any = _UNSET,
+        state: Any = _UNSET,
+        failure_reason: Any = _UNSET,
+        ended_at: Any = _UNSET,
+        duration_ms: Any = _UNSET,
+        audio_path: Any = _UNSET,
+    ) -> None:
+        """Update the given fields; omitted fields keep their stored value.
+
+        Content is re-encrypted with fresh nonces on every write. Passing
+        ``turns`` replaces the whole transcript, including appended batches.
+        """
+        # MEETING DATA — DO NOT LOG.
+        self._validated_meeting_id(meeting_id)
+        if state is not _UNSET and state not in MEETING_STATES:
+            raise ValueError("invalid meeting state")
+        if turns is not _UNSET and not isinstance(turns, list):
+            raise ValueError("invalid meeting turns")
+        if failure_reason is not _UNSET and failure_reason is not None and not (
+            isinstance(failure_reason, str)
+            and _MEETING_FAILURE_REASON_RE.fullmatch(failure_reason)
+        ):
+            raise ValueError("invalid meeting failure reason")
+        if audio_path is not _UNSET:
+            self._validated_audio_path(meeting_id, audio_path)
+        for value in (ended_at, duration_ms):
+            if value is not _UNSET and value is not None and type(value) is not int:
+                raise ValueError("invalid meeting timing")
+        changes = {
+            k: v
+            for k, v in {
+                "title": title,
+                "speakers": speakers,
+                "notes": notes,
+                "sections": sections,
+                "profile_id": profile_id,
+                "drafted_with": drafted_with,
+            }.items()
+            if v is not _UNSET
+        }
+        if changes:
+            # Validate shapes before touching the stored row.
+            self._validated_meta(
+                {"title": "", "speakers": [], "notes": "", "sections": [], "profile_id": None,
+                 **changes}
+            )
+        turns_plaintext = self._json_bytes(turns) if turns is not _UNSET else None
+        with self._lock:
+            data_key = self._require_meeting_key_locked()
+            row = self._conn.execute(
+                "SELECT meta_ciphertext, meta_nonce FROM meetings WHERE id = ?",
+                (meeting_id,),
+            ).fetchone()
+            if row is None:
+                raise MeetingNotFoundError("meeting not found")
+            assignments: list[str] = []
+            params: list[Any] = []
+            if changes:
+                meta = self._decrypt_meta_locked(row)
+                meta.update(changes)
+                meta_nonce, meta_ct, search_nonce, search_ct = self._encrypted_meta_locked(
+                    data_key, meta
+                )
+                assignments += [
+                    "meta_ciphertext = ?", "meta_nonce = ?",
+                    "search_ciphertext = ?", "search_nonce = ?",
+                ]
+                params += [meta_ct, meta_nonce, search_ct, search_nonce]
+            if turns_plaintext is not None:
+                turns_nonce, turns_ct = encrypt(data_key, turns_plaintext)
+                assignments += ["turns_ciphertext = ?", "turns_nonce = ?"]
+                params += [turns_ct, turns_nonce]
+            for column, value in (
+                ("state", state),
+                ("failure_reason", failure_reason),
+                ("ended_at", ended_at),
+                ("duration_ms", duration_ms),
+                ("audio_path", audio_path),
+            ):
+                if value is not _UNSET:
+                    assignments.append(f"{column} = ?")
+                    params.append(value)
+            if not assignments:
+                return
+            try:
+                self._conn.execute(
+                    f"UPDATE meetings SET {', '.join(assignments)} WHERE id = ?",
+                    (*params, meeting_id),
+                )
+                if turns_plaintext is not None:
+                    self._conn.execute(
+                        "DELETE FROM meeting_turn_batches WHERE meeting_id = ?",
+                        (meeting_id,),
+                    )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            self._advance_integrity_cache_after_trusted_mutation_locked()
+
+    def _meeting_summary(self, row: sqlite3.Row, meta: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "created_at": row["created_at"],
+            "ended_at": row["ended_at"],
+            "duration_ms": row["duration_ms"],
+            "state": row["state"],
+            "failure_reason": row["failure_reason"],
+            "audio_path": row["audio_path"],
+            "has_audio": row["audio_path"] is not None,
+            "payload_version": row["payload_version"],
+            **meta,
+        }
+
+    def get_meeting(self, meeting_id: str) -> dict[str, Any] | None:
+        """Return the decrypted meeting with its full turns, or ``None``."""
+        # MEETING DATA — DO NOT LOG.
+        self._validated_meeting_id(meeting_id)
+        with self._lock:
+            self._require_meeting_key_locked()
+            row = self._conn.execute(
+                f"SELECT {_MEETING_COLUMNS} FROM meetings WHERE id = ?", (meeting_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            meta = self._decrypt_meta_locked(row)
+            result = self._meeting_summary(row, meta)
+            result["turns"] = self._decrypt_turns_locked(meeting_id, row)
+            return result
+
+    def list_meetings(
+        self,
+        *,
+        before: int | None = None,
+        limit: int = 20,
+        q: str | None = None,
+    ) -> dict[str, Any]:
+        """Newest-first meetings without turns; ``q`` searches titles and notes."""
+        # MEETING DATA — DO NOT LOG.
+        limit = max(1, int(limit))
+        query = q.strip().lower() if q and q.strip() else None
+        with self._lock:
+            data_key = self._require_meeting_key_locked()
+            items: list[dict[str, Any]] = []
+            next_cursor: int | None = None
+            if query is None:
+                where, params = ("WHERE created_at < ?", (int(before),)) if before is not None else ("", ())
+                rows = self._conn.execute(
+                    f"SELECT {_MEETING_COLUMNS} FROM meetings {where} "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (*params, limit + 1),
+                ).fetchall()
+                page = rows[:limit]
+                if len(rows) > limit:
+                    next_cursor = page[-1]["created_at"]
+                for row in page:
+                    items.append(self._meeting_summary(row, self._decrypt_meta_locked(row)))
+                return {"items": items, "next_cursor": next_cursor}
+
+            # Decrypt only the search blob in created_at-descending batches.
+            cursor = before
+            while len(items) < limit:
+                where, params = ("WHERE created_at < ?", (int(cursor),)) if cursor is not None else ("", ())
+                rows = self._conn.execute(
+                    f"SELECT {_MEETING_COLUMNS}, search_ciphertext, search_nonce "
+                    f"FROM meetings {where} ORDER BY created_at DESC LIMIT ?",
+                    (*params, limit),
+                ).fetchall()
+                if not rows:
+                    break
+                cursor = rows[-1]["created_at"]
+                for row in rows:
+                    haystack = decrypt_text(
+                        data_key, row["search_nonce"], row["search_ciphertext"]
+                    )
+                    if haystack is None:
+                        self._raise_integrity_failure_locked()
+                    if query in haystack:
+                        items.append(
+                            self._meeting_summary(row, self._decrypt_meta_locked(row))
+                        )
+                        if len(items) == limit:
+                            next_cursor = row["created_at"]
+                            break
+                if len(rows) < limit:
+                    break
+            if len(items) < limit:
+                next_cursor = None
+            return {"items": items, "next_cursor": next_cursor}
+
+    def meeting_count(self) -> int:
+        """Return the persisted meeting count without decrypting anything."""
+        with self._lock:
+            return int(self._conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0])
+
+    def delete_meeting(self, meeting_id: str) -> bool:
+        """Delete one meeting, its turn batches and its audio directory."""
+        self._validated_meeting_id(meeting_id)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM meetings WHERE id = ?", (meeting_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            try:
+                self._conn.execute(
+                    "DELETE FROM meeting_turn_batches WHERE meeting_id = ?", (meeting_id,)
+                )
+                self._conn.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            self._advance_integrity_cache_after_trusted_mutation_locked()
+            self._remove_meeting_dir(meeting_id, reason="row_deleted")
+        return True
+
+    def delete_meeting_audio(self, meeting_id: str) -> bool:
+        """Remove a meeting's audio directory and clear its audio path.
+
+        Used when the user keeps transcripts but not recordings. Returns
+        ``False`` when the row is missing or the directory could not be
+        removed; the row then names no audio either way.
+        """
+        self._validated_meeting_id(meeting_id)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM meetings WHERE id = ?", (meeting_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            try:
+                self._conn.execute(
+                    "UPDATE meetings SET audio_path = NULL WHERE id = ?", (meeting_id,)
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            self._advance_integrity_cache_after_trusted_mutation_locked()
+            return self._remove_meeting_dir(meeting_id, reason="audio_not_kept")
+
+    def clear_meetings(self) -> int:
+        """Delete every meeting and its audio. Returns the meeting count.
+
+        Separate from ``clear`` so clearing the dictation Transcripts tab never
+        removes meetings. Ordinary deletion, not secure erasure.
+        """
+        with self._lock:
+            count = int(self._conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0])
+            try:
+                self._conn.execute("DELETE FROM meeting_turn_batches")
+                self._conn.execute("DELETE FROM meetings")
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            self._advance_integrity_cache_after_trusted_mutation_locked()
+            # No meeting rows survive, so every entry is now an orphan.
+            self._sweep_meeting_orphans_locked()
+        return count
+
+    def _remove_meeting_dir(self, meeting_id: str, *, reason: str) -> bool:
+        path = self._meetings_dir / meeting_id
+        return self._remove_meeting_entry(path, reason=reason)
+
+    @staticmethod
+    def _remove_meeting_entry(path: Path, *, reason: str) -> bool:
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            elif path.exists() or path.is_symlink():
+                path.unlink()
+            return True
+        except FileNotFoundError:
+            return True
+        except Exception as exc:
+            _log.warning(
+                "meeting audio removal status=retryable reason=%s error_type=%s",
+                reason,
+                type(exc).__name__,
+            )
+            return False
+
+    def _sweep_meeting_orphans_locked(self) -> int:
+        """Remove entries under ``meetings/`` that no meeting row owns."""
+        if not self._meetings_dir.exists():
+            return 0
+        referenced = {
+            r["id"] for r in self._conn.execute("SELECT id FROM meetings").fetchall()
+        }
+        removed = 0
+        for entry in self._meetings_dir.iterdir():
+            if entry.name in referenced and entry.is_dir() and not entry.is_symlink():
+                continue
+            if self._remove_meeting_entry(entry, reason="orphan"):
+                removed += 1
+        return removed
+
+    def _probe_meetings_locked(self) -> bool:
+        """Authenticate every meeting's meta, turns, search text and batches."""
+        data_key = self._data_key
+        if data_key is None:
+            return False
+        rows = self._conn.execute(
+            "SELECT meta_ciphertext, meta_nonce, turns_ciphertext, turns_nonce, "
+            "search_ciphertext, search_nonce FROM meetings"
+        ).fetchall()
+        for row in rows:
+            for column in ("meta", "turns", "search"):
+                if decrypt(data_key, row[f"{column}_nonce"], row[f"{column}_ciphertext"]) is None:
+                    return False
+        for batch in self._conn.execute(
+            "SELECT ciphertext, nonce FROM meeting_turn_batches"
+        ).fetchall():
+            if decrypt(data_key, batch["nonce"], batch["ciphertext"]) is None:
+                return False
+        return True
 
     # ── delete / clear / retention ─────────────────────────────────────────── #
 
@@ -1059,6 +1788,7 @@ class TranscriptStore:
             self._data_key = None
             self.decryptable = False
             self.clear()
+            self.clear_meetings()
             remove_old_keys()
             self._lockdown = False
             data_key, failure = load_or_create_data_key_with_failure(
@@ -1075,25 +1805,58 @@ class TranscriptStore:
             return True
 
     def purge_older_than(self, cutoff_ms: int) -> int:
-        """Delete rows with created_at < cutoff + their audio files. Returns count."""
+        """Delete dictations and finished meetings older than cutoff. Returns count.
+
+        Meetings still recording, processing or recovering are never purged;
+        their owner finishes them first. Referenced audio is removed too.
+        """
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, audio_path FROM recordings WHERE created_at < ?",
                 (int(cutoff_ms),),
             ).fetchall()
-            if not rows:
+            placeholders = ",".join("?" for _ in _MEETING_ACTIVE_STATES)
+            meeting_where = (
+                f"created_at < ? AND state NOT IN ({placeholders})"
+            )
+            meeting_params = (int(cutoff_ms), *_MEETING_ACTIVE_STATES)
+            meeting_ids = [
+                r["id"]
+                for r in self._conn.execute(
+                    f"SELECT id FROM meetings WHERE {meeting_where}", meeting_params
+                ).fetchall()
+            ]
+            if not rows and not meeting_ids:
                 return 0
-            self._conn.execute("DELETE FROM recordings WHERE created_at < ?", (int(cutoff_ms),))
-            self._conn.commit()
+            try:
+                self._conn.execute(
+                    "DELETE FROM recordings WHERE created_at < ?", (int(cutoff_ms),)
+                )
+                for mid in meeting_ids:
+                    self._conn.execute(
+                        "DELETE FROM meeting_turn_batches WHERE meeting_id = ?", (mid,)
+                    )
+                    self._conn.execute("DELETE FROM meetings WHERE id = ?", (mid,))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
             self._advance_integrity_cache_after_trusted_mutation_locked()
             for row in rows:
                 self._unlink_audio(row["audio_path"], reason="retention")
-        return len(rows)
+            for mid in meeting_ids:
+                self._remove_meeting_dir(mid, reason="retention")
+        return len(rows) + len(meeting_ids)
 
     def sweep_orphans(self) -> int:
-        """Delete files in recordings/ not referenced by any row. Returns count."""
+        """Delete unreferenced dictation audio and meeting directories. Returns count."""
+        with self._lock:
+            removed = self._sweep_meeting_orphans_locked()
         if not self._recordings_dir.exists():
-            return 0
+            return removed
+        return removed + self._sweep_recording_orphans()
+
+    def _sweep_recording_orphans(self) -> int:
         with self._lock:
             referenced = {
                 Path(r["audio_path"]).name

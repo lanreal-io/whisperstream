@@ -14,7 +14,7 @@
     },
     {
       "path": "frontend/src/assets/legal/PRIVACY.pdf",
-      "sha256": "02a165526b21d6949c0582ced6d6d734cada9da3821b5ad660dd07efb4818b56",
+      "sha256": "3337aac8594bd2f723b119df7e756acd8d290f51112a5c67692068a04c94ff08",
       "generator": "uv run python scripts/generate-legal-pdfs.py"
     },
     {

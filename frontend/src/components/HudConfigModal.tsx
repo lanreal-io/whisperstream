@@ -499,6 +499,7 @@ export function HudConfigModal({
       shortcut: config.paste_last_original_shortcut,
       action: "Paste Last Transcript (Original)",
     },
+    { shortcut: config.meeting_shortcut, action: "the meeting shortcut" },
     ...Object.values(config.profile_hotkeys ?? {}).map((shortcut) => ({
       shortcut,
       action: "a profile shortcut",

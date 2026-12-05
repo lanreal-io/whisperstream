@@ -1,0 +1,454 @@
+"""Meeting transcription worker and live transcript.
+
+A meeting owns its own STT engine, built by ``make_meeting_stt_engine`` as a
+second, independent manager instance. Every ``SupervisedSttManager`` holds its
+own lock and worker child, so a meeting decode never queues dictation behind
+it. Dictation's manager is never shared with or touched by a meeting.
+
+The capture session hands each committed window of one channel (16 kHz mono
+float32 with its absolute start time) to ``MeetingTranscriber.transcribe_window``
+(the ``MeetingWindowConsumer`` protocol). The window is decoded with
+``transcribe_chunk_detailed``, turned into absolute timed words, and its seam
+with the channel's previous window resolved by time. Words become final once
+no later window can overlap them, which is everything before the last
+``overlap_hold`` seconds of the newest window; ``flush`` (or ``close``) commits
+the remaining tails. Final words are grouped into provisional turns whose
+speaker is the channel, appended to the encrypted store as one batch, and
+broadcast as a ``meeting.transcript`` event. These words are both the live view
+and the meeting's final words; the speaker pass re-attributes them later.
+
+DO NOT LOG transcript text, word timings or per-meeting counts that describe
+content. Failures are logged by exception class only.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import threading
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+import numpy as np
+
+from ..chunking import CHUNK_OVERLAP_SECONDS
+from ..stt_contracts import DetailedTranscriptionResult
+from ..stt_factory import make_stt_manager
+from .alignment import (
+    DecodedWindow,
+    merge_window_words,
+    provisional_turns_by_channel,
+    timed_words_from_result,
+)
+from .model import COMPUTER, MIC, MeetingPayload, TimedWord, Turn
+
+if TYPE_CHECKING:
+    from ..config_manager import ConfigManager, WhisperstreamConfig
+
+MEETING_TRANSCRIPT_EVENT = "meeting.transcript"
+SAMPLE_RATE = 16_000
+CHANNELS = (MIC, COMPUTER)
+# One retry absorbs a supervised worker recovery; a second failure skips the
+# window so a meeting never stops on one bad decode.
+DECODE_ATTEMPTS = 2
+
+# Adjacent seam copies of one word can touch without overlapping (40 ms
+# apart on real Parakeet output); they still count as the same word.
+SEAM_REPEAT_TOLERANCE_S = 0.25
+
+# Gap recovery. Parakeet TDT can skip a whole sentence inside a long window
+# (a 20 s window of a three-voice clip lost "Then let's plan to ship on
+# Thursday afternoon." while shorter windows over the same audio kept it).
+# A stretch of a window with no words that still carries speech energy is
+# decoded again on its own and its words fill the gap.
+RECOVERY_MIN_GAP_S = 1.5
+RECOVERY_PAD_S = 0.3
+RECOVERY_MIN_VOICED_S = 0.5
+_FRAME_S = 0.02
+# A frame is voiced above this RMS, or above a share of the window's loud
+# frames when that is higher, so steady room noise does not count as speech.
+_VOICED_FLOOR_RMS = 0.005
+_VOICED_SHARE_OF_LOUD = 0.1
+
+
+@runtime_checkable
+class MeetingWindowConsumer(Protocol):
+    """Consumer side of committed capture windows (Task 2.2 produces them)."""
+
+    def transcribe_window(
+        self, audio: np.ndarray, *, channel: str, start: float
+    ) -> tuple[Turn, ...]:
+        """Transcribe one 16 kHz mono float32 window of ``channel``.
+
+        ``start`` is the window's absolute time in seconds from the start of
+        the meeting. Windows of one channel arrive in increasing start order
+        and overlap by at most the consumer's hold. Returns the provisional
+        turns committed by this call.
+        """
+        ...
+
+    def flush(self) -> tuple[Turn, ...]:
+        """Commit every held tail once no further windows will arrive."""
+        ...
+
+
+class MeetingSttEngine(Protocol):
+    """The slice of ``SupervisedSttManager`` a meeting uses."""
+
+    def transcribe_chunk_detailed(
+        self, audio: np.ndarray, *, sample_rate: int = 16_000
+    ) -> DetailedTranscriptionResult: ...
+
+    def shutdown(self) -> None: ...
+
+
+class MeetingTurnStore(Protocol):
+    def append_meeting_turns(self, meeting_id: str, turns: list[Any]) -> int: ...
+
+
+Broadcast = Callable[[dict[str, Any]], None]
+
+
+def make_meeting_stt_engine(
+    config: "WhisperstreamConfig",
+    *,
+    logger: logging.Logger,
+    config_manager: "ConfigManager",
+) -> MeetingSttEngine:
+    """Build a second STT manager dedicated to one meeting.
+
+    Uses the same backend selection as dictation but a new manager instance,
+    hence its own worker child and lock. Loads the model eagerly, so call it
+    off the event loop. The caller closes it via ``MeetingTranscriber.close``.
+    """
+    return make_stt_manager(config, logger=logger, config_manager=config_manager)
+
+
+def _turn_dicts(turns: tuple[Turn, ...]) -> list[dict[str, Any]]:
+    # ============================================================================
+    # TRANSCRIPT DATA - DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # ============================================================================
+    return MeetingPayload(turns=turns).to_dict()["turns"]
+
+
+def _norm(text: str) -> str:
+    # ============================================================================
+    # TRANSCRIPT DATA - DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # ============================================================================
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _drop_seam_repeats(words: list[TimedWord], earlier: DecodedWindow) -> list[TimedWord]:
+    """Drop a later window's copy of a word the earlier window already heard.
+
+    Two windows can time one seam word a few hundred milliseconds apart, so
+    their midpoints straddle the nearest-centre cut and both survive
+    ``merge_window_words``. When adjacent words from different windows overlap
+    in time, or come within ``SEAM_REPEAT_TOLERANCE_S`` of it, and match
+    ignoring case and punctuation, keep the earlier window's copy, which was
+    decoded with the preceding context.
+    """
+    # ============================================================================
+    # TRANSCRIPT DATA - DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # ============================================================================
+    from_earlier = {id(word) for word in earlier.words}
+    kept: list[TimedWord] = []
+    for word in words:
+        if kept:
+            last = kept[-1]
+            if (
+                (id(last) in from_earlier) != (id(word) in from_earlier)
+                and word.start < last.end + SEAM_REPEAT_TOLERANCE_S
+                and last.start < word.end + SEAM_REPEAT_TOLERANCE_S
+                and _norm(word.text) == _norm(last.text)
+            ):
+                if id(word) in from_earlier:
+                    kept[-1] = word
+                continue
+        kept.append(word)
+    return kept
+
+
+def _wordless_spans(
+    words: tuple[TimedWord, ...], start: float, end: float
+) -> list[tuple[float, float]]:
+    """Stretches of ``start..end`` at least ``RECOVERY_MIN_GAP_S`` long with no word."""
+    spans: list[tuple[float, float]] = []
+    cursor = start
+    for word in sorted(words, key=lambda w: (w.start, w.end)):
+        if word.start - cursor >= RECOVERY_MIN_GAP_S:
+            spans.append((cursor, word.start))
+        cursor = max(cursor, word.end)
+    if end - cursor >= RECOVERY_MIN_GAP_S:
+        spans.append((cursor, end))
+    return spans
+
+
+def _voiced_frames(waveform: np.ndarray) -> np.ndarray:
+    """Boolean per ``_FRAME_S`` frame: loud enough to be speech."""
+    frame = int(_FRAME_S * SAMPLE_RATE)
+    count = waveform.size // frame
+    if count == 0:
+        return np.zeros(0, dtype=bool)
+    frames = waveform[: count * frame].reshape(count, frame).astype(np.float64)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    threshold = max(_VOICED_FLOOR_RMS, _VOICED_SHARE_OF_LOUD * float(np.percentile(rms, 95)))
+    return rms > threshold
+
+
+class _ChannelState:
+    __slots__ = ("previous", "committed_until", "last_start")
+
+    def __init__(self) -> None:
+        self.previous: DecodedWindow | None = None
+        # Words whose midpoint is before this time are already committed.
+        self.committed_until = float("-inf")
+        self.last_start: float | None = None
+
+
+class MeetingTranscriber:
+    """Decodes committed meeting windows into a stored, broadcast live transcript."""
+
+    def __init__(
+        self,
+        *,
+        engine: MeetingSttEngine,
+        store: MeetingTurnStore,
+        meeting_id: str,
+        broadcast: Broadcast | None,
+        logger: logging.Logger,
+        overlap_hold: float = CHUNK_OVERLAP_SECONDS,
+    ) -> None:
+        if overlap_hold < 0:
+            raise ValueError("overlap_hold must not be negative")
+        self._engine = engine
+        self._store = store
+        self._meeting_id = meeting_id
+        self._broadcast = broadcast
+        self._logger = logger
+        self._hold = float(overlap_hold)
+        self._channels = {channel: _ChannelState() for channel in CHANNELS}
+        self._words: list[TimedWord] = []
+        # Serializes seam state, store order and event order. The decode runs
+        # outside it; the engine serializes its own decodes.
+        self._commit_lock = threading.Lock()
+        self._closed = False
+        self.failed_windows = 0
+        self.store_failures = 0
+
+    # ------------------------------------------------------------ public API
+
+    def transcribe_window(
+        self, audio: np.ndarray, *, channel: str, start: float
+    ) -> tuple[Turn, ...]:
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        if channel not in self._channels:
+            raise ValueError("unknown meeting channel")
+        if not np.isfinite(start) or start < 0:
+            raise ValueError("window start must be a non-negative time")
+        waveform = np.asarray(audio, dtype=np.float32)
+        if waveform.ndim != 1:
+            raise ValueError("meeting windows must be mono")
+        with self._commit_lock:
+            if self._closed:
+                raise RuntimeError("meeting transcription is closed")
+            state = self._channels[channel]
+            if state.last_start is not None and start <= state.last_start:
+                raise ValueError("windows of a channel must arrive in start order")
+            state.last_start = float(start)
+
+        duration = waveform.size / SAMPLE_RATE
+        result = self._decode(waveform)
+        if result is None:
+            return ()
+        words = timed_words_from_result(
+            result, window_start=float(start), window_duration=duration, channel=channel
+        )
+        words = self._recover_gaps(waveform, words, start=float(start), channel=channel)
+        window = DecodedWindow(float(start), float(start) + duration, channel, words)
+
+        with self._commit_lock:
+            candidates = merge_window_words(
+                [state.previous, window] if state.previous is not None else [window]
+            )
+            if state.previous is not None:
+                candidates = _drop_seam_repeats(candidates, state.previous)
+            settle_before = window.end - self._hold
+            settled = [
+                word
+                for word in candidates
+                if state.committed_until <= word.midpoint < settle_before
+            ]
+            state.previous = window
+            state.committed_until = max(state.committed_until, settle_before)
+            return self._commit_locked(settled)
+
+    def flush(self) -> tuple[Turn, ...]:
+        """Commit every channel's held tail. Later windows remain allowed."""
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        with self._commit_lock:
+            tails: list[TimedWord] = []
+            for state in self._channels.values():
+                if state.previous is None:
+                    continue
+                tails.extend(
+                    word
+                    for word in state.previous.words
+                    if word.midpoint >= state.committed_until
+                )
+                state.committed_until = max(
+                    state.committed_until, math.nextafter(state.previous.end, math.inf)
+                )
+            return self._commit_locked(tails)
+
+    def words(self) -> list[TimedWord]:
+        """Every committed word of every channel, ordered by time."""
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        with self._commit_lock:
+            return sorted(self._words, key=lambda word: (word.start, word.end))
+
+    def close(self) -> None:
+        """Flush held tails, then shut the meeting's STT worker down. Idempotent."""
+        with self._commit_lock:
+            if self._closed:
+                return
+        self.flush()
+        with self._commit_lock:
+            if self._closed:
+                return
+            self._closed = True
+        try:
+            self._engine.shutdown()
+        except Exception as exc:  # noqa: BLE001 - closing must not raise
+            self._logger.warning(
+                "meeting stt shutdown failed reason=%s", type(exc).__name__
+            )
+
+    # ------------------------------------------------------------ internals
+
+    def _decode(self, waveform: np.ndarray) -> DetailedTranscriptionResult | None:
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        if waveform.size == 0:
+            return DetailedTranscriptionResult(text="")
+        for attempt in range(1, DECODE_ATTEMPTS + 1):
+            try:
+                return self._engine.transcribe_chunk_detailed(
+                    waveform, sample_rate=SAMPLE_RATE
+                )
+            except Exception as exc:  # noqa: BLE001 - a window never stops a meeting
+                self._logger.warning(
+                    "meeting window decode failed attempt=%d reason=%s",
+                    attempt,
+                    type(exc).__name__,
+                )
+        with self._commit_lock:
+            self.failed_windows += 1
+        return None
+
+    def _recover_gaps(
+        self, waveform: np.ndarray, words: tuple[TimedWord, ...], *, start: float, channel: str
+    ) -> tuple[TimedWord, ...]:
+        """Decode wordless stretches that carry speech again, on their own.
+
+        Only words whose midpoint falls inside the gap are added, so the
+        padding never duplicates a neighbouring word. A failed recovery
+        decode keeps the window's own words and does not count as a lost
+        window.
+        """
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        duration = waveform.size / SAMPLE_RATE
+        gaps = _wordless_spans(words, start, start + duration)
+        if not gaps:
+            return words
+        voiced = _voiced_frames(waveform)
+        recovered: list[TimedWord] = []
+        for gap_start, gap_end in gaps:
+            first = int((gap_start - start) / _FRAME_S)
+            last = int((gap_end - start) / _FRAME_S)
+            if voiced[first:last].sum() * _FRAME_S < RECOVERY_MIN_VOICED_S:
+                continue
+            seg_start = max(start, gap_start - RECOVERY_PAD_S)
+            seg_end = min(start + duration, gap_end + RECOVERY_PAD_S)
+            segment = waveform[int((seg_start - start) * SAMPLE_RATE):int((seg_end - start) * SAMPLE_RATE)]
+            try:
+                result = self._engine.transcribe_chunk_detailed(segment, sample_rate=SAMPLE_RATE)
+            except Exception as exc:  # noqa: BLE001 - the window's own words stand
+                self._logger.warning("meeting gap decode failed reason=%s", type(exc).__name__)
+                continue
+            found = timed_words_from_result(
+                result, window_start=seg_start, window_duration=segment.size / SAMPLE_RATE,
+                channel=channel,
+            )
+            recovered.extend(w for w in found if gap_start < w.midpoint < gap_end)
+        if not recovered:
+            return words
+        self._logger.info("meeting gap recovery result=recovered")
+        return tuple(sorted((*words, *recovered), key=lambda word: (word.start, word.end)))
+
+    def _commit_locked(self, words: list[TimedWord]) -> tuple[Turn, ...]:
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        if not words:
+            return ()
+        self._words.extend(words)
+        turns = provisional_turns_by_channel(words)
+        payload = _turn_dicts(turns)
+        try:
+            self._store.append_meeting_turns(self._meeting_id, payload)
+        except Exception as exc:  # noqa: BLE001 - live view continues; words stay in memory
+            self.store_failures += 1
+            self._logger.warning(
+                "meeting turns append failed reason=%s", type(exc).__name__
+            )
+        if self._broadcast is not None:
+            try:
+                self._broadcast(
+                    {
+                        "type": MEETING_TRANSCRIPT_EVENT,
+                        "meeting_id": self._meeting_id,
+                        "turns": payload,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - delivery is best effort
+                self._logger.debug(
+                    "meeting transcript broadcast failed reason=%s", type(exc).__name__
+                )
+        return turns
+
+
+__all__ = [
+    "MEETING_TRANSCRIPT_EVENT",
+    "MeetingSttEngine",
+    "MeetingTranscriber",
+    "MeetingTurnStore",
+    "MeetingWindowConsumer",
+    "make_meeting_stt_engine",
+]

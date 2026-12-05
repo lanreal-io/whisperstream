@@ -14,6 +14,7 @@ from platformdirs import user_data_dir
 
 from .config_normalization import normalize_offer_ids, normalize_saved_models, normalize_word_list
 from .config_profiles import (
+    meeting_profile as _meeting_profile,
     BUILTIN_PROFILE_IDS as _BUILTIN_PROFILE_IDS,
     PROFILE_ICON_KEYS as _PROFILE_ICON_KEYS,
     migrate_profiles,
@@ -257,6 +258,22 @@ def get_local_llm_dir() -> Path:
 CLAUDE_REPLY_HINT_RETIRE_AFTER = 3
 
 
+# Mirrors meetings.diarizer_registry.SELECTIONS (kept here so config never imports meetings).
+MEETING_DIARIZER_CHOICES: tuple[str, ...] = ("auto", "nemotron3")
+# Meeting notes model: "" follows the Enhancement selection; "local" drafts
+# with the Customizable model; a named cloud provider uses meeting_notes_model.
+MEETING_NOTES_CLOUD_PROVIDERS: tuple[str, ...] = ("gemini", "openai", "anthropic")
+MEETING_NOTES_PROVIDER_CHOICES: tuple[str, ...] = ("", "local", *MEETING_NOTES_CLOUD_PROVIDERS)
+
+
+def _meeting_notes_model_id_ok(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value.strip() == value
+        and not any(ord(char) < 32 for char in value)
+    )
+
 @dataclass(kw_only=True, slots=True)
 class WhisperstreamConfig:
     primary_shortcut: str = "right shift"
@@ -265,6 +282,8 @@ class WhisperstreamConfig:
     paste_last_shortcut: str = "ctrl+alt+v"
     paste_last_original_shortcut: str = ""
     claude_view_shortcut: str = "ctrl+alt+`"
+    # Optional tap shortcut that starts or ends a meeting. Unset by default.
+    meeting_shortcut: str = ""
     # Pauses or resumes Agents (the `agents_enabled` master switch) from any
     # app. Unbound by default (owner, 2026-11-12) so it cannot collide with an
     # editor shortcut.
@@ -427,6 +446,25 @@ class WhisperstreamConfig:
     # CLAUDE_REPLY_HINT_RETIRE_AFTER. The resting reply hints retire there.
     claude_reply_hint_dictated_replies: int = 0
     claude_permission_decisions_enabled: bool = False
+    # Meeting notes. Capture sources default on; computer audio degrades to
+    # microphone only when loopback is unavailable. keep_audio=False deletes a
+    # meeting's audio once processing finishes. The notes profile id names the
+    # enhancement profile that drafts notes (Phase 3). consent_shown records
+    # that the first-meeting consent reminder was shown.
+    meeting_capture_mic: bool = True
+    meeting_capture_computer: bool = True
+    meeting_keep_audio: bool = True
+    meeting_auto_draft_notes: bool = False
+    meeting_notes_profile_id: str = "meeting"
+    # Notes model, separate from dictation. "" (the default) follows the
+    # Enhancement selection; "local" or a cloud provider plus model overrides it
+    # for notes only. Lockdown still forces local. Never seeded or migrated.
+    meeting_notes_provider: str = ""
+    meeting_notes_model: str = ""
+    # Speaker-pass engine: "auto" or "nemotron3". No UI; development override.
+    # Unknown values (including the removed "sherpa") normalize to "auto".
+    meeting_diarizer: str = "auto"
+    meeting_consent_shown: bool = False
     setup_completed: bool = False
     hotword_score: float = 1.5
     beam_width: int = 4
@@ -667,6 +705,8 @@ class WhisperstreamConfig:
             merged["paste_last_original_shortcut"] = str(merged["paste_last_original_shortcut"]).lower()
         if "claude_view_shortcut" in merged:
             merged["claude_view_shortcut"] = str(merged["claude_view_shortcut"]).lower()
+        if "meeting_shortcut" in merged:
+            merged["meeting_shortcut"] = str(merged["meeting_shortcut"] or "").lower()
         if "agents_toggle_shortcut" in merged:
             merged["agents_toggle_shortcut"] = str(merged["agents_toggle_shortcut"]).lower()
         # Kitten was the former voice engine. Preserve the stored TOML while
@@ -782,6 +822,34 @@ class WhisperstreamConfig:
         merged["claude_permission_decisions_enabled"] = _normalized_bool(
             "claude_permission_decisions_enabled", False
         )
+        for _meeting_key, _meeting_default in (
+            ("meeting_capture_mic", True),
+            ("meeting_capture_computer", True),
+            ("meeting_keep_audio", True),
+            ("meeting_auto_draft_notes", False),
+            ("meeting_consent_shown", False),
+        ):
+            merged[_meeting_key] = _normalized_bool(_meeting_key, _meeting_default)
+        if "meeting_diarizer" in merged:
+            _diarizer = str(merged["meeting_diarizer"] or "").strip().lower()
+            merged["meeting_diarizer"] = _diarizer if _diarizer in MEETING_DIARIZER_CHOICES else "auto"
+        _notes_profile = merged.get("meeting_notes_profile_id", "meeting")
+        merged["meeting_notes_profile_id"] = (
+            _notes_profile.strip()
+            if isinstance(_notes_profile, str) and 0 < len(_notes_profile.strip()) <= 128
+            else "meeting"
+        )
+        _notes_provider = merged.get("meeting_notes_provider", "")
+        _notes_provider = _notes_provider.strip().lower() if isinstance(_notes_provider, str) else ""
+        _notes_model = merged.get("meeting_notes_model", "")
+        _notes_model = _notes_model.strip() if isinstance(_notes_model, str) else ""
+        if _notes_provider not in MEETING_NOTES_PROVIDER_CHOICES or (
+            _notes_provider in MEETING_NOTES_CLOUD_PROVIDERS and not _meeting_notes_model_id_ok(_notes_model)
+        ):
+            # Unusable values fall back to following Enhancement.
+            _notes_provider = ""
+        merged["meeting_notes_provider"] = _notes_provider
+        merged["meeting_notes_model"] = _notes_model if _notes_provider in MEETING_NOTES_CLOUD_PROVIDERS else ""
 
         content = merged.get("agent_speech_content", "summary")
         merged["agent_speech_content"] = content if content in ("summary", "short", "full") else "summary"
@@ -1295,6 +1363,33 @@ class WhisperstreamConfig:
                 f"got {self.claude_permission_decisions_enabled!r}"
             )
 
+        for _meeting_key in (
+            "meeting_capture_mic",
+            "meeting_capture_computer",
+            "meeting_keep_audio",
+            "meeting_auto_draft_notes",
+            "meeting_consent_shown",
+        ):
+            if not isinstance(getattr(self, _meeting_key), bool):
+                raise ValueError(
+                    f"{_meeting_key} must be a boolean, "
+                    f"got {getattr(self, _meeting_key)!r}"
+                )
+        if (
+            not isinstance(self.meeting_notes_profile_id, str)
+            or not 0 < len(self.meeting_notes_profile_id.strip()) <= 128
+        ):
+            raise ValueError("meeting_notes_profile_id must be a non-empty string")
+        if self.meeting_notes_provider not in MEETING_NOTES_PROVIDER_CHOICES:
+            raise ValueError(f"meeting_notes_provider must be one of {MEETING_NOTES_PROVIDER_CHOICES}")
+        if self.meeting_notes_provider in MEETING_NOTES_CLOUD_PROVIDERS:
+            if not _meeting_notes_model_id_ok(self.meeting_notes_model):
+                raise ValueError("meeting_notes_model must name the cloud model for notes")
+        elif self.meeting_notes_model != "":
+            raise ValueError("meeting_notes_model is only set with a cloud meeting_notes_provider")
+        if self.meeting_diarizer not in MEETING_DIARIZER_CHOICES:
+            raise ValueError(f"meeting_diarizer must be one of {MEETING_DIARIZER_CHOICES}")
+
         view_shortcut = (self.claude_view_shortcut or "").strip().lower()
         if view_shortcut:
             reserved_view_conflicts = {
@@ -1321,6 +1416,37 @@ class WhisperstreamConfig:
                 )
                 self.claude_view_shortcut = ""
 
+        if not isinstance(self.meeting_shortcut, str):
+            raise ValueError(
+                f"meeting_shortcut must be a string, got {self.meeting_shortcut!r}"
+            )
+        meeting_shortcut = self.meeting_shortcut.strip().lower()
+        if meeting_shortcut:
+            reserved_meeting_conflicts = {
+                (self.primary_shortcut or "").strip().lower(),
+                (self.push_to_talk_shortcut or "").strip().lower(),
+                (self.toggle_shortcut or "").strip().lower(),
+                (self.paste_last_shortcut or "").strip().lower(),
+                (self.paste_last_original_shortcut or "").strip().lower(),
+                (self.claude_view_shortcut or "").strip().lower(),
+                "enter",
+                "esc",
+                "escape",
+            }
+            reserved_meeting_conflicts.update(
+                (shortcut or "").strip().lower()
+                for shortcut in self.profile_hotkeys.values()
+            )
+            reserved_meeting_conflicts.discard("")
+            if meeting_shortcut in reserved_meeting_conflicts:
+                _log_validation_warning(
+                    ValueError(
+                        "meeting_shortcut conflicts with another action; "
+                        "clearing the meeting shortcut"
+                    )
+                )
+                self.meeting_shortcut = ""
+
         agents_toggle = (self.agents_toggle_shortcut or "").strip().lower()
         if agents_toggle:
             reserved_toggle_conflicts = {
@@ -1330,6 +1456,8 @@ class WhisperstreamConfig:
                 (self.paste_last_shortcut or "").strip().lower(),
                 (self.paste_last_original_shortcut or "").strip().lower(),
                 (self.claude_view_shortcut or "").strip().lower(),
+                # The meeting shortcut was validated above; one key never does both.
+                (self.meeting_shortcut or "").strip().lower(),
                 "enter",
                 "esc",
                 "escape",
@@ -1544,6 +1672,7 @@ class WhisperstreamConfig:
                 self.primary_shortcut, self.push_to_talk_shortcut, self.toggle_shortcut,
                 self.paste_last_shortcut,
                 self.paste_last_original_shortcut, self.claude_view_shortcut,
+                self.meeting_shortcut,
                 self.agents_toggle_shortcut,
             ),
         )
@@ -1600,6 +1729,7 @@ def _new_install_config() -> WhisperstreamConfig:
         {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},
         {"id": "code", "name": "Code", "prompt": CODE_PROMPT},
         {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT},
+        _meeting_profile(),
     ]
     config.default_profile_id = "chat"
     config.power_mode_map = dict(_DEFAULT_POWER_MODE_MAP)

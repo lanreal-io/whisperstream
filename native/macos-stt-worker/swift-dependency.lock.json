@@ -3,6 +3,6 @@
   "resolution_source": "owned Package.swift and Package.resolved exact-revision dependency",
   "package": "FluidAudio",
   "url": "https://github.com/FluidInference/FluidAudio.git",
-  "version": "0.14.8",
-  "revision": "56607d90b97de7d95a731200563bf49aa5beef20"
+  "version": "0.18.3",
+  "revision": "c8b41f98eae668794dd0083bbe028fe7e6585051"
 }

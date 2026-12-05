@@ -19,6 +19,8 @@ import { Controls } from "./pages/Controls";
 import { Agents } from "./pages/Agents";
 import { Dictionary } from "./pages/Dictionary";
 import { Transcripts } from "./pages/Transcripts";
+import { Meetings } from "./pages/Meetings";
+import { useMeetingState } from "./pages/meetings/useMeetingState";
 import { Enhancement } from "./pages/Enhancement";
 import { About } from "./pages/About";
 import { officialUpdater } from "./lib/officialUpdater";
@@ -79,6 +81,7 @@ import { getConfig, getDailyUseCapabilities, getAdvancedCapabilities, saveConfig
 import { getEnhancementModels, type EnhancementModel } from "./lib/api/enhancement";
 import { startDownload, cancelDownload, getSttStatus } from "./lib/api/models";
 import { getHealth } from "./lib/api/system";
+import { listMeetings } from "./lib/api/meetings";
 import { getBYOKConsent, recordBYOKConsent, getEulaStatus, resolveEulaRequirementState, type EulaStatus, type EulaEmitPayload } from "./lib/api/consent";
 import { acknowledgeLockdown } from "./lib/api/lockdown";
 import { getDevEnabled, getExperimentalEnabled } from "./lib/api/development";
@@ -405,7 +408,36 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     !lockStatus.enabled && lockStatus.historyDisabled !== true,
   );
   const [recoverySetupRequest, setRecoverySetupRequest] = useState(0);
+  // Where to go back to once the required recovery setup finishes (Meetings
+  // opens it on Transcripts); null stays on Transcripts.
+  const [recoverySetupReturn, setRecoverySetupReturn] = useState<TabId | null>(null);
   const [tab, setTab] = useState<TabId>("home");
+  // Meetings tab: shown only when the backend reports meeting capture is
+  // available on this platform (Mac hides it until its adapter lands).
+  const meetingState = useMeetingState(subscribe, connected);
+  const meetingsAvailable = meetingState.state?.available === true;
+  useEffect(() => {
+    if (tab === "meetings" && meetingState.state && !meetingsAvailable) setTab("home");
+  }, [tab, meetingState.state, meetingsAvailable]);
+  // Whether the user has any meeting, for the Meetings spotlight's relevance.
+  // Unknown (undefined) keeps the offer hidden. Content-free: only the count.
+  const [hasMeetings, setHasMeetings] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (!meetingsAvailable) return;
+    let cancelled = false;
+    listMeetings({ limit: 1 })
+      .then((res) => {
+        if (!cancelled) setHasMeetings((prev) => prev === true || res.items.length > 0);
+      })
+      .catch(() => undefined);
+    const off = subscribe((event) => {
+      if (event.type === "meetings.changed" && event.meeting_id) setHasMeetings(true);
+    });
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [meetingsAvailable, subscribe]);
   // Set when the backend flagged a launch-time GPU re-check; routes to the
   // Enhancement tab and tells it to auto-open the benchmark on startup.
   // Bumped by Transcripts when the user tries to save transcripts under a
@@ -1940,6 +1972,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             subscribe={subscribe}
             connected={connected}
             onShowStatus={showStatus}
+            meetingsAvailable={meetingsAvailable}
           />
         );
       case "agents":
@@ -1969,9 +2002,37 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             capabilities={dailyCapabilities}
             recovery={historyRecovery}
             recoverySetupRequest={recoverySetupRequest}
+            onRecoverySetupClosed={(completed) => {
+              const back = recoverySetupReturn;
+              setRecoverySetupReturn(null);
+              if (completed && back) setTab(back);
+            }}
             onRequestLockdownSetup={() => {
               setTab("home");
               setLockdownSetupRequest((n) => n + 1);
+            }}
+          />
+        );
+      case "meetings":
+        if (!meetingsAvailable) return null;
+        return (
+          <Meetings
+            config={config}
+            onConfigChange={patchConfig}
+            onCommitConfig={commitAgentConfig}
+            subscribe={subscribe}
+            send={send}
+            connected={connected}
+            meeting={meetingState}
+            lockStatus={lockStatus}
+            capabilities={dailyCapabilities}
+            recovery={historyRecovery}
+            onNavigate={(t) => setTab(t)}
+            advancedCapabilities={advancedCapabilities}
+            onOpenRecoverySetup={() => {
+              setRecoverySetupReturn("meetings");
+              setTab("transcripts");
+              setRecoverySetupRequest((n) => n + 1);
             }}
           />
         );
@@ -2018,6 +2079,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       setGeminiFlashSwitch((n) => n + 1);
     },
     openHistoryRecoverySetup: () => {
+      setRecoverySetupReturn(null);
       setTab("transcripts");
       setRecoverySetupRequest((n) => n + 1);
     },
@@ -2063,6 +2125,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
           status={status}
           devEnabled={devTabVisible}
           attention={historyNeedsRecoverySetup ? { transcripts: "Recovery setup needed" } : undefined}
+          hiddenTabs={meetingsAvailable ? undefined : ["meetings"]}
+          recordingTab={meetingState.state?.phase === "recording" ? "meetings" : null}
         />
 
         <main
@@ -2249,6 +2313,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         gatesClear={launchGates.spotlight}
         historyRecoveryNeedsSetup={historyNeedsRecoverySetup}
         platform={historyPlatform(dailyCapabilities?.platform)}
+        meetingsAvailable={meetingsAvailable}
+        hasMeetings={hasMeetings}
       />
 
       {/* Language picker popup, owned here so it escapes the <main>

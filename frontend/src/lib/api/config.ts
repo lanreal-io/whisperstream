@@ -10,8 +10,24 @@ export interface AppConfig {
   paste_last_shortcut: string;
   paste_last_original_shortcut: string;
   claude_view_shortcut?: string;
+  /** Optional tap shortcut that starts or ends a meeting. Empty means unset. */
+  meeting_shortcut?: string;
   /** Pauses or resumes Agents from any app. Empty means unbound (the default). */
   agents_toggle_shortcut?: string;
+  /** Meeting capture and notes settings (Meeting settings and the Start
+   *  meeting dialog). Every new meeting reads them when it starts. */
+  meeting_capture_mic?: boolean;
+  meeting_capture_computer?: boolean;
+  meeting_keep_audio?: boolean;
+  meeting_auto_draft_notes?: boolean;
+  meeting_notes_profile_id?: string;
+  /** Notes model, separate from dictation: "" follows Enhancement, "local"
+   *  drafts with the Customizable model, or a cloud provider id with
+   *  `meeting_notes_model`. Lockdown still drafts locally. */
+  meeting_notes_provider?: string;
+  meeting_notes_model?: string;
+  /** True once the first-meeting consent reminder was shown. */
+  meeting_consent_shown?: boolean;
   /** `"automatic"` follows Whisperstream's recommended speech model for
    *  `language`; `"manual"` pins the exact artifact encoded by `stt_backend` +
    *  `parakeet_model` for as long as it supports the selected language. The

@@ -388,6 +388,8 @@ def install_middleware(
             quiet_success = (method, path) in {
                 ("GET", "/api/agent-hook/verify"),
                 ("POST", "/api/agent-transport/claude"),
+                # The Windows tray polls meeting state to label its menu item.
+                ("GET", "/api/meetings/state"),
             }
             if not quiet_success:
                 _middleware_logger.info(

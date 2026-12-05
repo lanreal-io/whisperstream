@@ -59,7 +59,8 @@ def test_luna_none_and_mandatory_models_never_claim_off():
     assert thinking_options(cfg) == {"reasoning_effort": "low"}
 
 
-@pytest.mark.parametrize("model,minimum", [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.7-flash", "low")])
+@pytest.mark.parametrize("model,minimum", [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.7-flash", "low"),
+                                           ("gemini-3.8-flash", "low"), ("gemini-4-hydrogen", "low")])
 def test_curated_gemini_uses_verified_minimum_without_claiming_off(model, minimum):
     cfg = config("gemini", enhancement_gemini_model=model)
     assert resolve_thinking(cfg)["kind"] == "mandatory"

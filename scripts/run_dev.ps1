@@ -152,6 +152,25 @@ if (-not $NoTauri -and -not $BackendOnly) {
             [Environment]::CurrentDirectory = (Get-Location).Path
         }
     }
+
+    # The NeMo-Speech runtime (meeting speaker labels) is listed as Windows bundle
+    # resources, which cargo build requires to exist. Same idempotent fetcher pattern.
+    $nemoSpeech = Join-Path $root "src-tauri\binaries\nemo-speech\nemo-speech.exe"
+    if (-not (Test-Path $nemoSpeech)) {
+        Write-Host "src-tauri/binaries/nemo-speech missing - fetching NeMo-Speech.cpp (one-time setup)..."
+        Push-Location $root
+        [Environment]::CurrentDirectory = (Get-Location).Path
+        try {
+            uv run python scripts/fetch_nemo_speech.py
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "fetch_nemo_speech.py failed with exit code $LASTEXITCODE"
+                exit 1
+            }
+        } finally {
+            Pop-Location
+            [Environment]::CurrentDirectory = (Get-Location).Path
+        }
+    }
 }
 
 if (-not $BackendOnly) {

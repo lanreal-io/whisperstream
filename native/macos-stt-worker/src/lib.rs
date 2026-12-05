@@ -3,6 +3,8 @@ use std::fmt;
 pub mod protocol;
 pub mod bridge;
 pub mod worker;
+pub mod system_audio;
+pub mod diarize;
 
 pub const REQUIRED_SAMPLE_RATE: u32 = 16_000;
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any, TypedDict
 
-from .enhancement_prompts import CHAT_PROMPT, CODE_PROMPT, EMAIL_PROMPT
+from .enhancement_prompts import CHAT_PROMPT, CODE_PROMPT, EMAIL_PROMPT, MEETING_NOTES_PROMPT
 
 PROFILE_ICON_KEYS: frozenset[str] = frozenset(
     {
@@ -30,6 +30,12 @@ PROFILE_ICON_KEYS: frozenset[str] = frozenset(
     }
 )
 BUILTIN_PROFILE_IDS: frozenset[str] = frozenset({"chat", "code", "email"})
+MEETING_PROFILE_ID = "meeting"
+
+
+def meeting_profile() -> dict[str, str]:
+    """The bundled Meeting notes profile row, seeded only when its id is absent."""
+    return {"id": MEETING_PROFILE_ID, "name": "Meeting notes", "prompt": MEETING_NOTES_PROMPT}
 
 
 class RoutingFields(TypedDict):
@@ -111,6 +117,7 @@ def migrate_profiles(data: Mapping[str, Any]) -> dict[str, Any]:
             {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},
             {"id": "code", "name": "Code", "prompt": CODE_PROMPT},
             {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT},
+            meeting_profile(),
         ]
         mode = str(merged.get("enhancement_mode", "default")).lower()
         if mode == "custom":
@@ -143,6 +150,13 @@ def migrate_profiles(data: Mapping[str, Any]) -> dict[str, Any]:
             profiles_list.append(
                 {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT}
             )
+        # Meeting notes backfills the same way: only when no row has its id, so
+        # a user's own "meeting" profile is never replaced. Profiles carry no
+        # provider or model, so seeding never touches the stored selection.
+        if isinstance(profiles_list, list) and not any(
+            isinstance(p, dict) and p.get("id") == MEETING_PROFILE_ID for p in profiles_list
+        ):
+            profiles_list.append(meeting_profile())
 
     # Transfer the retired global signature only when Email lacks one. This
     # follows seeding/backfill and never replaces a saved per-profile signature.

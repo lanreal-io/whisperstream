@@ -22,6 +22,10 @@ export function extractPath(url: string): string {
 export function safeApiPath(path: string): string {
   const match = path.match(/^\/api\/transcripts\/[^/]+(\/audio)?$/);
   if (match) return `/api/transcripts/{record_id}${match[1] ?? ""}`;
+  const meeting = path.match(/^\/api\/meetings\/([^/]+)(\/.*)?$/);
+  if (meeting && !["state", "start", "end", "notes-consent", "notes-profiles"].includes(meeting[1])) {
+    return `/api/meetings/{meeting_id}${meeting[2] ?? ""}`;
+  }
   if (/^\/api\/dev\/transcripts\/[^/]+\/enhance$/.test(path)) {
     return "/api/dev/transcripts/{record_id}/enhance";
   }
