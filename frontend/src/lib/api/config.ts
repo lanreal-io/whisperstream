@@ -248,9 +248,9 @@ export interface AppConfig {
   /** When true (default), long transcripts are cleaned in chunks so text
    *  appears progressively instead of after one blocking call. Advanced toggle. */
   enhancement_chunked_cleanup?: boolean;
-  /** Word target and chunking activation threshold. Defaults to 120. */
+  /** Word target and chunking activation threshold. Defaults to 300. */
   enhancement_words_per_chunk?: number;
-  /** When true, the first cleanup chunk targets at most 60 words. Defaults to true. */
+  /** When true, the first cleanup chunk targets at most 60 words. Defaults to false. */
   enhancement_limit_first_chunk?: boolean;
   /** Master save switch for the Transcripts history. When false, completed
    *  dictations and imports are not persisted. Defaults to false on Mac, true on Windows. */

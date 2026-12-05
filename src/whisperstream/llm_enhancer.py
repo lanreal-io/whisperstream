@@ -1167,7 +1167,7 @@ class LLMEnhancer:
         # drifts. Cloud providers keep their own per-provider defaults; the
         # iter 4 cloud benchmarks were taken at those defaults, so changing
         # them now would invalidate the unified-prompt decision.
-        payload.update(request_policy.generation_options())
+        payload.update(request_policy.generation_options(input_words=len(text.split())))
         from .enhancement_thinking import thinking_options
         payload.update(thinking_options(cfg))
 

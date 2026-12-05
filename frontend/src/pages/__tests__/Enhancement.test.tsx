@@ -2692,7 +2692,10 @@ describe("Enhancement advanced timeout and chunk controls", () => {
     });
     const words = screen.getByRole("spinbutton", { name: "Words per chunk" });
     expect(timeout).toHaveValue(5);
-    expect(words).toHaveValue(120);
+    expect(words).toHaveValue(300);
+    expect(
+      screen.getByRole("switch", { name: "Limit first chunk to 60 words" }),
+    ).toHaveAttribute("aria-checked", "false");
     expect(timeout).toHaveAttribute("aria-describedby", "enhancement-timeout-help");
     expect(words).toHaveAttribute(
       "aria-describedby",
@@ -2704,7 +2707,7 @@ describe("Enhancement advanced timeout and chunk controls", () => {
     renderEnhancement({
       enhancement_chunked_cleanup: false,
       enhancement_words_per_chunk: 240,
-      enhancement_limit_first_chunk: false,
+      enhancement_limit_first_chunk: true,
     });
     fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
@@ -2715,7 +2718,7 @@ describe("Enhancement advanced timeout and chunk controls", () => {
     ).toBeDisabled();
     expect(
       screen.getByRole("switch", { name: "Limit first chunk to 60 words" }),
-    ).toHaveAttribute("aria-checked", "false");
+    ).toHaveAttribute("aria-checked", "true");
   });
 
   it("emits focused config patches for all four controls", () => {
@@ -2745,7 +2748,7 @@ describe("Enhancement advanced timeout and chunk controls", () => {
       enhancement_chunked_cleanup: false,
     });
     expect(onConfigChange).toHaveBeenCalledWith({
-      enhancement_limit_first_chunk: false,
+      enhancement_limit_first_chunk: true,
     });
   });
 });

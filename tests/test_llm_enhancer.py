@@ -2652,3 +2652,39 @@ def synthetic_prompt_catalog(monkeypatch):
     from tests.legacy_model_fixtures import SYNTHETIC_PROMPT_MODELS
     monkeypatch.setattr(enhancement_models, "LOCAL_BUNDLED_MODELS",
         enhancement_models.LOCAL_BUNDLED_MODELS + SYNTHETIC_PROMPT_MODELS)
+
+
+def test_local_output_budget_scales_with_request_words():
+    """The 512 cap was sized for 120-word requests; 300-word chunks need more."""
+    from whisperstream.enhancement_prompts import local_output_token_budget
+
+    assert local_output_token_budget(0) == 512
+    assert local_output_token_budget(192) == 512
+    assert local_output_token_budget(300) == 728
+    # A 300-word target plus a folded tail of up to 99 words.
+    assert local_output_token_budget(399) == 926
+    assert local_output_token_budget(5000) == 2048
+
+
+def test_local_provider_sends_scaled_max_tokens_for_300_word_chunk():
+    from whisperstream.llm_enhancer import LLMEnhancer
+
+    supervisor = _make_mock_supervisor()
+    config = make_config(
+        enhancement_enabled=True,
+        enhancement_provider="local",
+        enhancement_local_model="gemma4-e2b-instruct",
+        enhancement_mode="chat",
+    )
+    enhancer = LLMEnhancer(config, llama_server=supervisor)
+    text = " ".join(f"word{i}" for i in range(300))
+    posted_bodies = []
+
+    async def capture_post(url, *args, **kwargs):
+        posted_bodies.append(kwargs.get("json", {}))
+        return _make_openai_compat_response(text)
+
+    with patch.object(enhancer._get_client(), "post", side_effect=capture_post):
+        asyncio.run(enhancer.enhance_chunk(text))
+
+    assert posted_bodies[0]["max_tokens"] == 728

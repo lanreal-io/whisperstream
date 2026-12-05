@@ -765,8 +765,30 @@ def format_registered_user_content(
     return format_user_content(text, serving_contract)
 
 
-def local_generation_options(prompt_key: str) -> dict[str, int | float]:
+# Local output cap. 512 tokens covered the old 120-word chunk threshold; the
+# 300-word plan (plus a folded tail of up to 99 words) needs more. Two tokens
+# per input word plus 128 approximates the private evaluation's
+# 1.25 x input tokens + 128 without tokenizing; the ceiling leaves room for the
+# system prompt and input inside llama-server's 4096-token context. The cap only
+# stops runaway or truncated output, so raising it cannot change output that
+# already finished under 512.
+LOCAL_MIN_OUTPUT_TOKENS = 512
+LOCAL_MAX_OUTPUT_TOKENS = 2048
+
+
+def local_output_token_budget(input_words: int) -> int:
+    """Return the local max_tokens for a request of *input_words* words."""
+    return min(
+        LOCAL_MAX_OUTPUT_TOKENS,
+        max(LOCAL_MIN_OUTPUT_TOKENS, 2 * max(0, int(input_words)) + 128),
+    )
+
+
+def local_generation_options(
+    prompt_key: str, *, input_words: int = 0,
+) -> dict[str, int | float]:
     """Return deterministic request settings for one registry prompt family."""
+    max_tokens = local_output_token_budget(input_words)
     if prompt_key in STREAM_MINI_PROMPT_KEYS:
         # Exact evaluated Mini decoding: greedy, neutral repeat penalty.
         return {
@@ -774,13 +796,13 @@ def local_generation_options(prompt_key: str) -> dict[str, int | float]:
             "top_k": 1,
             "top_p": 1.0,
             "repeat_penalty": 1.0,
-            "max_tokens": 512,
+            "max_tokens": max_tokens,
         }
     return {
         "temperature": 1.0,
         "top_p": 0.95,
         "top_k": 64,
-        "max_tokens": 512,
+        "max_tokens": max_tokens,
     }
 
 

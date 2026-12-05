@@ -107,6 +107,10 @@ _API_KEY_FIELDS = (
 # as API-key material. Opaque provider references stay backend-side.
 PROTECTED_API_KEY_MARKER = "protected:v1"
 
+# Current chunk-plan defaults generation; see WhisperstreamConfig and
+# _migrate_chunk_plan.
+CHUNK_PLAN_VERSION = 2
+
 # Bundled default power-mode map. Keys are lowercased process names; values are
 # bundled profile ids ("chat" / "code") that load()'s no-file branch seeds via
 # enhancement_prompts.CHAT_PROMPT / CODE_PROMPT. Seeded in two places:
@@ -600,11 +604,17 @@ class WhisperstreamConfig:
     # User-facing toggle under Advanced; client-writable (not server-authoritative).
     enhancement_chunked_cleanup: bool = True
     # Transcripts above this word count enter progressive cleanup. Sentence
-    # alignment means planned chunks can vary around the target.
-    enhancement_words_per_chunk: int = 120
+    # alignment means planned chunks can vary around the target. Must match
+    # cleanup_chunker.PRODUCTION_TARGET_WORDS (pinned by tests).
+    enhancement_words_per_chunk: int = 300
     # Cap only the first target at 60 words for a faster first cleaned paste.
-    # When false, the first target matches enhancement_words_per_chunk.
-    enhancement_limit_first_chunk: bool = True
+    # When false (default), the first target matches enhancement_words_per_chunk.
+    enhancement_limit_first_chunk: bool = False
+    # Chunk-plan defaults generation. Version 2 (300 words, full first chunk)
+    # replaced version 1 (120 words, 60-word first chunk). ConfigManager.load
+    # moves a version-1 file still on the old default pair once; any other
+    # stored values are kept. Never migrated from client payloads.
+    enhancement_chunk_plan_version: int = CHUNK_PLAN_VERSION
     # (email_signature is no longer a global field. The default email sign-off is
     # now a PER-PROFILE field -- profile["signature"] -- applied by main.py's
     # _apply_email_signature for whichever profile ran the cleanup. from_dict
@@ -1590,6 +1600,15 @@ class WhisperstreamConfig:
                 "enhancement_limit_first_chunk must be a boolean, "
                 f"got {self.enhancement_limit_first_chunk!r}"
             )
+        if (
+            not isinstance(self.enhancement_chunk_plan_version, int)
+            or isinstance(self.enhancement_chunk_plan_version, bool)
+            or self.enhancement_chunk_plan_version < 0
+        ):
+            raise ValueError(
+                "enhancement_chunk_plan_version must be a non-negative integer, "
+                f"got {self.enhancement_chunk_plan_version!r}"
+            )
 
         if self.lockdown_idle_lock_seconds < 0:
             raise ValueError(
@@ -1718,6 +1737,33 @@ def _config_diff_keys(
     old_dict = asdict(old)
     new_dict = asdict(new)
     return sorted(k for k in old_dict if old_dict[k] != new_dict.get(k))
+
+
+def _migrate_chunk_plan(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Move a stored file still on the version-1 default chunk plan, once.
+
+    Every 2.0.x config.toml stores the shipped 120-word plan with the 60-word
+    first chunk. Only that exact untouched pair moves to the current production
+    plan; customized values are kept. The marker is stamped either way so a
+    later deliberate choice of the old plan is never rewritten. Runs only on
+    the disk load path: client saves decode full payloads through from_dict.
+    """
+    version = data.get("enhancement_chunk_plan_version", 1)
+    if isinstance(version, int) and not isinstance(version, bool) and version >= CHUNK_PLAN_VERSION:
+        return data
+    from .cleanup_chunker import PRODUCTION_LIMIT_FIRST_CHUNK, PRODUCTION_TARGET_WORDS
+
+    migrated = dict(data)
+    words = migrated.get("enhancement_words_per_chunk", 120)
+    limit_first = migrated.get("enhancement_limit_first_chunk", True)
+    if (
+        type(words) is int and words == 120
+        and limit_first is True
+    ):
+        migrated["enhancement_words_per_chunk"] = PRODUCTION_TARGET_WORDS
+        migrated["enhancement_limit_first_chunk"] = PRODUCTION_LIMIT_FIRST_CHUNK
+    migrated["enhancement_chunk_plan_version"] = CHUNK_PLAN_VERSION
+    return migrated
 
 
 def _new_install_config() -> WhisperstreamConfig:
@@ -2050,7 +2096,10 @@ class ConfigManager:
             config = (
                 _new_install_config()
                 if use_fresh_config
-                else WhisperstreamConfig.from_dict(data or {}, protected_secret_store=self._protected_secret_store)
+                else WhisperstreamConfig.from_dict(
+                    _migrate_chunk_plan(data or {}),
+                    protected_secret_store=self._protected_secret_store,
+                )
             )
         except Exception:
             if not (managed_lockdown or managed_history_disabled):

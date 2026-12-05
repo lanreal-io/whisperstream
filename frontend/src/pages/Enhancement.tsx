@@ -2152,7 +2152,7 @@ export function Enhancement({
                       min={20}
                       max={500}
                       step={1}
-                      value={config.enhancement_words_per_chunk ?? 120}
+                      value={config.enhancement_words_per_chunk ?? 300}
                       aria-label="Words per chunk"
                       aria-describedby="enhancement-words-per-chunk-help"
                       disabled={!(config.enhancement_chunked_cleanup ?? true)}
@@ -2178,7 +2178,7 @@ export function Enhancement({
                     disabled={!(config.enhancement_chunked_cleanup ?? true)}
                   >
                     <Toggle
-                      checked={config.enhancement_limit_first_chunk ?? true}
+                      checked={config.enhancement_limit_first_chunk ?? false}
                       onChange={(next) => onConfigChange({ enhancement_limit_first_chunk: next })}
                       disabled={!(config.enhancement_chunked_cleanup ?? true)}
                       ariaLabel="Limit first chunk to 60 words"

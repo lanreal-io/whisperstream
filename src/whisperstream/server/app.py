@@ -5526,8 +5526,14 @@ class WhisperstreamServer:
                     log_access("get", id, enabled=self._diagnostics_locked())
                     self._lockdown_state.note_activity()
 
+                    from ..cleanup_chunker import (
+                        PRODUCTION_LIMIT_FIRST_CHUNK,
+                        PRODUCTION_TARGET_WORDS,
+                    )
+
                     target_words = int(
-                        getattr(cfg, "enhancement_words_per_chunk", 120) or 120
+                        getattr(cfg, "enhancement_words_per_chunk", PRODUCTION_TARGET_WORDS)
+                        or PRODUCTION_TARGET_WORDS
                     )
                     mode = (
                         "batched"
@@ -5547,7 +5553,11 @@ class WhisperstreamServer:
                         profile_id=profile_id,
                         target_words=target_words,
                         limit_first_chunk=bool(
-                            getattr(cfg, "enhancement_limit_first_chunk", True)
+                            getattr(
+                                cfg,
+                                "enhancement_limit_first_chunk",
+                                PRODUCTION_LIMIT_FIRST_CHUNK,
+                            )
                         ),
                     )
                     elapsed_ms = int((time.perf_counter() - started_at) * 1000)
