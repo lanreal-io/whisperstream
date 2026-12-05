@@ -313,6 +313,12 @@ def _nuitka_argv(version: str, numeric: str, experimental: bool = False) -> list
         "--include-module=whisperstream.keyboard_shortcuts",
         "--include-module=whisperstream.windows_delivery_adapter",
         "--include-module=whisperstream.windows_app_context",
+        # File import decoders: miniaudio (cffi extension) is imported lazily,
+        # and the OS decoder is chosen by platform at runtime.
+        "--include-module=miniaudio",
+        "--include-module=_miniaudio",
+        "--include-module=whisperstream.audio_decode_windows",
+        "--nofollow-import-to=whisperstream.audio_decode_macos",
         "--nofollow-import-to=whisperstream.macos_keychain_probe",
         "--nofollow-import-to=whisperstream.macos_permission_actions",
         "--nofollow-import-to=whisperstream.macos_permission_status",

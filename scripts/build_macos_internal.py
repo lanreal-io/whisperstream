@@ -858,6 +858,12 @@ def _build_engine(
         "--include-module=whisperstream.macos_permission_actions",
         "--include-module=whisperstream.macos_permission_status",
         "--include-module=whisperstream.macos_shortcuts",
+        # File import decoders: miniaudio (cffi extension) is imported lazily,
+        # and the OS decoder is chosen by platform at runtime.
+        "--include-module=miniaudio",
+        "--include-module=_miniaudio",
+        "--include-module=whisperstream.audio_decode_macos",
+        "--nofollow-import-to=whisperstream.audio_decode_windows",
         "--include-module=whisperstream.macos_protected_storage_probe",
         *(
             ("--include-module=whisperstream.macos_phase4_probe",)

@@ -109,7 +109,7 @@ Turn on **Save transcripts** before importing audio. Then:
 3. Keep Whisperstream open while each file is processed.
 4. Wait for the file to show **Done**, then return to the list and open its transcript.
 
-WAV files always work. Other formats, such as MP3 or M4A, may not import on every setup. A file that shows **Failed** does not stop the remaining files in the queue.
+Whisperstream imports WAV, MP3, M4A, FLAC and OGG files. OGG files that use Opus audio, common for voice messages, need FFmpeg installed. A file that shows **Failed** does not stop the remaining files in the queue.
 
 Imported records follow your **Save audio** and **Keep for** choices. If **Save audio** is off, Whisperstream keeps the imported transcript without a playable recording.
 

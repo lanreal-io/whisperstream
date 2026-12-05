@@ -104,7 +104,7 @@
     "docs/offline/articles/recording-controls.md": "sha256:0438da288bd6b6f67a5d4c7b602c308e07de60a85e9158c2043de1970fe11cb5",
     "docs/offline/articles/settings-data-locations.md": "sha256:14bf9381d5a273f2d614d5d05b054f17629c115e36a35f52a837db08accc3607",
     "docs/offline/articles/text-insertion.md": "sha256:4ff1db5ea6ad0a592740a91eaaf607b9b6dd60707112d3155541e01a55a66da6",
-    "docs/offline/articles/transcript-history.md": "sha256:6612e38574bfdc1059a8e4a902adffcc032884327604d847eee74f026575c4be",
+    "docs/offline/articles/transcript-history.md": "sha256:33c1d570f08e88bf2c51d5a98bfa80a92f2b02d3ac468e85d6c04aba69be3451",
     "docs/offline/fonts/OFL.txt": "sha256:c676351bf8576b9aba743cd5eaa8c0e7ee0d51f805d720447b4df4ddb6a2e416",
     "docs/offline/fonts/Outfit-Variable.ttf": "sha256:fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade",
     "docs/offline/print.css": "sha256:9a845111b736e7d2865ee7dfbacdd008ac5e9b5af2ec46cc6f2f5a79eefdf0fa",
@@ -126,7 +126,7 @@
     "markdown/dictionary.md": "sha256:9b245b6ebc5b20ce5128c59b0e0b8c4707e07749d46f6c376dcc6ba38a0d451a",
     "markdown/enhancement-providers.md": "sha256:6e80f43bed83e2600cb555b582d5c3e59ea4397a7660397ed33db6272d658845",
     "markdown/enhancement-profiles-routing.md": "sha256:188a3ee953d087c2669ffa1fe24969109b69315862531fe7f3e2d457455c9ea4",
-    "markdown/transcript-history.md": "sha256:1f82fdc8a6c95254251f53bcb1640625a48e69989456d59396a907aa962551b1",
+    "markdown/transcript-history.md": "sha256:29397434fcee5170ae36ef646bbbaed3488362f65c1f3eb5093be5e9bd81d580",
     "markdown/lockdown-mode.md": "sha256:a93bb911721b46c58a8c9c7189dbbe53b2c0722c5968580c529fe96cfe37d30b",
     "markdown/managed-lockdown-deployment.md": "sha256:f6847c5044c0ddbbb0cb695cbb49ad372fa0c289a145e9c2df5d18eb1a6953e3",
     "markdown/agent-speak.md": "sha256:dd7642be69588309c594197865878132871b2bcf5c74e04ba707f706a46c41e4",
@@ -134,6 +134,6 @@
     "markdown/settings-data-locations.md": "sha256:9eb19db5c9435fbff523282e54c58fd06fb21c8ec07b6b302a417e9980ead1ae",
     "markdown/model-recovery.md": "sha256:a11e0b4eda947a1f22b176a5e3db5ce2786a41d3689823b0b74b1bc737022113",
     "markdown/README.md": "sha256:b9c9f2831ff6143b874f11ec8639e0a9b53b530020f7c9847b1ff407a0fd7e1d",
-    "Whisperstream-Documentation.pdf": "sha256:9735c4edee49d48ba8ee045ea92adc018def912f667d25abcba059ac078860d6"
+    "Whisperstream-Documentation.pdf": "sha256:bf57c3dbedae192bef9c46c6a143ca8e11d3036e6c8dc7d9450d36ca4c6ebf9a"
   }
 }

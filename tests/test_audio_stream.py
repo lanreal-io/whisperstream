@@ -158,8 +158,8 @@ def test_long_wav_has_no_duration_limit(tmp_path):
     assert total == sr * seconds
 
 
-def test_non_wav_without_ffmpeg_reports_ffmpeg_missing(tmp_path, monkeypatch):
-    from whisperstream.audio_stream import FfmpegUnavailable, open_audio_stream
+def test_non_wav_nothing_can_open_is_unsupported(tmp_path, monkeypatch):
+    from whisperstream.audio_stream import UnsupportedAudioFormat, open_audio_stream
 
     path = tmp_path / "clip.mp3"
     path.write_bytes(b"ID3" + b"\x00" * 64)
@@ -168,7 +168,7 @@ def test_non_wav_without_ffmpeg_reports_ffmpeg_missing(tmp_path, monkeypatch):
         raise FileNotFoundError("ffmpeg")
 
     monkeypatch.setattr(subprocess, "Popen", missing)
-    with pytest.raises(FfmpegUnavailable):
+    with pytest.raises(UnsupportedAudioFormat):
         with open_audio_stream(str(path)) as stream:
             list(stream.blocks())
 
@@ -182,8 +182,8 @@ def test_unreadable_wav_is_a_decode_error(tmp_path, monkeypatch):
     def missing(*_args, **_kwargs):
         raise FileNotFoundError("ffmpeg")
 
-    # A WAV the native reader cannot parse falls back to ffmpeg; without
-    # ffmpeg it is still reported as unreadable, not as "install FFmpeg".
+    # A WAV the native reader cannot parse falls back to the other decoders;
+    # when none opens it, it is reported as unreadable, not as unsupported.
     monkeypatch.setattr(subprocess, "Popen", missing)
     with pytest.raises(AudioDecodeError) as caught:
         with open_audio_stream(str(path)) as stream:

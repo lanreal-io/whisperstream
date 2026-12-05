@@ -1,9 +1,18 @@
 """Block-by-block audio decoding for file import.
 
 Imports stream the file instead of decoding it whole, so length is not limited
-by memory. PCM WAV is read natively at its own sample rate; everything else
-(and any WAV the native reader cannot parse) is decoded by ffmpeg on PATH into
-16 kHz mono 16-bit PCM through a pipe. Blocks are float32 mono.
+by memory. Decoders are tried in order and the first that opens the file wins:
+
+1. PCM WAV, read natively at its own sample rate.
+2. miniaudio (bundled): MP3, FLAC, OGG Vorbis and other WAVs, at the file's
+   own rate.
+3. The OS decoder at 16 kHz: Media Foundation on Windows
+   (``audio_decode_windows``), ExtAudioFile on Mac (``audio_decode_macos``).
+   This is what reads M4A.
+4. ffmpeg on PATH, at 16 kHz, for anything else (for example OGG Opus).
+
+Falling back happens only when a decoder cannot open the file; a failure after
+decoding started is an ``AudioDecodeError``. Blocks are float32 mono.
 
 The HTTP upload path keeps ``main._load_audio_file`` and its limits.
 
@@ -11,6 +20,7 @@ This module never receives, returns, or logs transcript text.
 """
 from __future__ import annotations
 
+import logging
 import queue
 import subprocess
 import sys
@@ -33,14 +43,22 @@ class AudioDecodeError(RuntimeError):
     """The file could not be read as audio."""
 
 
-class FfmpegUnavailable(AudioDecodeError):
-    """The file needs ffmpeg, and ffmpeg is not installed."""
+class UnsupportedAudioFormat(AudioDecodeError):
+    """No available decoder could open the file."""
+
+
+class DecoderUnavailable(Exception):
+    """A decoder cannot open this file; the next decoder should try."""
+
+
+_logger = logging.getLogger(__name__)
 
 
 class AudioStream:
     """An open audio source. ``blocks()`` yields float32 mono arrays."""
 
     sample_rate: int
+    decoder: str = "unknown"
 
     def blocks(self) -> Iterator[np.ndarray]:  # pragma: no cover - interface
         raise NotImplementedError
@@ -50,6 +68,8 @@ class AudioStream:
 
 
 class _WavStream(AudioStream):
+    decoder = "wav"
+
     def __init__(self, reader: wave.Wave_read) -> None:
         self._reader = reader
         self.sample_rate = reader.getframerate()
@@ -78,7 +98,45 @@ class _WavStream(AudioStream):
         self._reader.close()
 
 
+class _MiniaudioStream(AudioStream):
+    decoder = "miniaudio"
+
+    def __init__(self, path: Path) -> None:
+        import miniaudio
+
+        try:
+            info = miniaudio.get_file_info(str(path))
+        except (miniaudio.MiniaudioError, OSError, ValueError):
+            raise DecoderUnavailable("miniaudio") from None
+        if not 0 < info.sample_rate <= 384_000 or info.nchannels < 1:
+            raise DecoderUnavailable("miniaudio")
+        self.sample_rate = info.sample_rate
+        self._error_type = miniaudio.MiniaudioError
+        # Mono at the file's own rate: miniaudio averages the channels and
+        # does not resample.
+        self._frames = miniaudio.stream_file(
+            str(path),
+            output_format=miniaudio.SampleFormat.FLOAT32,
+            nchannels=1,
+            sample_rate=info.sample_rate,
+            frames_to_read=info.sample_rate * BLOCK_SECONDS,
+        )
+
+    def blocks(self) -> Iterator[np.ndarray]:
+        try:
+            for frames in self._frames:
+                if len(frames):
+                    yield np.frombuffer(frames, dtype=np.float32).copy()
+        except self._error_type as exc:
+            raise AudioDecodeError("miniaudio_decode_failed") from exc
+
+    def close(self) -> None:
+        self._frames.close()
+
+
 class _FfmpegStream(AudioStream):
+    decoder = "ffmpeg"
+
     def __init__(self, path: Path) -> None:
         self.sample_rate = FFMPEG_SAMPLE_RATE
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -98,7 +156,7 @@ class _FfmpegStream(AudioStream):
                 creationflags=creationflags,
             )
         except FileNotFoundError:
-            raise FfmpegUnavailable("ffmpeg_missing") from None
+            raise DecoderUnavailable("ffmpeg") from None
         except OSError as exc:
             raise AudioDecodeError("ffmpeg_start_failed") from exc
         self._chunks: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=4)
@@ -166,7 +224,7 @@ class _FfmpegStream(AudioStream):
 
 
 def _open_wav(path: Path) -> Optional[_WavStream]:
-    """Open a PCM WAV natively, or return None to let ffmpeg try it."""
+    """Open a PCM WAV natively, or return None to let the fallbacks try it."""
     try:
         reader = wave.open(str(path), "rb")
     except (wave.Error, EOFError):
@@ -181,27 +239,62 @@ def _open_wav(path: Path) -> Optional[_WavStream]:
     return _WavStream(reader)
 
 
+def _open_os_decoder(path: Path) -> AudioStream:
+    if sys.platform == "win32":
+        from .audio_decode_windows import MediaFoundationStream
+
+        return MediaFoundationStream(path)
+    if sys.platform == "darwin":
+        from .audio_decode_macos import ExtAudioFileStream
+
+        return ExtAudioFileStream(path)
+    raise DecoderUnavailable("os")
+
+
+_DECODERS = (
+    ("miniaudio", _MiniaudioStream),
+    ("os", _open_os_decoder),
+    ("ffmpeg", _FfmpegStream),
+)
+
+
+def _open_fallback(path: Path) -> Optional[AudioStream]:
+    """Return a stream from the first decoder that opens *path*, or None."""
+    for name, opener in _DECODERS:
+        try:
+            return opener(path)
+        except DecoderUnavailable:
+            continue
+        except AudioDecodeError:
+            raise
+        except Exception as exc:  # a broken decoder must not block the next one
+            _logger.warning(
+                "audio import decoder=%s status=open_failed error_type=%s",
+                name,
+                type(exc).__name__,
+            )
+    return None
+
+
 @contextmanager
 def open_audio_stream(path: str) -> Iterator[AudioStream]:
-    """Open *path* for block decoding; always releases the file or ffmpeg."""
+    """Open *path* for block decoding; always releases the decoder."""
     audio_path = Path(path)
     if not audio_path.is_file():
         raise AudioDecodeError("file_missing")
+    is_wav = audio_path.suffix.lower() == ".wav"
     stream: Optional[AudioStream] = None
-    if audio_path.suffix.lower() == ".wav":
+    if is_wav:
         try:
             stream = _open_wav(audio_path)
         except OSError as exc:
             raise AudioDecodeError("file_unreadable") from exc
-        if stream is None:
-            # Not a WAV the native reader handles (float, 24-bit, damaged
-            # header). ffmpeg may still read it; without ffmpeg it is unreadable.
-            try:
-                stream = _FfmpegStream(audio_path)
-            except FfmpegUnavailable:
-                raise AudioDecodeError("wav_unsupported") from None
-    else:
-        stream = _FfmpegStream(audio_path)
+    if stream is None:
+        stream = _open_fallback(audio_path)
+    if stream is None:
+        # A .wav nothing can read is damaged, not an unsupported type.
+        raise AudioDecodeError("wav_unsupported") if is_wav else UnsupportedAudioFormat("no_decoder")
+    _logger.info("audio import decoder=%s sample_rate=%d", stream.decoder, stream.sample_rate)
     try:
         yield stream
     finally:

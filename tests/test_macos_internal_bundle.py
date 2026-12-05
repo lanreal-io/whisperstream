@@ -650,6 +650,17 @@ def test_internal_engine_explicitly_includes_macos_capture_stack() -> None:
     assert "--nofollow-import-to=whisperstream.audio_capture" in source
 
 
+def test_internal_engine_includes_file_import_decoders() -> None:
+    source = (REPO_ROOT / "scripts/build_macos_internal.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--include-module=miniaudio" in source
+    assert "--include-module=_miniaudio" in source
+    assert "--include-module=whisperstream.audio_decode_macos" in source
+    assert "--nofollow-import-to=whisperstream.audio_decode_windows" in source
+
+
 def test_internal_engine_explicitly_includes_macos_shortcut_stack() -> None:
     source = (REPO_ROOT / "scripts/build_macos_internal.py").read_text(
         encoding="utf-8"
