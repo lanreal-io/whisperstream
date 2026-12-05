@@ -1446,6 +1446,7 @@ export function SetupStepTest({
                   <SetupChecklist
                     states={lineStates}
                     pushToTalkShortcut={config.push_to_talk_shortcut}
+                    toggleShortcut={config.toggle_shortcut}
                     provider={resolvedProvider}
                     speechEnabled={speechEnabled}
                   />

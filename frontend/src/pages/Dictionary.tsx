@@ -214,8 +214,11 @@ function TypeBadge({ type }: { type: EntryType }) {
   const palette = PALETTE[VARIANT][type];
   const Icon =
     type === "boost" ? BoostIcon : type === "filter" ? FilterIcon : ReplaceIcon;
+  // Visual only. The hover label sits in the DOM at opacity 0, so without
+  // aria-hidden a screen reader read it run into the entry word
+  // ("REPLACEteh"). EntryRow speaks the action as text instead.
   return (
-    <span className="relative group shrink-0">
+    <span className="relative group shrink-0" aria-hidden="true">
       <span
         className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-default"
         style={{
@@ -485,12 +488,10 @@ function EntryRow({
     }
   };
 
-  const rowLabel =
-    entry.type === "replace"
-      ? `Replace "${entry.word}" with "${entry.replacement ?? ""}"`
-      : entry.type === "filter"
-        ? `Filter out "${entry.word}"`
-        : `Boost "${entry.word}"`;
+  // Spoken action before the word. The trailing space lives inside the hidden
+  // span so the word never runs into it (copy-review, screen-reader fixes).
+  const srAction =
+    entry.type === "replace" ? "Replace " : entry.type === "filter" ? "Filter out " : "Boost ";
 
   const entryAnimation = reducedMotion
     ? { duration: 0 }
@@ -510,7 +511,7 @@ function EntryRow({
       exit={{ opacity: 0, height: 0 }}
       transition={entryAnimation}
       className="group"
-      aria-label={rowLabel}
+      role="listitem"
     >
       <div
         className="flex items-center gap-3 h-8 px-4 rounded-[var(--radius-row)] transition-[background-color,box-shadow] duration-200"
@@ -558,11 +559,11 @@ function EntryRow({
           </div>
         ) : (
           <div className="flex-1 min-w-0 flex items-center gap-2 text-[13px] font-medium text-slate">
-            <span className="truncate">{entry.word}</span>
+            <span className="truncate"><span className="sr-only">{srAction}</span>{entry.word}</span>
             {entry.type === "replace" && (
               <>
                 <ArrowIcon />
-                <span className="truncate">{entry.replacement}</span>
+                <span className="truncate"><span className="sr-only"> with </span>{entry.replacement}</span>
               </>
             )}
           </div>
@@ -831,7 +832,7 @@ export function Dictionary({ config, onConfigChange, onImportConfig, onOpenEnhan
         {onOpenEnhancement && <button onClick={onOpenEnhancement} className="text-[11px] underline mt-1 cursor-pointer">Open enhancement settings</button>}
       </div>}
       {entries.length === 0 && <div className="text-center py-6 text-[12px] text-steel">Your dictionary is empty. Add a word or import a CSV.</div>}
-      <div className="space-y-1">
+      <div className="space-y-1" role="list" aria-label="Dictionary entries">
         <AnimatePresence initial={false}>
           {entries.slice(0, visibleCount).map((entry) => (
             <EntryRow

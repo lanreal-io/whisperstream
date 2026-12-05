@@ -465,6 +465,19 @@ function renderEnhancement(
   return render(enhancementElement(configOverrides, options));
 }
 
+
+/** The collapsed connection summary row; the provider menu trigger also
+ * reports `aria-expanded`, so skip the listbox trigger. */
+async function findConnectionSummary(name: RegExp) {
+  return waitFor(() => {
+    const summary = screen
+      .getAllByRole("button", { name, expanded: false })
+      .find((button) => !button.hasAttribute("aria-haspopup"));
+    if (!summary) throw new Error(`No connection summary matching ${name}`);
+    return summary;
+  });
+}
+
 describe("Enhancement recipient admission", () => {
   beforeEach(() => { globalThis.fetch = makeFetchMock(200, LOCAL_MODELS_RESPONSE); });
 
@@ -1229,7 +1242,7 @@ describe("Enhancement — Connection block (issue 1)", () => {
     // Summary row present; controls collapsed. The connection STATUS now lives
     // in the top-right heading pill, so the collapsed summary row carries only
     // the provider name (+ model for cloud), not "· Connected".
-    const summary = await screen.findByRole("button", { name: /Gemini/, expanded: false });
+    const summary = await findConnectionSummary(/Gemini/);
     expect(summary).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/· Connected/)).toBeNull();
     expect(screen.queryByPlaceholderText("Paste API key")).toBeNull();
@@ -1250,7 +1263,7 @@ describe("Enhancement — Connection block (issue 1)", () => {
     // heading pill, and the local model name is never exposed). There's never
     // an API key field. Provider defaults to local in makeConfig().
     renderEnhancement();
-    const summary = await screen.findByRole("button", { name: /Local/, expanded: false });
+    const summary = await findConnectionSummary(/Local/);
     expect(summary).toHaveAttribute("aria-expanded", "false");
     // No "· Ready" status text and no leaked local model name in the summary.
     expect(screen.queryByText(/· Ready/)).toBeNull();
@@ -1649,7 +1662,7 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
 
-    const geminiOption = await screen.findByRole("button", { name: /^Gemini\./ });
+    const geminiOption = await screen.findByRole("option", { name: /^Gemini\./ });
     fireEvent.click(geminiOption);
 
     // DataLeavesDialog now fires BEFORE PrivacyModal.
@@ -1679,7 +1692,7 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
 
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
-    const ollamaOption = await screen.findByRole("button", { name: /^Ollama\./ });
+    const ollamaOption = await screen.findByRole("option", { name: /^Ollama\./ });
     fireEvent.click(ollamaOption);
 
     await waitFor(() => {
@@ -1702,7 +1715,7 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
 
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
-    const geminiOption = await screen.findByRole("button", { name: /^Gemini\./ });
+    const geminiOption = await screen.findByRole("option", { name: /^Gemini\./ });
     fireEvent.click(geminiOption);
 
     await waitFor(() => {
@@ -1729,7 +1742,7 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
 
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
-    const geminiOption = await screen.findByRole("button", { name: /^Gemini\./ });
+    const geminiOption = await screen.findByRole("option", { name: /^Gemini\./ });
     fireEvent.click(geminiOption);
 
     await waitFor(() => {
@@ -1768,7 +1781,7 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
 
-    const geminiOption = await screen.findByRole("button", { name: /^Gemini\./ });
+    const geminiOption = await screen.findByRole("option", { name: /^Gemini\./ });
     fireEvent.click(geminiOption);
 
     // Historical provider names do not prove permission for this recipient/model.
@@ -1840,7 +1853,7 @@ describe("Enhancement — collapsed summary model label (round 02 issue 3)", () 
       { acknowledgedProviders: ["gemini"] },
     );
 
-    const summary = await screen.findByRole("button", { name: /Gemini/, expanded: false });
+    const summary = await findConnectionSummary(/Gemini/);
     fireEvent.click(summary);
     expect(await screen.findByRole("button", { name: "Model: gemini-3.1-pro-preview" })).toBeInTheDocument();
   });
@@ -1855,7 +1868,7 @@ describe("Enhancement — collapsed summary model label (round 02 issue 3)", () 
       { acknowledgedProviders: ["gemini"] },
     );
 
-    const summary = await screen.findByRole("button", { name: /Gemini/, expanded: false });
+    const summary = await findConnectionSummary(/Gemini/);
     fireEvent.click(summary);
 
     await waitFor(() => {
@@ -2515,7 +2528,7 @@ describe("Enhancement — Custom provider", () => {
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
 
-    const customOption = await screen.findByRole("button", { name: /^Custom\./ });
+    const customOption = await screen.findByRole("option", { name: /^Custom\./ });
     expect(customOption).toBeInTheDocument();
   });
 
@@ -2549,7 +2562,7 @@ describe("Enhancement — Custom provider", () => {
     const trigger = await screen.findByRole("button", { name: /Anthropic/ });
     fireEvent.click(trigger);
 
-    const customOption = await screen.findByRole("button", { name: /^Custom\./ });
+    const customOption = await screen.findByRole("option", { name: /^Custom\./ });
     fireEvent.click(customOption);
 
     // DataLeavesDialog must fire BEFORE PrivacyModal.
@@ -2587,7 +2600,7 @@ describe("Enhancement — API key field (round 02)", () => {
       },
       { acknowledgedProviders: ["gemini"] },
     );
-    const summary = await screen.findByRole("button", { name: /Gemini/, expanded: false });
+    const summary = await findConnectionSummary(/Gemini/);
     fireEvent.click(summary);
     return screen.findByRole("button", { name: "Replace API key" });
   }
@@ -2665,7 +2678,7 @@ describe("Enhancement — controls layout (round 03)", () => {
       { acknowledgedProviders: ["custom"] },
     );
     // Connected custom collapses to a summary carrying host + model segments.
-    const summary = await screen.findByRole("button", { name: /Custom/, expanded: false });
+    const summary = await findConnectionSummary(/Custom/);
     expect(summary).toHaveAttribute("aria-expanded", "false");
     expect(summary.textContent).toContain("openrouter.ai");
     expect(summary.textContent).toContain("google/gemini-3.1-flash-lite");

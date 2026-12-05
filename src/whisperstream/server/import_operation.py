@@ -43,11 +43,22 @@ class ImportEnhancer(Protocol):
         # TRANSCRIPT DATA - DO NOT LOG. Input and result text are private content.
         ...
 
-# Locked, user-facing failure reason for an unreadable / unsupported import file
-# (copy-review.md "Import queue - failed reason"). The loader's RuntimeError /
-# FileNotFoundError is mapped to THIS string; the raw exception is never
-# surfaced to the user.
-_IMPORT_FAILED_REASON = "This format could not be transcribed. Convert it to WAV and try again."
+# Locked, user-facing failure reasons for one import file (screen-reader fixes
+# copy-review.md, "Import failure reasons"). Raw exceptions are never surfaced.
+_REASON_NEEDS_FFMPEG = "To import this file type, install FFmpeg or use a WAV file."
+_REASON_UNREADABLE = "This file couldn't be read. Check that it plays, then try again."
+_REASON_NOT_TRANSCRIBED = "This file couldn't be transcribed. Try again."
+
+
+def _failure_reason(exc: BaseException) -> str:
+    from ..audio_stream import AudioDecodeError, FfmpegUnavailable
+
+    if isinstance(exc, FfmpegUnavailable):
+        return _REASON_NEEDS_FFMPEG
+    if isinstance(exc, (AudioDecodeError, FileNotFoundError)):
+        return _REASON_UNREADABLE
+    return _REASON_NOT_TRANSCRIBED
+
 
 
 class ImportOperation:
@@ -227,10 +238,10 @@ class ImportOperation:
         `import.progress` events (transcribing → done | failed) and, after each
         successful save, a `transcripts.changed` so open clients refresh.
 
-        A per-file failure (unreadable / unsupported format — the loader raises a
-        friendly RuntimeError when ffmpeg is absent, or FileNotFoundError for a
-        missing path) is caught, mapped to the LOCKED user-facing reason, and the
-        batch CONTINUES to the next file. The raw exception is never surfaced.
+        Each file is decoded and transcribed as a stream (no length limit). A
+        per-file failure is caught, mapped to one of the LOCKED user-facing
+        reasons (ffmpeg needed, unreadable, not transcribed), and the batch
+        CONTINUES to the next file. The raw exception is never surfaced.
         """
         # ============================================================================
         # TRANSCRIPT DATA — DO NOT LOG
@@ -240,8 +251,9 @@ class ImportOperation:
         # (char count, word count, duration, stage name). Never pass `text`,
         # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
         # ============================================================================
-        from ..main import _load_audio_file
-        from ..waveform_peaks import compute_peaks, wav_bytes_from_float32
+        from .. import audio_stream
+        from ..chunking import StreamCancelled
+        from ..waveform_peaks import compute_peaks_int16, wav_bytes_from_int16
 
         grant = acceptance_grant or self._current_acceptance_grant()
 
@@ -268,65 +280,9 @@ class ImportOperation:
                 acceptance_grant=grant,
             )
 
-            # --- Load (decode) the file. ffmpeg-absent / missing-path failures
-            # become the locked friendly reason, never a raw exception. ---
-            try:
-                if not authorized():
-                    return
-                if isinstance(source, FileSelection):
-                    read_with = getattr(self._current_file_workflows(), "read_with", None)
-                    if not callable(read_with):
-                        raise RuntimeError("file workflow unavailable")
-                    failure, loaded = read_with(
-                        source, _load_audio_file, self._logger
-                    )
-                    if failure is not HistoryFailure.NONE or loaded is None:
-                        raise RuntimeError("selected audio unavailable")
-                    waveform, sample_rate = loaded
-                else:
-                    waveform, sample_rate = _load_audio_file(source, self._logger)
-                if not authorized():
-                    return
-            except (RuntimeError, FileNotFoundError) as exc:
-                if not authorized():
-                    return
-                self._logger.warning(
-                    "import file failed ordinal=%d status=failed error_type=%s",
-                    ordinal,
-                    type(exc).__name__,
-                )
-                self.broadcast(
-                    {
-                        "type": "import.progress",
-                        "file": name,
-                        "status": "failed",
-                        "reason": _IMPORT_FAILED_REASON,
-                    },
-                    acceptance_grant=grant,
-                )
-                continue
-            except Exception as exc:
-                if not authorized():
-                    return
-                # Any other decode failure also degrades to the friendly reason
-                # rather than crashing the worker or surfacing internals.
-                self._logger.warning(
-                    "import file failed ordinal=%d status=failed error_type=%s",
-                    ordinal,
-                    type(exc).__name__,
-                )
-                self.broadcast(
-                    {
-                        "type": "import.progress",
-                        "file": name,
-                        "status": "failed",
-                        "reason": _IMPORT_FAILED_REASON,
-                    },
-                    acceptance_grant=grant,
-                )
-                continue
-
-            # --- Transcribe + enhance (mirrors /api/transcribe's consent gate). ---
+            # --- Decode and transcribe in one streaming pass. Audio is read
+            # block by block inside ``read_with`` (which keeps a macOS
+            # security scope open), so file length is not limited by memory. ---
             try:
                 if not authorized():
                     return
@@ -335,17 +291,66 @@ class ImportOperation:
                 engine = self._current_engine()
                 if engine is None:
                     raise RuntimeError("Model not loaded")
+                language = self._current_config().language
+                recognizer = (
+                    engine.for_language(language)
+                    if language is not None and callable(getattr(engine, "for_language", None))
+                    else engine
+                )
+                keep_audio = bool(
+                    getattr(self._current_config(), "save_audio", False)
+                    and getattr(self._current_config(), "history_enabled", False)
+                )
+
+                def transcribe_file(path: str):
+                    return audio_stream.capture_outcome(
+                        audio_stream.transcribe_audio_file,
+                        path,
+                        recognizer,
+                        keep_audio=keep_audio,
+                        should_continue=authorized,
+                    )
 
                 start = time.perf_counter()
-                raw_text = engine.transcribe(
-                    waveform,
-                    sample_rate=sample_rate,
-                    language=self._current_config().language,
-                )
+                if isinstance(source, FileSelection):
+                    read_with = getattr(self._current_file_workflows(), "read_with", None)
+                    if not callable(read_with):
+                        raise audio_stream.AudioDecodeError("file workflow unavailable")
+                    failure, outcome = read_with(source, transcribe_file)
+                    if failure is not HistoryFailure.NONE or outcome is None:
+                        raise audio_stream.AudioDecodeError("selected audio unavailable")
+                else:
+                    outcome = transcribe_file(source)
+                if outcome.error is not None:
+                    raise outcome.error
+                imported = outcome.value
+                raw_text = imported.raw_text
                 duration_ms = int((time.perf_counter() - start) * 1000)
                 if not authorized():
                     return
+            except StreamCancelled:
+                return
+            except Exception as exc:
+                if not authorized():
+                    return
+                self._logger.warning(
+                    "import file failed ordinal=%d status=failed error_type=%s",
+                    ordinal,
+                    type(exc).__name__,
+                )
+                self.broadcast(
+                    {
+                        "type": "import.progress",
+                        "file": name,
+                        "status": "failed",
+                        "reason": _failure_reason(exc),
+                    },
+                    acceptance_grant=grant,
+                )
+                continue
 
+            # --- Enhance (mirrors /api/transcribe's consent gate) and persist. ---
+            try:
                 enhanced_text: Optional[str] = None
                 enhancement_provenance = None
                 if self._current_config().enhancement_enabled:
@@ -426,11 +431,14 @@ class ImportOperation:
                     peaks = None
                     audio_bytes = None
                     # Peaks are saved only when audio is saved.
-                    if save_audio and getattr(waveform, "size", 0) > 0:
+                    samples = imported.samples
+                    if save_audio and samples is not None and samples.size > 0:
                         if not authorized():
                             return
-                        peaks = compute_peaks(waveform)
-                        audio_bytes = wav_bytes_from_float32(waveform, 16000)
+                        # Saved at the file's own rate (a 44.1 kHz WAV used to
+                        # be labelled 16 kHz and play back at the wrong speed).
+                        peaks = compute_peaks_int16(samples)
+                        audio_bytes = wav_bytes_from_int16(samples, imported.sample_rate)
                     if not authorized():
                         return
                     if not history_write_available(store):
@@ -491,7 +499,7 @@ class ImportOperation:
                         "type": "import.progress",
                         "file": name,
                         "status": "failed",
-                        "reason": _IMPORT_FAILED_REASON,
+                        "reason": _REASON_NOT_TRANSCRIBED,
                     },
                     acceptance_grant=grant,
                 )

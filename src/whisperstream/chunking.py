@@ -15,7 +15,7 @@ import difflib
 import math
 import threading
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 
 import numpy as np
 
@@ -509,6 +509,107 @@ def transcribe_waveform(
         manager.transcribe_chunk(audio[start:end], sample_rate=sample_rate)
         for start, end in bounds
     ]
+    return merge_overlapping_transcripts(parts, max_overlap_words(chunk_overlap))
+
+
+class StreamCancelled(Exception):
+    """``transcribe_stream`` stopped because ``should_continue`` returned False."""
+
+
+class _StreamWindows:
+    """Cut a block stream into exactly the windows :func:`plan_chunks` plans.
+
+    The total length is unknown until the stream ends, so a full window is only
+    emitted once audio exists beyond it (``plan_chunks`` stops at the window
+    that reaches the end). At most one window plus one block is buffered.
+    """
+
+    def __init__(self, sample_rate: int, chunk_duration: float, chunk_overlap: float) -> None:
+        if chunk_duration > 0:
+            self._window: Optional[int] = int(chunk_duration * sample_rate)
+            self._hop = self._window - int(chunk_overlap * sample_rate)
+        else:
+            self._window = None
+            self._hop = 0
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._offset = 0  # absolute sample index of self._buf[0]
+        self._start = 0  # absolute start of the next window
+
+    @property
+    def buffered(self) -> int:
+        return int(self._buf.size)
+
+    def _extend(self, block: np.ndarray) -> None:
+        flat = np.asarray(block, dtype=np.float32).reshape(-1)
+        self._buf = flat.copy() if self._buf.size == 0 else np.concatenate([self._buf, flat])
+
+    def feed(self, block: np.ndarray) -> list[tuple[int, int, np.ndarray]]:
+        self._extend(block)
+        ready: list[tuple[int, int, np.ndarray]] = []
+        if self._window is None:
+            return ready
+        while self._offset + self._buf.size > self._start + self._window:
+            lo = self._start - self._offset
+            ready.append((self._start, self._start + self._window, self._buf[lo : lo + self._window]))
+            self._start += self._hop
+            self._buf = self._buf[self._start - self._offset :]
+            self._offset = self._start
+        return ready
+
+    def finish(self) -> tuple[int, int, np.ndarray]:
+        lo = self._start - self._offset
+        return self._start, self._offset + self._buf.size, self._buf[lo:]
+
+
+def transcribe_stream(
+    manager,
+    blocks: Iterable[np.ndarray],
+    sample_rate: int,
+    chunk_duration: float = CHUNK_DURATION_SECONDS,
+    chunk_overlap: float = CHUNK_OVERLAP_SECONDS,
+    should_continue: Optional[Callable[[], bool]] = None,
+) -> str:
+    """Transcribe audio arriving in blocks, holding only about one window.
+
+    Decodes exactly the windows and merge :func:`transcribe_waveform` would use
+    for the concatenated audio, so the result is identical; only the audio
+    buffer is bounded. ``should_continue`` is checked before each window decode
+    and raises :class:`StreamCancelled` when it returns False.
+    """
+    # ============================================================================
+    # TRANSCRIPT DATA — DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # Use `log_transcription_event()` from whisperstream.logger for metadata only
+    # (char count, word count, duration, stage name). Never pass `text`,
+    # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
+    # ============================================================================
+    timed_path = supports_timed_chunks(manager)
+    timed: list[TimedChunkTranscript] = []
+    parts: list[str] = []
+
+    def decode(start: int, end: int, audio: np.ndarray) -> None:
+        if should_continue is not None and not should_continue():
+            raise StreamCancelled()
+        if timed_path:
+            timed.append(
+                TimedChunkTranscript(
+                    start, end, manager.transcribe_chunk_detailed(audio, sample_rate=sample_rate)
+                )
+            )
+        else:
+            parts.append(manager.transcribe_chunk(audio, sample_rate=sample_rate))
+
+    windows = _StreamWindows(sample_rate, chunk_duration, chunk_overlap)
+    for block in blocks:
+        for start, end, audio in windows.feed(block):
+            decode(start, end, audio)
+    decode(*windows.finish())
+
+    if timed_path:
+        return merge_timed_chunk_transcripts(
+            timed, sample_rate=sample_rate, max_overlap=max_overlap_words(chunk_overlap)
+        )
     return merge_overlapping_transcripts(parts, max_overlap_words(chunk_overlap))
 
 

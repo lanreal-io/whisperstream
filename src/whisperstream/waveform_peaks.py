@@ -74,3 +74,36 @@ def wav_bytes_from_float32(samples: np.ndarray, sample_rate: int = 16000) -> byt
         wf.writeframes(int16.tobytes())
 
     return buffer.getvalue()
+
+
+def compute_peaks_int16(samples: np.ndarray, buckets: int = 180) -> list[float]:
+    """``compute_peaks`` for int16 audio without a whole-file float copy.
+
+    Uses the same bucket boundaries (equal segments, zero-padded tail) and
+    normalization, one bucket slice at a time.
+    """
+    if buckets <= 0:
+        return []
+    flat = np.asarray(samples).reshape(-1)
+    if flat.size == 0:
+        return [0.0] * buckets
+    size = -(-flat.size // buckets)
+    maxima = [
+        int(np.abs(flat[i * size : (i + 1) * size].astype(np.int32)).max()) if i * size < flat.size else 0
+        for i in range(buckets)
+    ]
+    top = max(maxima)
+    if top <= 0:
+        return [0.0] * buckets
+    return [m / top for m in maxima]
+
+
+def wav_bytes_from_int16(samples: np.ndarray, sample_rate: int) -> bytes:
+    """Encode int16 mono samples as 16-bit PCM WAV bytes in memory."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(np.asarray(samples, dtype="<i2").tobytes())
+    return buffer.getvalue()

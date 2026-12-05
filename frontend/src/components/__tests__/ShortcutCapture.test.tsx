@@ -2,7 +2,8 @@
  * Vitest + Testing Library coverage for ShortcutCapture (hotkey-cancel iteration 01).
  *
  * Tests cover:
- *   - Resting controls never show persistent clear chrome.
+ *   - A resting bound shortcut keeps a keyboard-reachable clear action that is
+ *     visually hidden until hover or focus (screen-reader fix, 2026-12).
  *   - Capturing an existing binding reveals the integrated clear action.
  *   - Clear exits capture and unbinds; click-again and Escape only cancel.
  *   - Empty and non-clearable captures never show the clear action.
@@ -62,21 +63,40 @@ function captureEvents() {
 // Entry-only clear action
 // ---------------------------------------------------------------------------
 
-describe("ShortcutCapture — entry-only clear action", () => {
+describe("ShortcutCapture — clear action", () => {
   it("leaves capture without changing the binding when the native listener fails", () => {
     const events = captureEvents();
     const p = makeProps({ value: "shift_r", subscribe: events.subscribe });
     render(<ShortcutCapture {...p} />);
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getAllByRole("button")[0]);
     act(() => events.emit({ type: "shortcut.capture.failed", target: "primary" }));
     expect(screen.queryByText("Press shortcut")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Your shortcut isn't ready. Try again.");
     expect(p.onChange).not.toHaveBeenCalled();
   });
-  it("shows no clear action while a bound shortcut is resting", () => {
-    render(<ShortcutCapture {...makeProps({ value: "ctrl+alt+1" })} />);
+  it("keeps a keyboard-reachable clear action while a bound shortcut is resting", () => {
+    const send = vi.fn(() => true);
+    const onChange = vi.fn();
+    render(<ShortcutCapture {...makeProps({ value: "ctrl+alt+1", send, onChange })} />);
+    const clear = screen.getByRole("button", { name: "Clear shortcut" });
+    // Reachable with Tab (not tabIndex -1) and hidden only visually.
+    expect(clear).not.toHaveAttribute("tabindex", "-1");
+    expect(clear.className).toMatch(/opacity-0/);
+    expect(clear.className).toMatch(/group-focus-within\/shortcut:opacity-100/);
+    fireEvent.click(clear);
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange).toHaveBeenCalledWith("");
+    // Clearing from rest never opens or closes a native capture session.
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByText("Press shortcut")).toBeNull();
+  });
+
+  it("offers no resting clear action when the shortcut is unbound or not clearable", () => {
+    render(<ShortcutCapture {...makeProps({ value: "" })} />);
     expect(screen.queryByRole("button", { name: "Clear shortcut" })).toBeNull();
-    expect(screen.getByText("Ctrl+Alt+1")).toBeInTheDocument();
+    cleanup();
+    render(<ShortcutCapture {...makeProps({ value: "ctrl+alt+1", clearable: false })} />);
+    expect(screen.queryByRole("button", { name: "Clear shortcut" })).toBeNull();
   });
 
   it("reveals clear and the below-field Escape cue while editing a bound shortcut", () => {

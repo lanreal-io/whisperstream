@@ -45,7 +45,7 @@ For replies after this temporary window closes, see [Coding agent sessions](codi
 
 ## Configure local speech
 
-In **Agents > Voice**, turn on **Voice** to hear replies through local speech. Use **What to read** to choose **Spoken summary**, **Full response when short**, or **Full response**. Code blocks and raw links are skipped.
+In **Agents > Voice**, turn on **Voice** to hear replies through local speech. Use **What to read** to choose **Spoken summary**, **Full response when short**, or **Full response**. **Spoken summary**, the default, reads only the agent's one-line summary; choose **Full response** to hear everything. Code blocks and raw links are skipped.
 
 Choose a **Voice model**:
 

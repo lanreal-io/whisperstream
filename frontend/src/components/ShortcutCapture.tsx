@@ -66,12 +66,16 @@ export function ShortcutCapture({
   const clearShortcut = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    capturingRef.current = false;
-    setCapturing(false);
-    setLiveKeys("");
-    send({ type: "shortcut.capture.stop" });
+    if (capturingRef.current) {
+      capturingRef.current = false;
+      setCapturing(false);
+      setLiveKeys("");
+      send({ type: "shortcut.capture.stop" });
+      console.log("[Hotkey] capture mode exited reason=clear");
+    }
+    // Clearing from rest opened no native capture session, so there is
+    // nothing to stop.
     onChange("");
-    console.log("[Hotkey] capture mode exited reason=clear");
   }, [onChange, send]);
 
   const targetId = captureTarget ?? "primary";
@@ -143,10 +147,16 @@ export function ShortcutCapture({
 
   const keyPills = liveKeys ? shortcutDisplayParts(liveKeys) : [];
   const chips = SHORTCUT_DISPLAY_STYLE === "chips" && !capturing;
-  const showClear = clearable && value !== "" && capturing;
+  // While capturing, every key (Tab included) goes to the capture, so the
+  // clear action must also exist at rest to be reachable by keyboard and
+  // screen readers. At rest it sits just left of the field and stays
+  // invisible until the field is hovered or holds focus, so the resting
+  // layout never shifts.
+  const canClear = clearable && value !== "";
+  const showClear = canClear && capturing;
 
   return (
-    <div className="inline-flex flex-col items-stretch">
+    <div className="group/shortcut inline-flex flex-col items-stretch">
       <div className="relative inline-flex items-center">
         <button
           ref={buttonRef}
@@ -264,12 +274,16 @@ export function ShortcutCapture({
           </AnimatePresence>
         </button>
 
-        {showClear && (
+        {canClear && (
           <button
             type="button"
             onClick={clearShortcut}
             aria-label={clearAriaLabel ?? "Clear shortcut"}
-            className="absolute right-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[18px] leading-none text-steel/60 transition-colors hover:text-rose cursor-pointer"
+            className={
+              showClear
+                ? "absolute right-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[18px] leading-none text-steel/60 transition-colors hover:text-rose cursor-pointer"
+                : "absolute right-full mr-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[18px] leading-none text-steel/60 opacity-0 transition-[opacity,color] group-hover/shortcut:opacity-100 group-focus-within/shortcut:opacity-100 hover:text-rose cursor-pointer"
+            }
           >
             {"\u00d7"}
           </button>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests._import_audio_stub import stub_import_audio
 import asyncio
 import json
 from types import SimpleNamespace
@@ -65,6 +66,7 @@ def _make_server(initial: AcceptanceGrant = BLOCKED):
     app = MagicMock()
     app.config = config
     app.parakeet = MagicMock()
+    app.parakeet.for_language.return_value = app.parakeet
     app.license_manager.status.return_value = {"is_pro": True}
     app.license_manager.can_start_recording.return_value = True
     app.license_manager.maybe_revalidate = AsyncMock(return_value=None)
@@ -366,7 +368,7 @@ def test_import_revalidates_each_stage_and_never_processes_or_persists(
         current["grant"] = BLOCKED
         return EnhancementResult("clean", "success")
 
-    monkeypatch.setattr(main, "_load_audio_file", load)
+    stub_import_audio(monkeypatch, load)
     app.parakeet.transcribe.side_effect = transcribe
     app.config.enhancement_enabled = revoke_stage == "provider"
     app.llm_enhancer.enhance_with_outcome = AsyncMock(side_effect=enhance)
@@ -393,7 +395,7 @@ def test_import_expected_decode_error_after_revocation_discloses_no_failure(
         current["grant"] = BLOCKED
         raise decode_error("synthetic decode failure after revocation")
 
-    monkeypatch.setattr(main, "_load_audio_file", load)
+    stub_import_audio(monkeypatch, load)
     server.broadcast = lambda event, **_kwargs: events.append(event)
 
     server._imports._run_selections(["first.wav", "second.wav"], ACCEPTED)
@@ -434,7 +436,7 @@ def test_import_cancel_during_decode_suppresses_failure_and_releases_slot(
             raise decode_error("synthetic decode failure after cancellation")
         return SimpleNamespace(size=1), 16000
 
-    monkeypatch.setattr(main, "_load_audio_file", load)
+    stub_import_audio(monkeypatch, load)
     server.broadcast = lambda event, **_kwargs: events.append(event)
     try:
         assert server._imports.try_start(["first.wav", "second.wav"], ACCEPTED)
@@ -470,7 +472,7 @@ def test_import_authorized_decode_failure_retains_friendly_reason_and_queue(
         loaded.append(path)
         raise decode_error("synthetic details must not be disclosed")
 
-    monkeypatch.setattr(main, "_load_audio_file", load)
+    stub_import_audio(monkeypatch, load)
     server.broadcast = lambda event, **_kwargs: events.append(event)
     server._imports._run_selections(["first.wav", "second.wav"], ACCEPTED)
 
@@ -482,7 +484,11 @@ def test_import_authorized_decode_failure_retains_friendly_reason_and_queue(
             {"type": "import.progress", "file": name, "status": "transcribing"},
             {
                 "type": "import.progress", "file": name, "status": "failed",
-                "reason": "This format could not be transcribed. Convert it to WAV and try again.",
+                "reason": (
+                    "This file couldn't be read. Check that it plays, then try again."
+                    if decode_error is FileNotFoundError
+                    else "This file couldn't be transcribed. Try again."
+                ),
             },
         ]
     ]
@@ -519,7 +525,7 @@ def test_import_releases_real_file_selections_after_interrupted_decode(
         assert release.wait(timeout=5)
         return SimpleNamespace(size=1), 16000
 
-    monkeypatch.setattr(main, "_load_audio_file", decode)
+    stub_import_audio(monkeypatch, decode)
     server.broadcast = lambda event, **_kwargs: events.append(event)
     try:
         assert server._imports.try_start(list(batch.selections), ACCEPTED)

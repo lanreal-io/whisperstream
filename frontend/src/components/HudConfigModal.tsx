@@ -1005,7 +1005,7 @@ export function HudConfigModal({
               </p>
             ) : (
               <div>
-                <SettingRow title="What to read" description="Code blocks and raw links are skipped.">
+                <SettingRow title="What to read" description={(config.agent_speech_content ?? "summary") === "summary" ? "Reads only the agent's one-line summary. Choose Full response to hear everything." : "Code blocks and raw links are skipped."}>
                   <Dropdown value={config.agent_speech_content ?? "summary"}
                     options={[{ value: "summary", label: "Spoken summary" }, { value: "short", label: "Full response when short" }, { value: "full", label: "Full response" }]}
                     onChange={(agent_speech_content) => onConfigChange({ agent_speech_content })} ariaLabel="What to read" triggerClassName="w-[220px]" panelWidth={250} />
