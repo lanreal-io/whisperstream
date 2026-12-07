@@ -149,24 +149,36 @@ impl EngineProcessAdapter for WindowsEngineAdapter {
         self.child = Some(child);
 
         let exit_status = Arc::clone(&self.exit_status);
+        let generation = self.generation;
         tauri::async_runtime::spawn(async move {
+            // Sidecar output can carry paths or exception text, so only its
+            // volume is persisted; the engine's own safe log owns the detail.
+            let mut stdout_lines: u64 = 0;
+            let mut stderr_lines: u64 = 0;
             while let Some(event) = rx.recv().await {
                 match event {
                     CommandEvent::Stdout(line) => {
+                        stdout_lines += 1;
                         eprintln!("[sidecar stdout] {}", String::from_utf8_lossy(&line));
                     }
                     CommandEvent::Stderr(line) => {
+                        stderr_lines += 1;
                         eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&line));
                     }
                     CommandEvent::Terminated(status) => {
                         if let Ok(mut slot) = exit_status.lock() {
                             *slot = status.code;
                         }
-                        eprintln!("[sidecar] terminated status_code={:?}", status.code);
+                        crate::engine_diagnostics::record(&format!(
+                            "[Engine] process exited generation={generation} status_code={:?} stdout_lines={stdout_lines} stderr_lines={stderr_lines}",
+                            status.code
+                        ));
                         break;
                     }
                     CommandEvent::Error(_) => {
-                        eprintln!("[sidecar] event error");
+                        crate::engine_diagnostics::record(&format!(
+                            "[Engine] process event error generation={generation}"
+                        ));
                     }
                     _ => {}
                 }

@@ -5811,6 +5811,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         log_dir=get_log_dir(),
     )
+    # First line of every run, so a start that stalls before the server is up
+    # still leaves a timestamp to compare with the shell's spawn record.
+    _logger.info(
+        "startup begin mode=%s",
+        "check" if args.check else "serve" if args.serve else "standalone",
+    )
 
     app: WhisperstreamApp | None = None
     try:
@@ -5823,12 +5829,17 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 from .macos_process_policy import make_backend_accessory  # noqa: PLC0415
 
                 make_backend_accessory(_logger)
+            phase_started = time.perf_counter()
             app = WhisperstreamApp(
                 verbose=args.verbose,
                 headless=True,
                 defer_model_load=True,
                 managed_policy=startup_policy,
                 file_only=args.file_only,
+            )
+            _logger.info(
+                "startup phase=app_init duration_ms=%d",
+                int((time.perf_counter() - phase_started) * 1000),
             )
             if args.lifecycle_probe_worker:
                 from .macos_stt_manager import MacosFluidAudioManager  # noqa: PLC0415
@@ -5848,6 +5859,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 app._load_stt_engine_blocking()
                 if app.stt_engine is None:
                     raise RuntimeError("fixture probe speech engine unavailable")
+            phase_started = time.perf_counter()
             from .server import WhisperstreamServer
             no_hotkeys = getattr(args, 'no_hotkeys', False) or args.file_only
             server = WhisperstreamServer(
@@ -5857,6 +5869,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 register_hotkeys=not no_hotkeys,
                 owner_pid=args.owner_pid,
                 engine_generation=args.engine_generation,
+            )
+            _logger.info(
+                "startup phase=server_init duration_ms=%d",
+                int((time.perf_counter() - phase_started) * 1000),
             )
             server.run()
             return

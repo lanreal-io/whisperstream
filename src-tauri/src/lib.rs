@@ -19,6 +19,9 @@ where
     handler
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg_attr(debug_assertions, allow(dead_code))]
+mod engine_diagnostics;
 #[cfg_attr(debug_assertions, allow(dead_code))]
 mod engine_http;
 pub mod engine_lifecycle_contract;
@@ -231,8 +234,8 @@ fn shutdown_packaged_engine(
         .map_err(|_| "engine lifecycle unavailable".to_string())?;
     match lifecycle.shutdown(reason) {
         Ok(report) => {
-            eprintln!(
-                "[tauri] engine shutdown complete reason={:?} stage={:?} generation={} cleanup_verified={}",
+            engine_diagnostics::record(&format!(
+                "[Engine] shutdown complete reason={:?} stage={:?} generation={} cleanup_verified={}",
                 report.reason,
                 report.stage,
                 lifecycle
@@ -240,14 +243,14 @@ fn shutdown_packaged_engine(
                     .map(|identity| identity.generation)
                     .unwrap_or(0),
                 report.cleanup_verified
-            );
+            ));
             Ok(())
         }
         Err(error) => {
-            eprintln!(
-                "[tauri] engine shutdown failed operation={:?} failure={:?}",
+            engine_diagnostics::record(&format!(
+                "[Engine] shutdown failed operation={:?} failure={:?}",
                 error.operation, error.failure
-            );
+            ));
             Err("engine shutdown failed".to_string())
         }
     }
@@ -701,18 +704,24 @@ pub fn run() {
                     PlatformEngineAdapter::new(app.handle().clone(), spawn_mode)
                 };
                 let mut lifecycle = EngineLifecycle::new(adapter);
+                let spawn_started = std::time::Instant::now();
                 let identity = lifecycle.spawn().map_err(|error| {
+                    engine_diagnostics::record(&format!(
+                        "[Engine] spawn failed operation={:?} failure={:?}",
+                        error.operation, error.failure
+                    ));
                     std::io::Error::other(format!(
                         "packaged engine spawn failed operation={:?} failure={:?}",
                         error.operation, error.failure
                     ))
                 })?;
-                eprintln!(
-                    "[tauri] engine spawned pid={} parent_pid={} generation={}",
+                engine_diagnostics::record(&format!(
+                    "[Engine] spawned pid={} parent_pid={} generation={} readiness_timeout_ms={}",
                     identity.pid,
                     identity.parent_pid.unwrap_or(0),
-                    identity.generation
-                );
+                    identity.generation,
+                    engine_lifecycle_contract::READINESS_TIMEOUT.as_millis()
+                ));
 
                 let lifecycle = Arc::new(Mutex::new(lifecycle));
                 #[cfg(target_os = "windows")]
@@ -725,19 +734,35 @@ pub fn run() {
                 ));
                 tauri::async_runtime::spawn_blocking(move || {
                     let Ok(mut lifecycle) = lifecycle.lock() else {
-                        eprintln!("[tauri] engine readiness failed failure=lifecycle-unavailable");
+                        engine_diagnostics::record(
+                            "[Engine] readiness failed failure=lifecycle_unavailable",
+                        );
                         return;
                     };
                     match lifecycle.await_ready() {
-                        Ok(()) => {
-                            eprintln!("[tauri] engine ready generation={}", identity.generation)
-                        }
+                        Ok(()) => engine_diagnostics::record(&format!(
+                            "[Engine] ready generation={} elapsed_ms={}",
+                            identity.generation,
+                            spawn_started.elapsed().as_millis()
+                        )),
                         Err(error) => {
-                            eprintln!(
-                                "[tauri] engine readiness failed operation={:?} failure={:?}",
-                                error.operation, error.failure
-                            );
-                            let _ = lifecycle.shutdown(EngineShutdownReason::AppExit);
+                            engine_diagnostics::record(&format!(
+                                "[Engine] readiness failed operation={:?} failure={:?} elapsed_ms={} exit={:?}",
+                                error.operation,
+                                error.failure,
+                                spawn_started.elapsed().as_millis(),
+                                lifecycle.exit()
+                            ));
+                            match lifecycle.shutdown(EngineShutdownReason::AppExit) {
+                                Ok(report) => engine_diagnostics::record(&format!(
+                                    "[Engine] stopped after readiness failure stage={:?} cleanup_verified={}",
+                                    report.stage, report.cleanup_verified
+                                )),
+                                Err(error) => engine_diagnostics::record(&format!(
+                                    "[Engine] stop after readiness failure failed operation={:?} failure={:?}",
+                                    error.operation, error.failure
+                                )),
+                            }
                         }
                     }
                 });
