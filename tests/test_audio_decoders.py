@@ -7,6 +7,7 @@ without FFmpeg gets. Chain order and the Mac binding are tested with fakes.
 from __future__ import annotations
 
 import ctypes
+import functools
 import shutil
 import struct
 import subprocess
@@ -27,6 +28,18 @@ from whisperstream.audio_stream import (
 
 TONE_SECONDS = 2.0
 _FFMPEG = shutil.which("ffmpeg")
+
+
+@functools.cache
+def _ffmpeg_encoders() -> frozenset[str]:
+    """Encoder names this machine's ffmpeg was built with (builds differ by platform)."""
+    listing = subprocess.run(
+        [_FFMPEG, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True
+    ).stdout
+    return frozenset(
+        parts[1] for line in listing.splitlines()
+        if len(parts := line.split()) >= 2 and len(parts[0]) == 6 and parts[0][0] == "A"
+    )
 
 
 def _tone(rate: int = 44_100) -> np.ndarray:
@@ -85,6 +98,10 @@ _OS_DECODER = {"win32": "media_foundation", "darwin": "ext_audio_file"}.get(sys.
 def test_encoded_formats_decode_without_ffmpeg(tmp_path, monkeypatch, suffix, codec, expected):
     if expected is None:
         pytest.skip("no OS decoder on this platform")
+    # The encoder only makes the fixture. Homebrew's ffmpeg, for one, ships
+    # without libvorbis; that says nothing about the app's decoder.
+    if codec[-1] not in _ffmpeg_encoders():
+        pytest.skip(f"this ffmpeg cannot encode {codec[-1]} test files")
     source = tmp_path / "tone.wav"
     _write_float_wav(source, _tone(), 44_100)
     encoded = tmp_path / f"tone.{suffix}"
