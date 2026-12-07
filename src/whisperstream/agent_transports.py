@@ -116,7 +116,9 @@ class HookDeliveredTurns:
     A mod whose timer is paused (a background session) cannot claim the Stop
     hook, so the hook speaks the turn. The paused mod still holds that turn
     and sends it when its timer resumes, seconds or minutes later. ``consume``
-    lets the transport drop that one re-send. Each hook delivery cancels at
+    lets the transport drop that one re-send. Every hook-delivered turn is
+    recorded, because a mod not yet seen by this backend (for example just
+    after a restart) may still hold a copy. Each hook delivery cancels at
     most one mod completion, and a session's records end at its next prompt,
     so an equal answer in a later turn is never dropped.
 

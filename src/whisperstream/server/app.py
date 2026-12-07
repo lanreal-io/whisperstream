@@ -10274,7 +10274,10 @@ class WhisperstreamServer:
             if kind == "response":
                 # The same turn reaches us once per route. A Stop hook that ran
                 # while the mod looked stale already delivered it, so drop the
-                # mod's copy when its paused timer resumes and sends it.
+                # mod's copy when its paused timer resumes and sends it. The hook
+                # records every turn it delivers: poll history is in memory, so
+                # after a backend restart a mod that has not polled yet is
+                # unknown here but can still send its copy of this turn.
                 turn_key = result.get("spoken_summary") or result.get("text")
                 if persistent_transport:
                     if self._claude_hook_delivered is not None and self._claude_hook_delivered.consume(
@@ -10284,9 +10287,7 @@ class WhisperstreamServer:
                             "[ClaudeMod] completion dropped reason=hook_delivered"
                         )
                         return {}
-                elif self._claude_mod_poll_gaps is not None and self._claude_mod_poll_gaps.seen(
-                    raw_session_id
-                ):
+                else:
                     self._get_claude_hook_delivered().record(raw_session_id, turn_key)
                 if (
                     bound_session is not None
