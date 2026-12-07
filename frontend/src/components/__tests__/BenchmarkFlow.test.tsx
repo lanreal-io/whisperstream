@@ -896,6 +896,7 @@ describe("single-model first-setup results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start using it" }));
     expect(onVerdict).toHaveBeenCalledWith({
       kind: "viable", appliedModelId: "stream-1-mini", verdicts: { "stream-1-mini": "viable" },
+      discardModelIds: [],
     });
   });
 
@@ -924,6 +925,7 @@ describe("single-model first-setup results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use Gemini's free tier" }));
     expect(onVerdict).toHaveBeenCalledWith({
       kind: "unviable", freshlyDownloaded: true, verdicts: { "stream-1-mini": "unviable" },
+      discardModelIds: ["stream-1-mini"],
     });
   });
 });
@@ -1071,5 +1073,120 @@ describe("inline variant (onboarding)", () => {
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/local-download/cancel"))).toBe(true),
     );
+  });
+});
+
+describe("chosen model with a Stream-1 Mini fallback", () => {
+  type V = "viable" | "marginal" | "unviable";
+  const TPS: Record<V, number> = { viable: 70, marginal: 42, unviable: 20 };
+  const GEMMA = "gemma4-e2b-instruct";
+  const MINI = "stream-1-mini";
+
+  function renderPick({
+    failureFallback = "gemini" as "gemini" | "current" | "local",
+    currentCleanupEnabled = false,
+  } = {}) {
+    const harness = benchmarkHarness();
+    const onVerdict = vi.fn();
+    render(<BenchmarkFlow startPhase="intro" mode="setup" benchMode="manual"
+      benchModelId={GEMMA} fallbackModelId={MINI} benchModelSize="3.3 GB"
+      failureFallback={failureFallback} currentCleanupEnabled={currentCleanupEnabled}
+      currentModelId={MINI} subscribe={harness.subscribe}
+      onCancel={vi.fn()} onVerdict={onVerdict} />);
+    return { harness, onVerdict };
+  }
+
+  function emitPair(harness: ReturnType<typeof benchmarkHarness>, picked: V, mini: V | null, fetched = [GEMMA, MINI]) {
+    harness.emit({
+      type: "benchmark.result", mode: "manual", verdict: picked, model_downloaded: true,
+      freshly_downloaded: fetched.includes(GEMMA), measured_model_id: GEMMA, measured_tok_per_s: TPS[picked],
+      verdicts: mini ? { [GEMMA]: picked, [MINI]: mini } : { [GEMMA]: picked },
+      fetched,
+      fallback: { model_id: MINI, verdict: mini, measured_tok_per_s: mini ? TPS[mini] : null, freshly_downloaded: fetched.includes(MINI) },
+    });
+  }
+
+  it("asks the backend for the fallback", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    globalThis.fetch = fetchMock;
+    renderPick();
+    fireEvent.click(screen.getByRole("button", { name: "Start speed check" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({
+      mode: "manual", model_id: GEMMA, fallback_model_id: MINI,
+    });
+  });
+
+  it("a fast chosen model succeeds and drops a freshly downloaded Mini", async () => {
+    const { harness, onVerdict } = renderPick();
+    emitPair(harness, "viable", null);
+    fireEvent.click(await screen.findByRole("button", { name: "Start using it" }));
+    expect(onVerdict).toHaveBeenCalledWith({
+      kind: "viable", appliedModelId: GEMMA, verdicts: { [GEMMA]: "viable" }, discardModelIds: [MINI],
+    });
+  });
+
+  it.each([
+    ["marginal", "viable", "Customizable runs slowly here", "Use Customizable anyway", "Use Stream-1 Mini"],
+    ["unviable", "viable", "Customizable is too slow for this computer", "Keep enhancement off", "Use Stream-1 Mini"],
+    ["marginal", "marginal", "Both models run slowly here", "Use Customizable anyway", "Keep enhancement off"],
+    ["unviable", "marginal", "Customizable is too slow for this computer", "Use Stream-1 Mini anyway", "Keep enhancement off"],
+    ["marginal", "unviable", "Customizable runs slowly here", "Use Customizable anyway", "Keep enhancement off"],
+  ] as const)("%s chosen model with %s Mini shows both results and two choices", async (picked, mini, title, left, right) => {
+    const { harness } = renderPick();
+    emitPair(harness, picked, mini);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    const rows = document.querySelectorAll("[data-benchmark-result]");
+    expect([...rows].map((row) => row.getAttribute("data-verdict"))).toEqual([picked, mini]);
+    const buttons = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(buttons).toEqual([left, right]);
+  });
+
+  it("using the slow chosen model keeps Mini on disk", async () => {
+    const { harness, onVerdict } = renderPick();
+    emitPair(harness, "marginal", "viable");
+    fireEvent.click(await screen.findByRole("button", { name: "Use Customizable anyway" }));
+    expect(onVerdict).toHaveBeenCalledWith({
+      kind: "marginal", appliedModelId: GEMMA, verdicts: { [GEMMA]: "marginal", [MINI]: "viable" }, discardModelIds: [],
+    });
+  });
+
+  it("using Mini drops the freshly downloaded chosen model", async () => {
+    const { harness, onVerdict } = renderPick();
+    emitPair(harness, "unviable", "viable");
+    fireEvent.click(await screen.findByRole("button", { name: "Use Stream-1 Mini" }));
+    expect(onVerdict).toHaveBeenCalledWith({
+      kind: "viable", appliedModelId: MINI, verdicts: { [GEMMA]: "unviable", [MINI]: "viable" }, discardModelIds: [GEMMA],
+    });
+  });
+
+  it("declining keeps the current setup and drops both fresh downloads", async () => {
+    const { harness, onVerdict } = renderPick({ currentCleanupEnabled: true, failureFallback: "current" });
+    emitPair(harness, "unviable", "viable");
+    fireEvent.click(await screen.findByRole("button", { name: "Keep my current setup" }));
+    expect(onVerdict).toHaveBeenCalledWith({
+      kind: "marginal", appliedModelId: null, verdicts: { [GEMMA]: "unviable", [MINI]: "viable" }, discardModelIds: [GEMMA, MINI],
+    });
+  });
+
+  it("both too slow offers keep off, Gemini and a retry link", async () => {
+    const { harness, onVerdict } = renderPick();
+    emitPair(harness, "unviable", "unviable", [MINI]);
+    expect(await screen.findByRole("heading", { name: "This computer is too slow for local enhancement" })).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-benchmark-result]")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Test again" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keep enhancement off" }));
+    expect(onVerdict).toHaveBeenCalledWith({
+      kind: "unviable", freshlyDownloaded: false, verdicts: { [GEMMA]: "unviable", [MINI]: "unviable" },
+      discardModelIds: [MINI], declineFallback: true,
+    });
+  });
+
+  it("both too slow in Lockdown never offers Gemini", async () => {
+    const { harness } = renderPick({ failureFallback: "local" });
+    emitPair(harness, "unviable", "unviable");
+    await screen.findByRole("heading", { name: "This computer is too slow for local enhancement" });
+    expect(screen.queryByRole("button", { name: "Use Gemini's free tier" })).toBeNull();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Test again", "Dismiss"]);
   });
 });

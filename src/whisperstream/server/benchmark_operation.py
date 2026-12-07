@@ -32,12 +32,18 @@ class BenchmarkOperation:
         self.thread: threading.Thread | None = None
         self.recheck_pending = False
 
-    def try_start(self, *, mode: str, model_id: str | None) -> bool:
+    def try_start(
+        self, *, mode: str, model_id: str | None,
+        fallback_model_id: str | None = None,
+    ) -> bool:
         existing = self.thread
         if existing is not None and existing.is_alive():
             return False
+        kwargs: dict[str, Any] = {"mode": mode, "model_id": model_id}
+        if fallback_model_id:
+            kwargs["fallback_model_id"] = fallback_model_id
         thread = threading.Thread(
-            target=self.run, kwargs={"mode": mode, "model_id": model_id},
+            target=self.run, kwargs=kwargs,
             daemon=True, name="WhisperstreamBenchmark",
         )
         self.thread = thread
@@ -219,15 +225,19 @@ class BenchmarkOperation:
         })
 
     def run(
-        self, *, mode: str = "auto", model_id: Optional[str] = None
+        self, *, mode: str = "auto", model_id: Optional[str] = None,
+        fallback_model_id: Optional[str] = None,
     ) -> None:
         """Measure the selected model; auto (and bodyless) requests measure Stream-1 Mini.
 
-        Infrastructure failures never become cached hardware verdicts.
+        A manual request with ``fallback_model_id`` downloads both models up
+        front, measures the selected model, and measures the fallback only when
+        the selected model is not viable. Infrastructure failures never become
+        cached hardware verdicts.
         """
         try:
             if mode == "manual":
-                self.run_manual(model_id)
+                self.run_manual(model_id, fallback_model_id=fallback_model_id)
             else:
                 self.run_auto()
         finally:
@@ -243,19 +253,63 @@ class BenchmarkOperation:
         result["mode"] = "auto"
         self.publish(result)
 
-    def run_manual(self, model_id: Optional[str], *, _results: list[dict] | None = None, _cancel_event: threading.Event | None = None) -> None:
-        """MANUAL SINGLE-MODEL: bench exactly the one selected model.
+    def _download_all(self, model_ids: list[str], cancel_event: threading.Event) -> dict[str, bool] | None:
+        """Download every missing model under one combined progress total.
 
-        Benches EXACTLY ``model_id`` (Gemma included), downloading it without
-        changing the active model. The frontend applies a successful explicit
-        choice after the result. It measures every real device and CAN return
-        ``marginal`` (which arms the manual consent dialogs). No descend or
-        ladder.
+        Returns ``{model_id: freshly_downloaded}``, or ``None`` when a GGUF is
+        still missing afterwards. ``DownloadCancelled`` propagates. Progress
+        events report bytes across all files so the frontend shows one bar;
+        catalog sizes stand in for files whose real size is not yet known.
+        """
+        from ..enhancement_models import get_local_bundled_model
+
+        sizes = {
+            mid: int((get_local_bundled_model(mid) or {}).get("disk_mb") or 0) * 1024 * 1024
+            for mid in model_ids
+        }
+        done_bytes = 0
+        fresh: dict[str, bool] = {}
+        for mid in model_ids:
+            def on_progress(downloaded: int, total: int, *, _mid=mid, _done=done_bytes) -> None:
+                if total > 0:
+                    sizes[_mid] = total
+                combined = sum(sizes.values())
+                self.broadcast({
+                    "type": "download.progress",
+                    "kind": "local_llm",
+                    "model_id": model_ids[0],
+                    "downloaded": _done + downloaded,
+                    "total": max(combined, _done + downloaded),
+                    "speed_bps": 0,
+                })
+
+            ok, existed_before = self._fetch_gguf(mid, cancel_event, on_progress)
+            if cancel_event.is_set():
+                from ..setup import DownloadCancelled
+                raise DownloadCancelled()
+            if not ok:
+                return None
+            fresh[mid] = not existed_before
+            done_bytes += sizes[mid]
+        return fresh
+
+    def run_manual(
+        self, model_id: Optional[str], *, fallback_model_id: Optional[str] = None,
+        _results: list[dict] | None = None,
+        _cancel_event: threading.Event | None = None,
+    ) -> None:
+        """Bench the selected model, then the fallback when it is not viable.
+
+        Benches EXACTLY ``model_id`` (Gemma included), downloading it (and the
+        fallback, when given) without changing the active model. The frontend
+        applies the user's choice after the result. Each model is measured on
+        every real device and CAN return ``marginal``. The terminal result
+        describes the selected model at the top level and adds ``fallback``
+        when the fallback was measured.
         """
         from ..enhancement_models import (
             LOCAL_BUNDLED_MODELS,
             get_local_bundled_model,
-            resolve_local_model_path,
         )
         from ..gpu_benchmark import (
             gpu_fingerprint,
@@ -266,17 +320,20 @@ class BenchmarkOperation:
         from ..llama_server import find_bundled_llama_server
         from ..setup import DownloadCancelled
 
-        # Resolve the model to bench. Fall back to the active local model, then
-        # the catalog default, when the caller passed nothing / an unknown id.
+        # The route rejects unknown ids; a bodyless auto request uses Mini.
         resolved = (
             model_id
             or self._current_config().enhancement_local_model
             or LOCAL_BUNDLED_MODELS[0]["id"]
         )
-        catalog_entry = get_local_bundled_model(resolved)
-        if catalog_entry is None:
+        if get_local_bundled_model(resolved) is None:
             resolved = LOCAL_BUNDLED_MODELS[0]["id"]
-            catalog_entry = LOCAL_BUNDLED_MODELS[0]
+        fallback = (
+            fallback_model_id
+            if fallback_model_id and fallback_model_id != resolved
+            and get_local_bundled_model(fallback_model_id) is not None
+            else None
+        )
 
         def emit_result(payload):
             payload.setdefault("measured_model_id", resolved)
@@ -306,43 +363,40 @@ class BenchmarkOperation:
                 {"type": "benchmark.progress", "phase": "prefilter"}
             )
             self._logger.info(
-                "[Benchmark] manual prefilter start model_id=%s", resolved
+                "[Benchmark] manual prefilter start model_id=%s fallback=%s",
+                resolved, fallback or "none",
             )
             stdout = list_devices_stdout(Path(binary_path))
             verdict = prefilter_verdict(stdout)
             self._logger.info("[Benchmark] manual prefilter verdict=%s", verdict)
 
             if verdict != "pass":
-                emit_result({
+                payload: dict[str, Any] = {
                     "type": "benchmark.result",
                     "verdict": "unviable",
                     "model_downloaded": False,
                     "freshly_downloaded": False,
                     "mode": "manual",
-                })
+                }
+                if fallback:
+                    payload["fallback"] = {
+                        "model_id": fallback, "verdict": "unviable",
+                        "measured_tok_per_s": None, "freshly_downloaded": False,
+                    }
+                emit_result(payload)
                 return
 
-            # --- Step 2: download model X without changing active config.
-            # Shares _download_thread / _download_cancel_event so cancel
-            # aborts here with NO config write. ---
+            # --- Step 2: download without changing active config. Shares the
+            # model download slot so cancel aborts here with NO config write. ---
             cancel_event = _cancel_event if _cancel_event is not None else threading.Event()
             self._set_download_activity(self.thread, cancel_event)
-
-            gguf_path = resolve_local_model_path(catalog_entry)
-            assert gguf_path is not None
+            wanted = [resolved] + ([fallback] if fallback else [])
             self._logger.info(
-                "[Benchmark] manual download start model_id=%s", resolved
+                "[Benchmark] manual download start models=%d", len(wanted)
             )
             try:
-                ok, existed_before = self._fetch_gguf(
-                    resolved, cancel_event
-                )
-                if cancel_event.is_set():
-                    self._logger.info(
-                        "[Benchmark] manual aborted reason=download_cancelled"
-                    )
-                    return
-                if not ok:
+                fresh = self._download_all(wanted, cancel_event)
+                if fresh is None:
                     self._logger.warning(
                         "[Benchmark] manual aborted "
                         "reason=gguf_missing_after_download"
@@ -361,71 +415,58 @@ class BenchmarkOperation:
             if _cancel_event is None:
                 self.broadcast({"type": "download.complete", "kind": "local_llm"})
 
-            # --- Step 3: measure model X across each real device ---
-            # A failed primary download may have selected the verified Google GGUF.
-            gguf_path = resolve_local_model_path(catalog_entry)
-            assert gguf_path is not None
-            from .. import gemma_artifacts
-            measured_artifact = (
-                gemma_artifacts.receipt(gguf_path.parent)
-                if resolved == gemma_artifacts.PUBLIC_ID else ""
-            )
             real = available_acceleration_devices(stdout)
             fingerprint = gpu_fingerprint(real)
 
-            best_device, best_tps, best_verdict = self.bench_one_rung(
-                binary_path, gguf_path, real, resolved,
-                **({"cancel_event": _cancel_event} if _cancel_event is not None else {}),
-            )
-
+            # --- Step 3: measure the selected model, then the fallback ---
+            primary = self._measure(binary_path, real, resolved, _cancel_event)
             if cancel_event.is_set():
                 return
-
-            if best_device is not None:
-                device_name = best_device.name
-                device_index = best_device.index
-                verdict_final = best_verdict
-            else:
-                device_name = ""
-                device_index = -1
-                verdict_final = "unviable"
-
-            self._logger.info(
-                "[Benchmark] manual selected verdict=%s device_selected=%s tps=%s",
-                verdict_final,
-                str(device_index >= 0).lower(),
-                f"{best_tps:.1f}" if best_tps is not None else "none",
-            )
+            measured = [primary]
+            if fallback and primary["verdict"] != "viable":
+                measured.append(self._measure(binary_path, real, fallback, _cancel_event))
+                if cancel_event.is_set():
+                    return
 
             # --- Step 4: single config write ---
             cfg = self._current_config()
-            if resolved == gemma_artifacts.PUBLIC_ID:
-                if not measured_artifact or measured_artifact != gemma_artifacts.receipt(gguf_path.parent):
-                    raise RuntimeError("Benchmark model changed during measurement")
-                cfg.enhancement_local_gpu_artifacts[resolved] = measured_artifact
-            cfg.enhancement_local_gpu_verdicts[resolved] = verdict_final
-            cfg.enhancement_local_gpu_devices[resolved] = device_index
-            cfg.enhancement_local_gpu_device_names[resolved] = device_name
-            if cfg.enhancement_local_model == resolved:
-                cfg.enhancement_local_gpu_device = device_name
-                cfg.enhancement_local_gpu_device_index = device_index
+            for m in measured:
+                mid = m["model_id"]
+                if m["artifact"]:
+                    cfg.enhancement_local_gpu_artifacts[mid] = m["artifact"]
+                cfg.enhancement_local_gpu_verdicts[mid] = m["verdict"]
+                cfg.enhancement_local_gpu_devices[mid] = m["device_index"]
+                cfg.enhancement_local_gpu_device_names[mid] = m["device_name"]
+                if cfg.enhancement_local_model == mid:
+                    cfg.enhancement_local_gpu_device = m["device_name"]
+                    cfg.enhancement_local_gpu_device_index = m["device_index"]
             cfg.enhancement_local_gpu_fingerprint = fingerprint
             self._save_config(cfg)
             self._reload_config(cfg)
 
             # --- Step 5: terminal result (viable | marginal | unviable) ---
-            emit_result({
+            payload = {
                 "type": "benchmark.result",
-                "verdict": verdict_final,
+                "verdict": primary["verdict"],
                 "model_downloaded": True,
-                "freshly_downloaded": not existed_before,
-                "device": device_name,
-                "device_index": device_index,
+                "freshly_downloaded": fresh[resolved],
+                "device": primary["device_name"],
+                "device_index": primary["device_index"],
                 "measured_model_id": resolved,
-                "measured_tok_per_s": best_tps,
-                "verdicts": {resolved: verdict_final},
+                "measured_tok_per_s": primary["tok_per_s"],
+                "verdicts": {m["model_id"]: m["verdict"] for m in measured},
+                "fetched": [mid for mid in wanted if fresh.get(mid)],
                 "mode": "manual",
-            })
+            }
+            if fallback:
+                fb = measured[1] if len(measured) > 1 else None
+                payload["fallback"] = {
+                    "model_id": fallback,
+                    "verdict": fb["verdict"] if fb else None,
+                    "measured_tok_per_s": fb["tok_per_s"] if fb else None,
+                    "freshly_downloaded": fresh.get(fallback, False),
+                }
+            emit_result(payload)
 
         except DownloadCancelled:
             return
@@ -435,3 +476,39 @@ class BenchmarkOperation:
                 type(exc).__name__,
             )
             infrastructure_error()
+
+    def _measure(self, binary_path, real_devices, model_id: str, cancel_event) -> dict[str, Any]:
+        """Measure one downloaded model and return its verdict record."""
+        from .. import gemma_artifacts
+        from ..enhancement_models import get_local_bundled_model, resolve_local_model_path
+
+        # A failed primary download may have selected the verified Google GGUF.
+        gguf_path = resolve_local_model_path(get_local_bundled_model(model_id))
+        assert gguf_path is not None
+        artifact = (
+            gemma_artifacts.receipt(gguf_path.parent)
+            if model_id == gemma_artifacts.PUBLIC_ID else ""
+        )
+        best_device, best_tps, best_verdict = self.bench_one_rung(
+            binary_path, gguf_path, real_devices, model_id,
+            **({"cancel_event": cancel_event} if cancel_event is not None else {}),
+        )
+        if model_id == gemma_artifacts.PUBLIC_ID and (
+            not artifact or artifact != gemma_artifacts.receipt(gguf_path.parent)
+        ):
+            raise RuntimeError("Benchmark model changed during measurement")
+        verdict = best_verdict if best_device is not None else "unviable"
+        self._logger.info(
+            "[Benchmark] manual selected verdict=%s device_selected=%s tps=%s",
+            verdict,
+            str(best_device is not None).lower(),
+            f"{best_tps:.1f}" if best_tps is not None else "none",
+        )
+        return {
+            "model_id": model_id,
+            "verdict": verdict,
+            "tok_per_s": best_tps,
+            "device_name": best_device.name if best_device is not None else "",
+            "device_index": best_device.index if best_device is not None else -1,
+            "artifact": artifact,
+        }

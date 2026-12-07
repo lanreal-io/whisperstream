@@ -126,7 +126,7 @@ def test_active_recovery_measures_fallback_before_resuming(tmp_path, artifacts, 
     server._loop = None
     server._benchmark.thread = None
     google = a.artifact_path(tmp_path, a.GOOGLE_ID)
-    def fetch(model_id, cancel_event):
+    def fetch(model_id, cancel_event, *_args):
         assert model_id == a.PUBLIC_ID
         if not google.exists():
             google.write_bytes(artifacts[a.GOOGLE_ID])

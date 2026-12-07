@@ -1,5 +1,5 @@
 import { ProfilesSection } from "./enhancement/ProfilesSection";
-import { useBenchmarkFlow } from "./enhancement/useBenchmarkFlow";
+import { benchmarkDownloadSize, useBenchmarkFlow } from "./enhancement/useBenchmarkFlow";
 import { buildBenchmarkVerdictPatch } from "./enhancement/benchmarkVerdictPatch";
 import { useRecipientPermission } from "./enhancement/useRecipientPermission";
 import { useProviderCredential } from "./enhancement/useProviderCredential";
@@ -953,37 +953,25 @@ export function Enhancement({
       }
       return;
     }
+    // While local enhancement is off, a pick only records the choice. Turning
+    // enhancement on then runs the shared speed check for it.
+    if (!config.enhancement_enabled || currentProvider !== "local") {
+      onConfigChange({ enhancement_local_model: id });
+      return;
+    }
     const verdict = getLocalGpuVerdict(config.enhancement_local_gpu_verdicts, id);
-    const isFineTune = LOCAL_MODEL_FIRST_PARTY[id] === true; // Stream-1 Mini
-    // A fine-tune with a cached `marginal` verdict -> consent from the cache
-    // (no re-bench).
+    // A cached `marginal` verdict -> consent from the cache (no re-bench).
     if (verdict === "marginal") {
       setSlowConsent({ modelId: id, variant: "cached" });
       return;
     }
-    // A never-benched fine-tune -> run a single-model bench first, then consent.
-    if (isFineTune && verdict === "not_run") {
-      setSlowConsent({ modelId: id, variant: "fresh" });
+    // Never benched (or too slow last time) -> the shared speed check for
+    // this model, with Stream-1 Mini as its fallback. Its verdict does the
+    // config write.
+    if (verdict !== "viable") {
+      if (!openBenchmarkFlow("intro", "setup", id)) void fetchLocalModels();
       return;
     }
-    // An un-benched Gemma -> the manual single-model BenchmarkFlow (its only
-    // bench trigger; a marginal Gemma shows the C(a) card).
-    if (id === "gemma4-e2b-instruct" && verdict === "not_run") {
-      const failureFallback = isLockdown
-        ? "local"
-        : (config.enhancement_provider || "local") === "local"
-          ? "gemini"
-          : "current";
-      setBenchmarkFlow({
-        start: "prefilter",
-        mode: "setup",
-        failureFallback,
-        benchMode: "manual",
-        benchModelId: id,
-      });
-      return;
-    }
-    if (verdict === "unviable") return;
     // Viable or a previously consented model can switch.
     onConfigChange({ enhancement_local_model: id });
   };
@@ -2280,10 +2268,13 @@ export function Enhancement({
           mode={benchmarkFlow.mode}
           benchMode={benchmarkFlow.benchMode}
           benchModelId={benchmarkFlow.benchModelId}
-          benchModelSize={(() => {
-            const model = localBundledModels.find((m) => m.id === benchmarkFlow.benchModelId);
-            return model && model.disk_mb > 0 ? formatModelSizeShort(model.disk_mb) : undefined;
-          })()}
+          fallbackModelId={benchmarkFlow.fallbackModelId}
+          benchModelSize={benchmarkDownloadSize(
+            localBundledModels,
+            installedLocalModelIds,
+            benchmarkFlow.benchModelId,
+            benchmarkFlow.fallbackModelId,
+          )}
           failureFallback={benchmarkFlow.failureFallback}
           applyModelOnSuccess={benchmarkFlow.applyModelOnSuccess}
           currentModelId={currentLocalModelId}

@@ -1,3 +1,4 @@
+import { formatModelSizeShort } from "../enhancement/localModels";
 /**
  * Vitest + Testing Library coverage for the Enhancement page.
  *
@@ -825,7 +826,7 @@ describe("Enhancement — default provider is local", () => {
     });
   });
 
-  it("first setup checks Stream-1 Mini even when the old Customizable default is stored", async () => {
+  it("checks the stored Customizable choice with a Stream-1 Mini fallback", async () => {
     const handlers = new Set<(event: AppEvent) => void>();
     const subscribe = (next: (event: AppEvent) => void) => {
       handlers.add(next);
@@ -848,27 +849,35 @@ describe("Enhancement — default provider is local", () => {
     await expandLocalConnection();
     await screen.findByRole("button", { name: /Local model:/ });
     fireEvent.click(screen.getByRole("switch"));
-    expect(await screen.findByRole("heading", { name: "Set up local enhancement" })).toBeInTheDocument();
-    expect(screen.getByText(/we'll get it first \(462 MB\)\./)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Try Customizable" })).toBeInTheDocument();
+    // The size covers both downloads: Customizable plus Stream-1 Mini.
+    expect(screen.getByText(`We'll check how fast Customizable runs on your computer. If it isn't downloaded yet, we'll get it first (${formatModelSizeShort(2962 + 462)}).`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start speed check" }));
 
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) =>
         String(url).includes("/api/enhancement/benchmark/start"),
       );
-      expect(JSON.parse(String(call![1]?.body))).toEqual({ mode: "auto" });
+      expect(JSON.parse(String(call![1]?.body))).toEqual({
+        mode: "manual", model_id: "gemma4-e2b-instruct", fallback_model_id: "stream-1-mini",
+      });
     });
     emit({
-      type: "benchmark.result", mode: "auto", verdict: "viable", model_downloaded: true,
-      freshly_downloaded: true, measured_model_id: "stream-1-mini", measured_tok_per_s: 70,
-      verdicts: { "stream-1-mini": "viable" },
+      type: "benchmark.result", mode: "manual", verdict: "marginal", model_downloaded: true,
+      freshly_downloaded: true, measured_model_id: "gemma4-e2b-instruct", measured_tok_per_s: 42,
+      verdicts: { "gemma4-e2b-instruct": "marginal", "stream-1-mini": "viable" },
+      fetched: ["gemma4-e2b-instruct", "stream-1-mini"],
+      fallback: { model_id: "stream-1-mini", verdict: "viable", measured_tok_per_s: 70, freshly_downloaded: true },
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Start using it" }));
-    // ONE combined patch activates Stream-1 Mini with its verdict.
+    // Both results show; nothing switches until the user picks.
+    expect(await screen.findByRole("heading", { name: "Customizable runs slowly here" })).toBeInTheDocument();
+    expect(onConfigChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use Stream-1 Mini" }));
+    // ONE combined patch activates Stream-1 Mini and caches both verdicts.
     expect(onConfigChange).toHaveBeenCalledWith({
       enhancement_enabled: true,
       enhancement_provider: "local",
-      enhancement_local_gpu_verdicts: { "stream-1-mini": "viable" },
+      enhancement_local_gpu_verdicts: { "gemma4-e2b-instruct": "marginal", "stream-1-mini": "viable" },
       enhancement_local_model: "stream-1-mini",
     });
   });
@@ -896,7 +905,9 @@ describe("Enhancement — default provider is local", () => {
       const call = fetchMock.mock.calls.find(([url]) =>
         String(url).includes("/api/enhancement/benchmark/start"),
       );
-      expect(JSON.parse(String(call![1]?.body))).toEqual({ mode: "manual", model_id: "gemma4-e2b-instruct" });
+      expect(JSON.parse(String(call![1]?.body))).toEqual({
+        mode: "manual", model_id: "gemma4-e2b-instruct", fallback_model_id: "stream-1-mini",
+      });
     });
   });
 
@@ -1119,6 +1130,37 @@ describe("Enhancement — Stream-1 Mini local picker", () => {
     const custom = within(panel).getByRole("option", { name: /Customizable/ });
     expect(tabbable.indexOf(within(panel).getByRole("button", { name: "Delete Customizable" })))
       .toBe(tabbable.indexOf(custom) + 1);
+  });
+
+  it("records a model pick without checking it while enhancement is off", async () => {
+    globalThis.fetch = makeFetchMock(200, catalog({ installed_ids: ["stream-1-mini"] }));
+    const onConfigChange = vi.fn();
+    renderEnhancement(
+      { enhancement_enabled: false, enhancement_local_model: "stream-1-mini", enhancement_local_gpu_verdicts: {} },
+      { onConfigChange },
+    );
+    const { panel } = await openPicker();
+    fireEvent.click(within(panel).getByRole("option", { name: /Customizable/ }));
+    expect(onConfigChange).toHaveBeenCalledWith({ enhancement_local_model: "gemma4-e2b-instruct" });
+    expect(screen.queryByRole("heading", { name: "Try Customizable" })).toBeNull();
+  });
+
+  it("checks an unchecked pick with the shared flow while enhancement is on", async () => {
+    globalThis.fetch = makeFetchMock(200, catalog({ installed_ids: ["stream-1-mini"] }));
+    const onConfigChange = vi.fn();
+    renderEnhancement(
+      {
+        enhancement_enabled: true,
+        enhancement_provider: "local",
+        enhancement_local_model: "stream-1-mini",
+        enhancement_local_gpu_verdicts: { "stream-1-mini": "viable" },
+      },
+      { onConfigChange },
+    );
+    const { panel } = await openPicker();
+    fireEvent.click(within(panel).getByRole("option", { name: /Customizable/ }));
+    expect(await screen.findByRole("heading", { name: "Try Customizable" })).toBeInTheDocument();
+    expect(onConfigChange).not.toHaveBeenCalledWith(expect.objectContaining({ enhancement_local_model: "gemma4-e2b-instruct" }));
   });
 
   it("keeps a too-slow installed model disabled but deletable", async () => {

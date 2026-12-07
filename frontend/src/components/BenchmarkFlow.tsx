@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { DownloadCard } from "./onboarding/DownloadCard";
 import { subscribeToDownloadEvents } from "../lib/socket/downloads";
@@ -77,8 +77,18 @@ type Phase =
   | "benchmark"
   | "success"
   | "marginal"
+  | "compare"
   | "failure"
   | "infrastructure_error";
+
+type ModelVerdict = "viable" | "marginal" | "unviable";
+
+/** One measured model on a two-result card. */
+interface MeasuredResult {
+  modelId: string;
+  verdict: ModelVerdict;
+  wps: number;
+}
 
 /** Terminal verdict handed back to the parent (Enhancement.tsx), which issues
  *  the single combined config patch:
@@ -103,6 +113,9 @@ export type BenchmarkVerdict =
       kind: "viable";
       appliedModelId?: string;
       verdicts?: Record<string, "viable" | "marginal" | "unviable">;
+      /** Models this check freshly downloaded that the outcome leaves unused.
+       *  The parent deletes them. Absent = nothing to delete. */
+      discardModelIds?: string[];
     }
   | {
       kind: "marginal";
@@ -111,11 +124,17 @@ export type BenchmarkVerdict =
       appliedModelId: string | null;
       // Per-model verdicts to merge into the cache.
       verdicts: Record<string, "viable" | "marginal" | "unviable">;
+      discardModelIds?: string[];
     }
   | {
       kind: "unviable";
       freshlyDownloaded: boolean;
       verdicts?: Record<string, "viable" | "marginal" | "unviable">;
+      /** When present, replaces the `freshlyDownloaded` single-model delete. */
+      discardModelIds?: string[];
+      /** The user chose to keep their current setup instead of the Gemini
+       *  route: cache the verdicts only. */
+      declineFallback?: boolean;
     };
 
 /** What the inline variant's host footer should offer. Fast and unviable
@@ -156,8 +175,12 @@ interface BenchmarkFlowProps {
   benchMode?: "auto" | "manual";
   /** The catalog id this check measures (Stream-1 Mini for "auto"). */
   benchModelId?: string;
-  /** Compact download size of `benchModelId` ("462 MB") for the intro copy and
-   *  model card. Omitted = the size is left out. */
+  /** Manual only: the model measured when `benchModelId` is not fast enough
+   *  (Stream-1 Mini). Both results then appear on one card and the user picks.
+   *  Omitted = a single-model check. */
+  fallbackModelId?: string;
+  /** Compact download size ("462 MB") for the intro copy and model card: the
+   *  total of every file this check may download. Omitted = left out. */
   benchModelSize?: string;
   /** Which failure card to show, decided by the provider at flow-open:
    *  "gemini" routes an ordinary Local failure to a free key, "current" keeps
@@ -190,6 +213,7 @@ export function BenchmarkFlow({
   mode = "setup",
   benchMode = "manual",
   benchModelId = "gemma4-e2b-instruct",
+  fallbackModelId,
   benchModelSize,
   failureFallback,
   applyModelOnSuccess = false,
@@ -249,6 +273,15 @@ export function BenchmarkFlow({
   // the result lands).
   const [measuredModelId, setMeasuredModelId] = useState<string>(initialRungId);
   const [measuredWps, setMeasuredWps] = useState<number>(0);
+  // The fallback model's measured result, when the chosen model was not fast
+  // enough and the fallback was benched too. null = single-model outcome.
+  const [fallbackResult, setFallbackResult] = useState<MeasuredResult | null>(null);
+  // Every model this check freshly downloaded (benchmark.result.fetched).
+  const fetchedRef = useRef<string[]>([]);
+  const manualFallbackId =
+    benchMode === "manual" && fallbackModelId && fallbackModelId !== benchModelId
+      ? fallbackModelId
+      : undefined;
 
   // Keep phaseRef in sync so the WS handler (registered once) reads the live
   // phase without re-subscribing on every transition.
@@ -281,7 +314,11 @@ export function BenchmarkFlow({
     benchmarkStartedRef.current = true;
     // The automatic first-setup check names no model: the backend measures
     // Stream-1 Mini. A manual check names exactly the model it measures.
-    startBenchmark({ mode: benchMode, modelId: benchMode === "auto" ? undefined : benchModelId }).catch((e) => {
+    startBenchmark({
+      mode: benchMode,
+      modelId: benchMode === "auto" ? undefined : benchModelId,
+      fallbackModelId: manualFallbackId,
+    }).catch((e) => {
       const msg = String(e);
       // 409 = a benchmark is already running (StrictMode double-invoke or a
       // concurrent re-check). Join it rather than failing the flow.
@@ -289,7 +326,7 @@ export function BenchmarkFlow({
       console.error("[Benchmark] start failed error_type=RemoteError");
       setPhase("infrastructure_error");
     });
-  }, [phase, benchMode, benchModelId]);
+  }, [phase, benchMode, benchModelId, manualFallbackId]);
 
   // Single WS subscription for benchmark.progress / benchmark.result. The
   // download leg drives DownloadCard through subscribeToDownloadEvents below.
@@ -451,12 +488,33 @@ export function BenchmarkFlow({
             : 0;
         setMeasuredModelId(measuredId);
         setMeasuredWps(wps);
+        fetchedRef.current =
+          event.fetched ?? (event.freshly_downloaded ? [measuredId] : []);
+        // The fallback counts only when it was actually measured; a fast
+        // chosen model leaves its verdict null.
+        const fb = event.fallback;
+        const fallbackMeasured =
+          fb && fb.verdict != null && fb.measured_tok_per_s != null
+            ? {
+                modelId: fb.model_id,
+                verdict: fb.verdict,
+                wps: tokPerSecToWordsPerSec(fb.measured_tok_per_s),
+              }
+            : null;
+        setFallbackResult(fallbackMeasured);
 
         // Verdict routing: viable -> success, marginal -> the slow-use consent
-        // card, unviable -> failure.
+        // card, unviable -> failure. With a measured fallback, every non-fast
+        // outcome shows both results ("compare"), except both too slow, which
+        // is the failure card with both results.
         let target: Phase;
         if (event.verdict === "viable") {
           target = "success";
+        } else if (fallbackMeasured) {
+          target =
+            event.verdict === "unviable" && fallbackMeasured.verdict === "unviable"
+              ? "failure"
+              : "compare";
         } else if (event.verdict === "marginal") {
           target = "marginal";
         } else {
@@ -529,8 +587,16 @@ export function BenchmarkFlow({
     setActiveDevice(undefined);
     setMeasuredModelId(initialRungId);
     setMeasuredWps(0);
+    setFallbackResult(null);
+    fetchedRef.current = [];
     setPhase("prefilter");
   };
+
+  // Freshly downloaded models the chosen outcome leaves unused. A model the
+  // user already had is never in `fetched`, so it is never deleted.
+  const discardExcept = (keep: readonly string[]) =>
+    fetchedRef.current.filter((id) => !keep.includes(id));
+  const keepLabel = currentCleanupEnabled ? "Keep my current setup" : "Keep enhancement off";
 
   // Cancel during download aborts the in-flight GGUF download backend-side, then
   // tears down the flow with no config write. Intro / prefilter cancel just
@@ -804,16 +870,19 @@ export function BenchmarkFlow({
                 // Recheck keeps the calmer "keep current, cache verdict" fire
                 // (no model switch). Setup/manual applies the measured winner and
                 // merges every rung's real verdict into the cache.
+                const discardModelIds = discardExcept([measuredModelId]);
                 if (isRecheck && !applyModelOnSuccess) {
                   fireVerdict({
                     kind: "viable",
                     verdicts: verdictsRef.current,
+                    discardModelIds,
                   });
                 } else {
                   fireVerdict({
                     kind: "viable",
                     appliedModelId: measuredModelId,
                     verdicts: verdictsRef.current,
+                    discardModelIds,
                   });
                 }
               }}
@@ -830,18 +899,58 @@ export function BenchmarkFlow({
             />
           )}
 
+          {phase === "compare" && fallbackResult && (
+            <ComparePhase
+              key="compare"
+              picked={{ modelId: measuredModelId, verdict: verdictsRef.current?.[measuredModelId] ?? "marginal", wps: measuredWps }}
+              fallback={fallbackResult}
+              keepLabel={keepLabel}
+              onUse={(modelId, viable) => {
+                // Using the chosen model keeps a fresh fallback on disk (it is
+                // the ready alternative). Using the fallback drops a fresh
+                // chosen model.
+                const discardModelIds =
+                  modelId === measuredModelId ? [] : discardExcept([modelId]);
+                fireVerdict(
+                  viable
+                    ? { kind: "viable", appliedModelId: modelId, verdicts: verdictsRef.current, discardModelIds }
+                    : { kind: "marginal", appliedModelId: modelId, verdicts: verdictsRef.current ?? {}, discardModelIds },
+                );
+              }}
+              onKeep={() =>
+                fireVerdict({
+                  kind: "marginal",
+                  appliedModelId: null,
+                  verdicts: verdictsRef.current ?? {},
+                  discardModelIds: discardExcept([]),
+                })
+              }
+            />
+          )}
+
           {phase === "failure" && (
             <FailurePhase
               key="failure"
               failureFallback={failureFallback}
               modelId={measuredModelId}
               measuredWps={measuredWps}
+              results={
+                fallbackResult
+                  ? [
+                      { modelId: measuredModelId, verdict: "unviable", wps: measuredWps },
+                      fallbackResult,
+                    ]
+                  : undefined
+              }
+              keepLabel={keepLabel}
               onRetry={handleRetry}
-              onGiveUp={() =>
+              onGiveUp={(declineFallback) =>
                 fireVerdict({
                   kind: "unviable",
                   freshlyDownloaded: freshlyDownloadedRef.current,
                   verdicts: verdictsRef.current,
+                  discardModelIds: discardExcept([]),
+                  ...(declineFallback ? { declineFallback: true } : {}),
                 })
               }
             />
@@ -1156,6 +1265,8 @@ function FailurePhase({
   failureFallback,
   modelId,
   measuredWps,
+  results,
+  keepLabel,
   onRetry,
   onGiveUp,
 }: {
@@ -1163,8 +1274,13 @@ function FailurePhase({
   modelId: string;
   /** Landed measured speed (words/sec) for the rose receipt bar. */
   measuredWps: number;
+  /** Both results when the fallback was measured too; replaces the chip. */
+  results?: MeasuredResult[];
+  /** Gemini route only: the decline button's label. */
+  keepLabel: string;
   onRetry: () => void;
-  onGiveUp: () => void;
+  /** `true` = the user declined the Gemini route and keeps their setup. */
+  onGiveUp: (declineFallback?: boolean) => void;
 }) {
   const isGemini = failureFallback === "gemini";
   const isLocalOnly = failureFallback === "local";
@@ -1179,17 +1295,25 @@ function FailurePhase({
         id="benchmark-heading"
         className="font-display text-[18px] font-normal text-slate text-center mb-2"
       >
-        The speed check found this computer too slow for enhancement
+        {results
+          ? "This computer is too slow for local enhancement"
+          : "The speed check found this computer too slow for enhancement"}
       </h2>
 
-      {/* The one model this check measured. */}
-      <div className="flex items-center justify-center gap-2.5 my-4">
-        <ModelChip id={modelId} status="dimmed" />
-      </div>
+      {results ? (
+        <ResultRows results={results} />
+      ) : (
+        <>
+          {/* The one model this check measured. */}
+          <div className="flex items-center justify-center gap-2.5 my-4">
+            <ModelChip id={modelId} status="dimmed" />
+          </div>
 
-      <div className="mb-4">
-        <SpeedBar mode="fill" value={measuredWps} tone="rose" />
-      </div>
+          <div className="mb-4">
+            <SpeedBar mode="fill" value={measuredWps} tone="rose" />
+          </div>
+        </>
+      )}
 
       {!isGemini && (
         <p className="text-[13px] text-steel mb-5 leading-relaxed text-center">
@@ -1199,12 +1323,150 @@ function FailurePhase({
         </p>
       )}
 
-      <div className="flex items-center justify-center gap-2.5">
-        <GlassPill onClick={onRetry}>Test again</GlassPill>
-        <PrimaryPill onClick={onGiveUp}>
-          {isGemini ? "Use Gemini's free tier" : isLocalOnly ? "Dismiss" : "Got it"}
-        </PrimaryPill>
+      {isGemini ? (
+        <>
+          <div className="flex items-center justify-center gap-2.5 [&>button]:whitespace-nowrap">
+            <GlassPill onClick={() => onGiveUp(true)}>{keepLabel}</GlassPill>
+            <PrimaryPill onClick={() => onGiveUp()}>Use Gemini's free tier</PrimaryPill>
+          </div>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="block mx-auto mt-3 px-2.5 py-1.5 text-[12px] text-steel underline underline-offset-[3px] hover:text-slate cursor-pointer"
+          >
+            Test again
+          </button>
+        </>
+      ) : (
+        <div className="flex items-center justify-center gap-2.5">
+          <GlassPill onClick={onRetry}>Test again</GlassPill>
+          <PrimaryPill onClick={() => onGiveUp()}>
+            {isLocalOnly ? "Dismiss" : "Got it"}
+          </PrimaryPill>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+   Two results (chosen model + Stream-1 Mini fallback). Each row names the
+   model with its verdict dot over the existing landed SpeedBar, whose readout
+   carries the number. Shared by the compare and both-too-slow cards.
+--------------------------------------------------------------------------- */
+function ResultRows({ results }: { results: MeasuredResult[] }) {
+  return (
+    <div className="grid gap-3.5 mt-4 mb-5" data-benchmark-results>
+      {results.map((r) => {
+        const tone = completionTone(r.verdict);
+        return (
+          <div key={r.modelId} className="relative" data-benchmark-result={r.modelId} data-verdict={r.verdict}>
+            <div className="absolute left-0 top-0 h-4 flex items-center gap-2 min-w-0 max-w-[60%]">
+              <span
+                className="w-[7px] h-[7px] rounded-full shrink-0"
+                style={{ background: `var(--color-${tone})` }}
+                aria-hidden="true"
+              />
+              <span className="text-[13px] font-medium text-slate truncate">
+                {LOCAL_MODEL_DISPLAY_LABEL[r.modelId] ?? r.modelId}
+              </span>
+            </div>
+            <SpeedBar mode="fill" value={r.wps} tone={tone} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+   Compare phase: the chosen model was not fast enough, so Stream-1 Mini was
+   checked too and at least one of them can run. Both results show and the
+   user picks; nothing switches on its own (they did not choose Mini). Buttons
+   sit side by side: secondary left, primary right. Each fires ONE verdict.
+--------------------------------------------------------------------------- */
+function ComparePhase({
+  picked,
+  fallback,
+  keepLabel,
+  onUse,
+  onKeep,
+}: {
+  picked: MeasuredResult;
+  fallback: MeasuredResult;
+  keepLabel: string;
+  /** `viable` = the model runs well (cache + enable through the viable path). */
+  onUse: (modelId: string, viable: boolean) => void;
+  onKeep: () => void;
+}) {
+  const name = (id: string) => LOCAL_MODEL_DISPLAY_LABEL[id] ?? id;
+  const P = name(picked.modelId);
+  const F = name(fallback.modelId);
+  const pickedSlow = picked.verdict === "marginal";
+  const usePicked = (
+    <GlassPill onClick={() => onUse(picked.modelId, false)}>{`Use ${P} anyway`}</GlassPill>
+  );
+  const keep = (primary: boolean) =>
+    primary ? <PrimaryPill onClick={onKeep}>{keepLabel}</PrimaryPill> : <GlassPill onClick={onKeep}>{keepLabel}</GlassPill>;
+
+  let title: string;
+  let buttons: ReactNode;
+  let foot: string | null;
+  if (fallback.verdict === "viable") {
+    title = pickedSlow ? `${P} runs slowly here` : `${P} is too slow for this computer`;
+    buttons = (
+      <>
+        {pickedSlow ? usePicked : keep(false)}
+        <PrimaryPill onClick={() => onUse(fallback.modelId, true)}>{`Use ${F}`}</PrimaryPill>
+      </>
+    );
+    foot = pickedSlow ? `${P} may take longer after you finish speaking.` : null;
+  } else if (pickedSlow) {
+    // Fallback slow or too slow: "use anyway" names the model the user chose.
+    title =
+      fallback.verdict === "marginal" ? "Both models run slowly here" : `${P} runs slowly here`;
+    buttons = (
+      <>
+        {usePicked}
+        {keep(true)}
+      </>
+    );
+    foot =
+      fallback.verdict === "marginal"
+        ? "Enhancement may take longer after you finish speaking."
+        : `${P} may take longer after you finish speaking.`;
+  } else {
+    // Chosen model too slow, fallback slow.
+    title = `${P} is too slow for this computer`;
+    buttons = (
+      <>
+        <GlassPill onClick={() => onUse(fallback.modelId, false)}>{`Use ${F} anyway`}</GlassPill>
+        {keep(true)}
+      </>
+    );
+    foot = `${F} may take longer after you finish speaking.`;
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+    >
+      <h2
+        id="benchmark-heading"
+        className="font-display text-[18px] font-normal text-slate text-center mb-2"
+      >
+        {title}
+      </h2>
+      <ResultRows results={[picked, fallback]} />
+      <div className="flex items-center justify-center gap-2.5 [&>button]:whitespace-nowrap">
+        {buttons}
       </div>
+      {foot && (
+        <p className="text-[12px] text-steel leading-relaxed text-center mt-4">{foot}</p>
+      )}
     </motion.div>
   );
 }

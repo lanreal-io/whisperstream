@@ -2370,7 +2370,7 @@ class TestBenchmarkEndpoints:
         }
 
     def test_start_manual_body_wires_kwargs(self):
-        """POST {"mode":"manual","model_id":"stream-1"} threads those kwargs."""
+        """POST {"mode":"manual","model_id":"stream-1-mini"} threads those kwargs."""
         client, server = _make_client()
 
         with (
@@ -2384,14 +2384,14 @@ class TestBenchmarkEndpoints:
 
             resp = client.post(
                 "/api/enhancement/benchmark/start",
-                json={"mode": "manual", "model_id": "stream-1"},
+                json={"mode": "manual", "model_id": "stream-1-mini"},
             )
 
         assert resp.status_code == 200
         assert resp.json()["status"] == "started"
         assert MockThread.call_args.kwargs["kwargs"] == {
             "mode": "manual",
-            "model_id": "stream-1",
+            "model_id": "stream-1-mini",
         }
 
     def test_start_logs_requested_and_active_models(self, caplog):
@@ -2410,12 +2410,12 @@ class TestBenchmarkEndpoints:
             thread_cls.return_value = mock_thread
             response = client.post(
                 "/api/enhancement/benchmark/start",
-                json={"mode": "manual", "model_id": "stream-1"},
+                json={"mode": "manual", "model_id": "stream-1-mini"},
             )
 
         assert response.status_code == 200
         assert (
-            "[Benchmark] start requested mode=manual requested_model=stream-1 "
+            "[Benchmark] start requested mode=manual requested_model=stream-1-mini "
             "active_model=gemma4-e2b-instruct"
         ) in caplog.messages
 
@@ -2534,8 +2534,8 @@ class TestRunBenchmarkWorker:
         leg the auto ladder calls directly) plus the binary/list/dir/run_benchmark
         seams, so no GPU, binary, or network is required.
         """
-        def fetch_with_artifact(model_id, cancel_event):
-            result = fetch_side_effect(model_id, cancel_event)
+        def fetch_with_artifact(model_id, cancel_event, *_args):
+            result = fetch_side_effect(model_id, cancel_event, *_args)
             if result[0] and not cancel_event.is_set():
                 from whisperstream.enhancement_models import get_local_bundled_model
                 entry = get_local_bundled_model(model_id)
@@ -2567,7 +2567,7 @@ class TestRunBenchmarkWorker:
     @staticmethod
     def _fetch_ok(order=None, existed=False):
         """A ``_fetch_gguf_streaming`` stub: records the fetch + returns (ok, existed)."""
-        def _fetch(model_id, cancel_event):
+        def _fetch(model_id, cancel_event, *_args):
             if order is not None:
                 order.append(("fetch", model_id))
             return (True, existed)
@@ -2749,7 +2749,7 @@ class TestRunBenchmarkWorker:
         """Cancel mid-download (event set) → no benchmark.result, no config write."""
         server, broadcasts = self._server_with_broadcasts()
 
-        def _fetch_cancel(model_id, cancel_event):
+        def _fetch_cancel(model_id, cancel_event, *_args):
             # Simulate the cancel endpoint firing mid-download.
             cancel_event.set()
             return (False, False)
@@ -2772,7 +2772,7 @@ class TestRunBenchmarkWorker:
 
         server, broadcasts = self._server_with_broadcasts()
 
-        def _fetch_raise(model_id, cancel_event):
+        def _fetch_raise(model_id, cancel_event, *_args):
             raise DownloadCancelled()
 
         p1, p2, p3, p4, p5 = self._auto_patches(
@@ -3678,7 +3678,7 @@ def test_auto_measures_only_stream_1_mini(tmp_path, verdict):
     requests = []
     benched = []
 
-    def fetch(model_id, cancel_event):
+    def fetch(model_id, cancel_event, *_args):
         requests.append(model_id)
         return True, True
 
@@ -3706,7 +3706,7 @@ def test_auto_download_failure_never_benches_customizable(tmp_path):
     server, events = helper._server_with_broadcasts()
     requests = []
 
-    def fetch(model_id, cancel_event):
+    def fetch(model_id, cancel_event, *_args):
         requests.append(model_id)
         raise RuntimeError("source unavailable")
 
@@ -3757,3 +3757,126 @@ def test_model_selection_applies_its_own_server_authored_gpu():
     saved = server._app.config_manager.save.call_args.args[0]
     assert saved.enhancement_local_gpu_device_index == 2
     assert saved.enhancement_local_gpu_device == "GPU two"
+
+
+# ---------------------------------------------------------------------------
+# Shared bench flow: unknown ids, fallback chain, combined download progress
+# ---------------------------------------------------------------------------
+
+
+class TestBenchmarkFallbackChain:
+    _MINI = "stream-1-mini-vocabulary-q4_k_m.gguf"
+    _FILES = {
+        "gemma4-e2b-instruct": "gemma-4-E2B-it-Q4_K_M.gguf",
+        "stream-1": "stream-1-vocabulary-q4_k_m.gguf",
+    }
+    _PRIMARIES = pytest.mark.parametrize("picked", ["gemma4-e2b-instruct", "stream-1"])
+
+    @pytest.mark.parametrize("body", [
+        {"mode": "manual", "model_id": "no-such-model"},
+        {"mode": "manual", "model_id": "gemma4-e2b-instruct", "fallback_model_id": "nope"},
+    ])
+    def test_unknown_ids_are_rejected(self, body):
+        client, server = _make_client()
+        with patch("threading.Thread") as thread_cls:
+            resp = client.post("/api/enhancement/benchmark/start", json=body)
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "unknown_model"
+        thread_cls.assert_not_called()
+        assert server._benchmark.thread is None
+
+    @_PRIMARIES
+    def test_fallback_is_threaded_to_the_worker(self, picked):
+        client, server = _make_client()
+        with (
+            patch.object(server._benchmark, "run"),
+            patch("threading.Thread") as thread_cls,
+        ):
+            thread = MagicMock()
+            thread.is_alive.return_value = False
+            thread_cls.return_value = thread
+            resp = client.post("/api/enhancement/benchmark/start", json={
+                "mode": "manual", "model_id": picked,
+                "fallback_model_id": "stream-1-mini",
+            })
+        assert resp.status_code == 200
+        assert thread_cls.call_args.kwargs["kwargs"] == {
+            "mode": "manual", "model_id": picked,
+            "fallback_model_id": "stream-1-mini",
+        }
+
+    def _run(self, tmp_path, picked, primary, mini=None, existed=False):
+        helper = TestRunBenchmarkWorker()
+        server, events = helper._server_with_broadcasts()
+        order: list = []
+        mapping = {self._FILES[picked]: primary}
+        if mini is not None:
+            mapping[self._MINI] = mini
+        patches = helper._auto_patches(
+            server, tmp_path, helper._ONE_DEVICE,
+            helper._fetch_ok(order, existed=existed),
+            helper._bench_by_file(mapping, order),
+        )
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            server._benchmark.run(
+                mode="manual", model_id=picked,
+                fallback_model_id="stream-1-mini",
+            )
+        result = next(e for e in events if e["type"] == "benchmark.result")
+        return server, result, order
+
+    @_PRIMARIES
+    def test_viable_primary_skips_the_fallback_bench(self, tmp_path, picked):
+        server, result, order = self._run(tmp_path, picked, ("viable", 90.0))
+        assert [e[1] for e in order if e[0] == "fetch"] == [picked, "stream-1-mini"]
+        assert [e[1] for e in order if e[0] == "bench"] == [self._FILES[picked]]
+        assert result["verdict"] == "viable"
+        assert result["verdicts"] == {picked: "viable"}
+        assert result["fallback"]["verdict"] is None
+        assert result["fetched"] == [picked, "stream-1-mini"]
+
+    @_PRIMARIES
+    @pytest.mark.parametrize("primary", [("marginal", 40.0), ("unviable", 20.0)])
+    def test_slow_primary_benches_the_fallback(self, tmp_path, picked, primary):
+        server, result, order = self._run(
+            tmp_path, picked, primary, ("viable", 80.0), existed=True,
+        )
+        assert [e[1] for e in order if e[0] == "bench"] == [self._FILES[picked], self._MINI]
+        assert result["measured_model_id"] == picked
+        assert result["verdict"] == primary[0]
+        assert result["fallback"] == {
+            "model_id": "stream-1-mini", "verdict": "viable",
+            "measured_tok_per_s": 80.0, "freshly_downloaded": False,
+        }
+        assert result["fetched"] == []
+        assert server._app.config.enhancement_local_gpu_verdicts == {
+            picked: primary[0], "stream-1-mini": "viable",
+        }
+        server._app.config_manager.save.assert_called_once()
+
+    def test_download_progress_reports_one_combined_total(self):
+        from whisperstream.enhancement_models import get_local_bundled_model
+        from whisperstream.server.benchmark_operation import BenchmarkOperation
+
+        events: list[dict] = []
+
+        def fetch(model_id, cancel_event, progress):
+            size = {"gemma4-e2b-instruct": 300, "stream-1-mini": 100}[model_id]
+            progress(size // 2, size)
+            progress(size, size)
+            return True, False
+
+        op = BenchmarkOperation(
+            current_config=MagicMock(), save_config=MagicMock(),
+            reload_config=MagicMock(), fetch_gguf=fetch,
+            set_download_activity=MagicMock(), broadcast=events.append,
+            logger=MagicMock(),
+        )
+        import threading as _threading
+        fresh = op._download_all(["gemma4-e2b-instruct", "stream-1-mini"], _threading.Event())
+        assert fresh == {"gemma4-e2b-instruct": True, "stream-1-mini": True}
+        progress = [(e["downloaded"], e["total"]) for e in events]
+        mini_estimate = get_local_bundled_model("stream-1-mini")["disk_mb"] * 1024 * 1024
+        assert progress[0] == (150, 300 + mini_estimate)
+        assert progress[-1] == (400, 400)
+        assert all(e["model_id"] == "gemma4-e2b-instruct" for e in events)

@@ -21,7 +21,8 @@ class RegisteredGGUFDownload:
         self.broadcast = broadcast
 
     def fetch(
-        self, model_id: str, cancel_event: threading.Event
+        self, model_id: str, cancel_event: threading.Event,
+        progress: Callable[[int, int], None] | None = None,
     ) -> tuple[bool, bool]:
         """Download ONE GGUF, streaming ``download.progress kind=local_llm``.
 
@@ -50,6 +51,10 @@ class RegisteredGGUFDownload:
             file was already present (non-empty) BEFORE the download started,
             so the caller can distinguish a freshly-downloaded model from a
             reused one.
+
+        ``progress`` replaces the default progress broadcast with a caller
+        callback receiving raw ``(downloaded, total)`` bytes. The benchmark
+        uses it to report several files as one combined total.
         """
         from ..enhancement_models import (
             get_local_bundled_model,
@@ -71,13 +76,16 @@ class RegisteredGGUFDownload:
             asset=ModelAssetRef(model_id, ModelFamily.ENHANCEMENT),
         )
 
-        def on_progress(progress) -> None:
+        def on_progress(update) -> None:
+            if progress is not None:
+                progress(update.completed_bytes, update.total_bytes or 0)
+                return
             self.broadcast({
                 "type": "download.progress",
                 "kind": "local_llm",
                 "model_id": model_id,
-                "downloaded": progress.completed_bytes,
-                "total": progress.total_bytes or 0,
+                "downloaded": update.completed_bytes,
+                "total": update.total_bytes or 0,
                 "speed_bps": 0,
             })
 

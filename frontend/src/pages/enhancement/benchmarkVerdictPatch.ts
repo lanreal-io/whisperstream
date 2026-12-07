@@ -50,6 +50,10 @@ export function buildBenchmarkVerdictPatch(
     providerPick: null,
   };
   const cached = config.enhancement_local_gpu_verdicts;
+  // Freshly downloaded models the outcome leaves unused (for example Stream-1
+  // Mini after the chosen model ran well). Deleted after the benchmark
+  // releases the GGUF handle.
+  if (v.discardModelIds) plan.deleteModelIds = [...v.discardModelIds];
 
   if (v.kind === "viable") {
     // provider=local covers the cloud-switch case; a no-op when already local.
@@ -89,9 +93,10 @@ export function buildBenchmarkVerdictPatch(
 
   // unviable. Auto-delete only the model THIS flow freshly downloaded; a
   // pre-existing model is left alone.
-  if (v.freshlyDownloaded) plan.deleteModelIds = [ctx.benchmarkModelId];
+  if (!v.discardModelIds && v.freshlyDownloaded) plan.deleteModelIds = [ctx.benchmarkModelId];
   // Merge only REAL measured verdicts; never cache an unmeasured model.
-  if (ctx.failureFallback === "gemini") {
+  // declineFallback: the user kept their setup instead of the Gemini route.
+  if (ctx.failureFallback === "gemini" && !v.declineFallback) {
     plan.patch = {
       enhancement_enabled: true,
       enhancement_local_gpu_verdicts: { ...cached, ...(v.verdicts ?? {}) },
