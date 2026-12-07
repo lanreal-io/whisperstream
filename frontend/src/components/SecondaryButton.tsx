@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 
 // ---------------------------------------------------------------------------
 // SecondaryButton — the app's frost secondary button (round 03).
@@ -48,6 +48,8 @@ const TOKENS: Record<
 interface SecondaryButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   children: ReactNode;
+  /** React 19 passes `ref` as a prop; it reaches the button via `rest`. */
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function SecondaryButton({

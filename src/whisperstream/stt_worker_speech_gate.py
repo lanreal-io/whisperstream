@@ -31,6 +31,17 @@ class SpeechGateWorkerRuntime:
                 raise SttWorkerValidationError('speech detector is not loaded')
             admitted = self._gate.has_speech(waveform, sample_rate=rate)
             return {'admitted': admitted, 'detector_failed': self._gate.failed}, False
+        if operation == 'stream':
+            waveform, _rate = decode_audio_request(request, payload)
+            if self._gate is None:
+                raise SttWorkerValidationError('speech detector is not loaded')
+            probabilities = self._gate.stream_probabilities(waveform)
+            return {'probabilities': [float(p) for p in probabilities]}, False
+        if operation == 'stream_reset':
+            if self._gate is None:
+                raise SttWorkerValidationError('speech detector is not loaded')
+            self._gate.stream_reset()
+            return {'reset': True}, False
         if operation in {'unload', 'shutdown'}:
             if self._gate is not None:
                 self._gate.close()

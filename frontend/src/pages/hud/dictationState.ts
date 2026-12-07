@@ -9,7 +9,7 @@ import {
 import { type AppEvent } from "../../lib/socket/events";
 
 export type DictationState = "idle" | "recording" | "processing";
-type RecordingOrigin = "hud" | "push_to_talk" | "toggle" | null;
+type RecordingOrigin = "hud" | "push_to_talk" | "toggle" | "always_on" | null;
 
 export interface DictationModel {
   authoritative: boolean;
@@ -103,7 +103,8 @@ export function dictationReducer(
     const origin: RecordingOrigin =
       event.origin === "hud" ||
       event.origin === "push_to_talk" ||
-      event.origin === "toggle"
+      event.origin === "toggle" ||
+      event.origin === "always_on"
         ? event.origin
         : null;
     return {

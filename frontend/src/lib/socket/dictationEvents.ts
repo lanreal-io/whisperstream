@@ -25,7 +25,7 @@ export interface DictationStateEvent {
   version: 1;
   recording_id: number;
   phase: "recording" | "processing" | "idle";
-  origin: "push_to_talk" | "toggle" | "hud" | null;
+  origin: "push_to_talk" | "toggle" | "hud" | "always_on" | null;
   hud_enabled: boolean;
   preview_enabled: boolean;
   screen_reader_detected: boolean;

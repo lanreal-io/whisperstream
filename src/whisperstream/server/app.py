@@ -7036,6 +7036,17 @@ class WhisperstreamServer:
         desk = self._reply_desk
         return desk.capturing() if desk is not None else None
 
+    def has_painted_ptt_reply(self) -> bool:
+        """Whether a held Push to Talk would answer a painted agent surface."""
+
+        if self._diagnostics_locked():
+            return False
+        desk = self._reply_desk
+        if desk is None:
+            return False
+        self._sync_reply_question()
+        return desk.key_policy.ptt is not None
+
     def stop_routed_reply(self, mode: str) -> bool:
         """Stop only the matching routed PTT/toggle capture."""
 

@@ -220,7 +220,16 @@ export function derivePresentation({
   // a second, separately ordered message (the reply snapshot) flashed the
   // recording pill on press and release.
   const replyOwnsDictation = dictation.composeGeneration !== null;
-  if (dictation.phase !== "idle" && !replyOwnsDictation) {
+  // Always-on listens for hours, so agent questions, notices and replies keep
+  // their place above its recording presence instead of waiting for it to end
+  // (owner decision, 2026-12-07). Ordinary PTT/toggle recordings still win.
+  const alwaysOnYields =
+    dictation.origin === "always_on" &&
+    (activeQuestion !== null ||
+      transient !== null ||
+      claudeAttention !== null ||
+      hasCompletion);
+  if (dictation.phase !== "idle" && !replyOwnsDictation && !alwaysOnYields) {
     if (!dictation.hudEnabled || dictation.screenReaderDetected) {
       return { mode: "hidden" };
     }

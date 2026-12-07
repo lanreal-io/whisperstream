@@ -14,6 +14,14 @@ export interface AppConfig {
   meeting_shortcut?: string;
   /** Pauses or resumes Agents from any app. Empty means unbound (the default). */
   agents_toggle_shortcut?: string;
+  /** Tap shortcut that starts or stops always-on dictation. Empty means unbound. */
+  always_on_shortcut?: string;
+  /** Silence in seconds that ends an always-on segment (0.5-5.0, one decimal). */
+  always_on_pause_s?: number;
+  /** Also cut at short word gaps during long speech. */
+  always_on_streaming?: boolean;
+  /** Streaming cadence in seconds (5.0-30.0, one decimal). */
+  always_on_chunk_s?: number;
   /** Meeting capture and notes settings (Meeting settings and the Start
    *  meeting dialog). Every new meeting reads them when it starts. */
   meeting_capture_mic?: boolean;

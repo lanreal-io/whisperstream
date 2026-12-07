@@ -6,7 +6,8 @@ export type ErrorCode =
   | "backend_disconnect"
   | "model_load_failed"
   | "stt_engine_failed"
-  | "audio_capture_failed";
+  | "audio_capture_failed"
+  | "always_on_failed";
 
 
 export type RetryAction =

@@ -573,3 +573,27 @@ def test_receipts_and_logs_never_retain_payload(caplog) -> None:
     assert payload not in retained
     assert receipt.status is DeliveryStatus.FOCUSED_ATTEMPTED
     timers.items[0].fire()
+
+
+def test_back_to_back_deliveries_restore_the_owner_clipboard_once() -> None:
+    adapter, clipboard, _keyboard, timers = _adapter()
+    for generation, payload in ((1, "first-segment"), (2, "second-segment")):
+        adapter.deliver(
+            _request(
+                adapter,
+                request_id=f"dictation-{generation}",
+                generation=generation,
+                style=DeliveryStyle.CLIPBOARD,
+                payload=payload,
+            )
+        )
+    # The second delivery ran before the first restore: it must carry the
+    # owner's snapshot forward rather than saving the first payload.
+    assert timers.items[0].cancelled is True
+    assert adapter.pending_restore_count == 1
+    assert clipboard.value == "second-segment"
+    timers.items[0].fire()
+    assert clipboard.value == "second-segment"
+    timers.items[1].fire()
+    assert clipboard.value == "synthetic-owner-clipboard"
+    adapter.close()

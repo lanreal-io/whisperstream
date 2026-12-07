@@ -658,6 +658,15 @@ class WindowsDeliveryAdapter:
             or not self._clipboard_behavior
         ):
             return _DeliveryPreparation(effective_style=request.style)
+        carried = self._take_pending_clipboard()
+        if carried is not None:
+            # An earlier delivery's restore has not run yet, so the clipboard
+            # still holds our own pasted text. Carry the user's snapshot
+            # forward instead; back-to-back dictations restore it once.
+            return _DeliveryPreparation(
+                effective_style=DeliveryStyle.CLIPBOARD,
+                saved_clipboard=carried,
+            )
         try:
             saved = self._clipboard.paste()
         except Exception:  # noqa: BLE001 - substitute once before input
@@ -711,6 +720,16 @@ class WindowsDeliveryAdapter:
                 "clipboard restore schedule failed reason=%s", _short_exc(exc)
             )
             self._restore_pending(pending)
+
+    def _take_pending_clipboard(self) -> str | None:
+        """Cancel unsettled restores and return the oldest saved snapshot."""
+        with self._state_lock:
+            pending = list(self._pending_restores)
+            self._pending_restores.clear()
+        for item in pending:
+            if item.timer is not None:
+                item.timer.cancel()
+        return pending[0].saved if pending else None
 
     def _restore_pending(self, pending: _PendingClipboardRestore) -> None:
         with self._state_lock:

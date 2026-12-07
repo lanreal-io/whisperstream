@@ -66,9 +66,8 @@ describe("settings grouping", () => {
     expect(indicatorGroup).toContainElement(screen.getByText("Show indicator"));
     expect(indicatorGroup).toContainElement(screen.getByText("Live Preview"));
     expect(hotkeyGroup).toContainElement(screen.getByText("Push to Talk"));
-    expect(hotkeyGroup).toContainElement(
-      screen.getByText("Paste Last Transcript (Original)"),
-    );
+    expect(hotkeyGroup).toContainElement(screen.getByText("Paste Last Transcript"));
+    // Paste Last Transcript (Original) moved to Advanced (owner, 2026-12-07).
 
     // Input Style stays ungrouped below the hairline (D3: a heading is earned
     // by two or more visible rows).
@@ -235,5 +234,46 @@ describe("meeting shortcut row", () => {
       />,
     );
     expect(screen.getAllByText("This key is already used by another shortcut.").length).toBeGreaterThan(0);
+  });
+});
+
+describe("always-on row", () => {
+  it("leads Advanced, followed by the moved Paste Last Transcript (Original)", () => {
+    renderControls(makeConfig({ always_on_shortcut: "ctrl+alt+h" }));
+    const hotkeys = screen.getByRole("region", { name: "Hotkeys" });
+    expect(within(hotkeys).queryByText("Paste Last Transcript (Original)")).toBeNull();
+    const titles = screen
+      .getAllByText(/^(Always-on|Paste Last Transcript \(Original\)|Typing Delay)$/)
+      .map((node) => node.textContent);
+    expect(titles).toEqual(["Always-on", "Paste Last Transcript (Original)", "Typing Delay"]);
+  });
+
+  it("opens Advanced automatically only when Always-on is bound", () => {
+    renderControls(makeConfig());
+    expect(screen.queryByText("Always-on")).toBeNull();
+    cleanup();
+    renderControls(makeConfig({ always_on_shortcut: "ctrl+alt+h" }));
+    expect(screen.getByText("Always-on")).toBeInTheDocument();
+  });
+
+  it("gear opens the settings dialog and returns focus on close", () => {
+    renderControls(makeConfig({ always_on_shortcut: "ctrl+alt+h" }));
+    const gear = screen.getByRole("button", { name: "Always-on settings" });
+    fireEvent.click(gear);
+    expect(screen.getByRole("dialog", { name: "Always-on settings" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(gear).toHaveFocus();
+  });
+
+  it("explains a conflict with Push to Talk", () => {
+    renderControls(makeConfig({ always_on_shortcut: "right shift" }));
+    // Both rows sharing the key explain it, like every other shortcut pair.
+    expect(screen.getAllByText("This key is already used by another shortcut.")).toHaveLength(2);
+  });
+
+  it("counts as a recording shortcut for the unset advisory", () => {
+    renderControls(makeConfig({ push_to_talk_shortcut: "", always_on_shortcut: "ctrl+alt+h" }));
+    expect(screen.queryByText(/No recording shortcut is set/)).toBeNull();
   });
 });

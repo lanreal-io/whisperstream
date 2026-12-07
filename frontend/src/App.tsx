@@ -765,6 +765,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     model_load_failed:    { title: "Couldn't load the speech model",         message: "Restart Whisperstream to try again. You can also re-download the model from settings.",                      retryAction: "reload_model"     },
     stt_engine_failed:    { title: "Speech model stopped",                  message: "Whisperstream is still running, but the speech model couldn't recover. Reload the model to try again.",     retryAction: "reload_model"     },
     audio_capture_failed: { title: "Couldn't start recording",              message: "Check that your microphone is connected, then try again.",                                                    retryAction: "restart_capture"  },
+    always_on_failed:     { title: "Always-on turned off",                  message: "Speech detection stopped working. Press your Always-on shortcut to turn it back on.",                         retryAction: ""                 },
   };
   const forceErrorDialogRef = useRef<string | null>(
     import.meta.env.DEV &&
@@ -784,7 +785,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             code: code as ErrorCode,
             title: copy.title,
             message: copy.message,
-            retryAction: copy.retryAction as RetryAction,
+            retryAction: (copy.retryAction || undefined) as RetryAction | undefined,
           });
         } catch {
           /* not in Tauri context */

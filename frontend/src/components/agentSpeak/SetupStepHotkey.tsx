@@ -101,6 +101,7 @@ export function SetupStepHotkey({
       action: "Paste Last Transcript (Original)",
     },
     { shortcut: config.meeting_shortcut, action: "the meeting shortcut" },
+    { shortcut: config.always_on_shortcut ?? "", action: "the Always-on shortcut" },
     ...Object.values(config.profile_hotkeys ?? {}).map((shortcut) => ({
       shortcut,
       action: "a profile shortcut",
