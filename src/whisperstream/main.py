@@ -5818,13 +5818,6 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             _run_smoke_check(verbose=args.verbose, audio_path=args.audio)
             return
 
-        # One-release best-effort migration: remove the exact external Codex
-        # hook entries and generated forwarders written by older Whisperstream
-        # builds. This is independent of the retired config boolean.
-        from .codex_retirement import retire_codex_integration  # noqa: PLC0415
-
-        retire_codex_integration()
-
         if args.serve:
             if sys.platform == "darwin":
                 from .macos_process_policy import make_backend_accessory  # noqa: PLC0415
