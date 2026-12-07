@@ -41,12 +41,15 @@ export function useBenchmarkFlow({ localBundledModels, currentLocalModelId, avai
   >(null);
   /** Open the shared bench flow for the chosen model (`modelId`, default the
    *  stored selection). One flow serves every model: Stream-1 Mini alone, or
-   *  any other managed model with Mini as its fallback. Returns false when no
-   *  managed model can be checked. */
+   *  any other managed model with Mini as its fallback. `keepSetup` checks the
+   *  chosen model alone and keeps the current setup when it fails (for people
+   *  whose cleanup already works). Returns false when no managed model can be
+   *  checked. */
   const openBenchmarkFlow = (
     start: "intro" | "prefilter",
     mode: "setup" | "recheck" = "setup",
     modelId?: string,
+    { keepSetup = false }: { keepSetup?: boolean } = {},
   ) => {
     const targetId = modelId ?? currentLocalModelId;
     const selectedModel = localBundledModels.find((model) => model.id === targetId);
@@ -66,7 +69,9 @@ export function useBenchmarkFlow({ localBundledModels, currentLocalModelId, avai
     );
     const failureFallback = isLockdown
       ? "local"
-      : (provider || "local") === "local"
+      : keepSetup
+        ? "current"
+        : (provider || "local") === "local"
         ? "gemini"
         : "current";
 
@@ -93,7 +98,7 @@ export function useBenchmarkFlow({ localBundledModels, currentLocalModelId, avai
       benchModelId,
       // A hardware recheck re-measures the current model only.
       fallbackModelId:
-        mode === "setup" && benchModelId !== AUTO_BENCHMARK_MODEL_ID && miniAvailable
+        mode === "setup" && !keepSetup && benchModelId !== AUTO_BENCHMARK_MODEL_ID && miniAvailable
           ? AUTO_BENCHMARK_MODEL_ID
           : undefined,
       applyModelOnSuccess: mode === "setup" || benchModelId !== currentLocalModelId,

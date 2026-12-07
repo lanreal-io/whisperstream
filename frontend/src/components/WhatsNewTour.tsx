@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { WHATS_NEW_LABEL, WHATS_NEW_STEPS } from "../lib/whatsNew";
-import type { WhatsNewHero } from "../lib/whatsNew";
+import type { WhatsNewHero, WhatsNewStep } from "../lib/whatsNew";
 import { CohereTranscribeHero } from "./spotlight/heroes/CohereTranscribeHero";
 import { DictionaryBoostHero } from "./spotlight/heroes/DictionaryBoostHero";
+import { MeetingNotesHero } from "./spotlight/heroes/MeetingNotesHero";
 import { Stream1Hero } from "./spotlight/heroes/Stream1Hero";
 
 /* ---------------------------------------------------------------------------
@@ -17,6 +18,12 @@ import { Stream1Hero } from "./spotlight/heroes/Stream1Hero";
    No dismiss paths: no close control, the backdrop is inert and Escape is
    swallowed. The only exit is "Start dictating" on the final step, which fires
    `onComplete`; the caller persists the ID. Owns no app state.
+
+   Later update tours (Stream-1) reuse this shell with their own label, steps
+   and final step: a primary action, an optional secondary pill and an
+   optional inline text link after the body, with no Back. Escape and the
+   backdrop stay inert as in 2.0. With no overrides the 2.0 tour renders
+   exactly as before.
 --------------------------------------------------------------------------- */
 
 const dialogShellStyle = {
@@ -48,6 +55,7 @@ const HEROES: Record<WhatsNewHero, () => ReactNode> = {
   cohere: () => <CohereTranscribeHero />,
   boost: () => <DictionaryBoostHero />,
   stream1: () => <Stream1Hero />,
+  meetings: () => <MeetingNotesHero />,
 };
 
 /** Breathing frost bloom behind the hero (FeatureSpotlight's). Static under reduced motion. */
@@ -103,15 +111,41 @@ function TourDots({ current, total, reduce }: { current: number; total: number; 
   );
 }
 
+export interface WhatsNewTourFinalActions {
+  primaryLabel: string;
+  onPrimary: () => void;
+  /** Optional glass pill before the primary action (e.g. "Not now"). */
+  secondary?: { label: string; onClick: () => void };
+  /** Optional inline text link at the end of the final step's body. */
+  bodyLink?: { label: string; ariaLabel?: string; onClick: () => void };
+}
+
 export interface WhatsNewTourProps {
-  /** Fired only by "Start dictating" on the final step; caller persists WHATS_NEW_ID. */
-  onComplete: () => void;
+  /** Fired only by "Start dictating" on the final step; caller persists WHATS_NEW_ID.
+   *  Unused when `finalActions` is given. */
+  onComplete?: () => void;
+  /** Tour label in the hero light. Defaults to the 2.0 label. */
+  label?: string;
+  /** Steps. Defaults to the 2.0 steps. */
+  steps?: readonly WhatsNewStep[];
+  /** Platform wording for steps with `bodyFor`. */
+  platform?: "mac" | "windows";
+  /** Replaces "Start dictating" on the final step, which then shows only its
+   *  own actions (no Back). */
+  finalActions?: WhatsNewTourFinalActions;
   /** 1-based starting step, for QA states. Clamped to the step range. */
   initialStep?: number;
 }
 
-export function WhatsNewTour({ onComplete, initialStep = 1 }: WhatsNewTourProps) {
-  const total = WHATS_NEW_STEPS.length;
+export function WhatsNewTour({
+  onComplete,
+  initialStep = 1,
+  label = WHATS_NEW_LABEL,
+  steps = WHATS_NEW_STEPS,
+  platform,
+  finalActions,
+}: WhatsNewTourProps) {
+  const total = steps.length;
   const [index, setIndex] = useState(() => Math.min(Math.max(Math.round(initialStep) - 1, 0), total - 1));
   const [dir, setDir] = useState<1 | -1>(1);
   const [announcement, setAnnouncement] = useState("");
@@ -120,7 +154,8 @@ export function WhatsNewTour({ onComplete, initialStep = 1 }: WhatsNewTourProps)
   const contentRef = useRef<HTMLDivElement>(null);
   const [contentHeight, setContentHeight] = useState<number | null>(null);
   const reduce = useReducedMotion() ?? false;
-  const step = WHATS_NEW_STEPS[index];
+  const step = steps[index];
+  const body = step.bodyFor ? step.bodyFor(platform) : step.body;
   const last = index === total - 1;
 
   const go = (delta: 1 | -1) => {
@@ -128,7 +163,7 @@ export function WhatsNewTour({ onComplete, initialStep = 1 }: WhatsNewTourProps)
     if (next === index) return;
     setDir(delta);
     setIndex(next);
-    setAnnouncement(`Step ${next + 1} of ${total}: ${WHATS_NEW_STEPS[next].feature}`);
+    setAnnouncement(`Step ${next + 1} of ${total}: ${steps[next].feature}`);
   };
 
   // Non-skippable: Escape is swallowed. Enter is not bound. Tab is trapped over
@@ -234,9 +269,9 @@ export function WhatsNewTour({ onComplete, initialStep = 1 }: WhatsNewTourProps)
           <FeatureBloom reduce={reduce} />
           <div className="relative z-10 flex flex-col items-center gap-2.5">
             <p id="whats-new-label" className="m-0 font-display text-[12px] font-medium tracking-[0.04em] text-steel">
-              {WHATS_NEW_LABEL}
+              {label}
             </p>
-            <TourDots current={index + 1} total={total} reduce={reduce} />
+            {total > 1 && <TourDots current={index + 1} total={total} reduce={reduce} />}
           </div>
           <div className="relative z-10 flex h-[132px] items-center justify-center" aria-hidden="true">
             <AnimatePresence mode="wait" initial={false}>
@@ -277,12 +312,28 @@ export function WhatsNewTour({ onComplete, initialStep = 1 }: WhatsNewTourProps)
                     {step.headline}
                   </h2>
                   <p id="whats-new-body" className="m-0 max-w-[40ch] text-[13.5px] leading-relaxed text-steel">
-                    {step.body}
+                    {body}
+                    {last && finalActions?.bodyLink && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          onClick={finalActions.bodyLink.onClick}
+                          aria-label={finalActions.bodyLink.ariaLabel}
+                          className="cursor-pointer whitespace-nowrap underline underline-offset-2 transition-colors"
+                          style={{ color: "var(--color-frost-deep)" }}
+                        >
+                          {finalActions.bodyLink.label}
+                        </button>
+                      </>
+                    )}
                   </p>
-                  <p className="mb-0 mt-2.5 flex items-center gap-[7px] text-[12.5px] text-slate">
-                    <span aria-hidden="true" className="h-[5px] w-[5px] flex-none rounded-full bg-frost-deep" />
-                    {step.hint}
-                  </p>
+                  {step.hint && (
+                    <p className="mb-0 mt-2.5 flex items-center gap-[7px] text-[12.5px] text-slate">
+                      <span aria-hidden="true" className="h-[5px] w-[5px] flex-none rounded-full bg-frost-deep" />
+                      {step.hint}
+                    </p>
+                  )}
                 </motion.div>
               </AnimatePresence>
             </div>
@@ -290,24 +341,38 @@ export function WhatsNewTour({ onComplete, initialStep = 1 }: WhatsNewTourProps)
 
           {/* primary pill LAST in DOM -> right side; row right-aligned (app convention) */}
           <div className="mt-[22px] flex items-center justify-end gap-2.5">
-            {index > 0 && (
+            {index > 0 && !(last && finalActions) && (
               <button
                 type="button"
                 onClick={() => go(-1)}
-                className="cursor-pointer rounded-full px-5 py-2 text-[13px] font-medium text-slate transition-all duration-200"
+                className="cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[13px] font-medium text-slate transition-all duration-200"
                 style={glassPillStyle}
               >
                 Back
               </button>
             )}
+            {last && finalActions?.secondary && (
+              <button
+                type="button"
+                onClick={finalActions.secondary.onClick}
+                className="cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[13px] font-medium text-slate transition-all duration-200"
+                style={glassPillStyle}
+              >
+                {finalActions.secondary.label}
+              </button>
+            )}
             <button
               ref={primaryRef}
               type="button"
-              onClick={() => (last ? onComplete() : go(1))}
-              className="min-w-[84px] cursor-pointer rounded-full px-5 py-2 text-[13px] font-medium text-white transition-all duration-200"
+              onClick={() => {
+                if (!last) go(1);
+                else if (finalActions) finalActions.onPrimary();
+                else onComplete?.();
+              }}
+              className="min-w-[84px] cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[13px] font-medium text-white transition-all duration-200"
               style={gradientPillStyle}
             >
-              {last ? "Start dictating" : "Next"}
+              {last ? (finalActions?.primaryLabel ?? "Start dictating") : "Next"}
             </button>
           </div>
         </div>

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { WhatsNewTour } from "./WhatsNewTour";
-import { WHATS_NEW_ID, WHATS_NEW_STEPS } from "../lib/whatsNew";
+import { STREAM_1_CLAIM, STREAM_1_TOUR_LABEL, WHATS_NEW_ID, WHATS_NEW_STEPS, stream1TourSteps } from "../lib/whatsNew";
 
 vi.mock("framer-motion", async () => {
   const React = await import("react");
@@ -137,5 +137,69 @@ describe("WhatsNewTour", () => {
   it("clamps an out-of-range initialStep", () => {
     render(<WhatsNewTour onComplete={vi.fn()} initialStep={9} />);
     expect(headline()).toBe("Meet Stream-1 Mini");
+  });
+});
+
+describe("WhatsNewTour as the Stream-1 update tour", () => {
+  const renderStream1 = (meetings = true, link = true) => {
+    const onPrimary = vi.fn();
+    const onLink = vi.fn();
+    const onNotNow = vi.fn();
+    render(
+      <WhatsNewTour
+        label={STREAM_1_TOUR_LABEL}
+        steps={stream1TourSteps(meetings)}
+        platform="mac"
+        finalActions={{
+          primaryLabel: "Try now",
+          onPrimary,
+          secondary: { label: "Not now", onClick: onNotNow },
+          bodyLink: link
+            ? { label: "See benchmark", ariaLabel: "See benchmark (opens website)", onClick: onLink }
+            : undefined,
+        }}
+      />,
+    );
+    return { onPrimary, onLink, onNotNow };
+  };
+
+  it("shows meetings with the 2.0 navigation, then Stream-1 with Not now, Try now and an inline link", () => {
+    const { onPrimary, onLink, onNotNow } = renderStream1();
+    expect(screen.getByRole("dialog", { name: "What's new in Whisperstream" })).toBeInTheDocument();
+    expect(headline()).toBe("Record meetings and get notes");
+    expect(screen.getByText(/The audio stays on this Mac\./)).toBeInTheDocument();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Next"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Stream-1")).toBeInTheDocument();
+    expect(headline()).toBe("A more powerful cleanup model");
+    const body = document.getElementById("whats-new-body")!;
+    expect(body.textContent).toBe(`${STREAM_1_CLAIM} See benchmark`);
+    const link = screen.getByRole("button", { name: "See benchmark (opens website)" });
+    expect(body).toContainElement(link);
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+    expect(screen.queryByText("We'll check your computer can run it first.")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["See benchmark", "Not now", "Try now"]);
+    fireEvent.click(link);
+    expect(onLink).toHaveBeenCalledTimes(1);
+    expect(headline()).toBe("A more powerful cleanup model");
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(onNotNow).toHaveBeenCalledTimes(1);
+    expect(onPrimary).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try now" }));
+    expect(onPrimary).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Escape inert like the 2.0 tour", () => {
+    const { onPrimary } = renderStream1();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(onPrimary).not.toHaveBeenCalled();
+  });
+
+  it("shows only the Stream-1 slide without Meetings, and no dots or link", () => {
+    renderStream1(false, false);
+    expect(headline()).toBe("A more powerful cleanup model");
+    expect(screen.queryByText(/Step 1 of/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Not now", "Try now"]);
   });
 });

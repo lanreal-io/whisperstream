@@ -435,6 +435,7 @@ function enhancementElement(
     connected = true,
     capabilities = CAPABILITIES,
     advancedCapabilities = ADVANCED_CAPABILITIES,
+    stream1TrialSignal = undefined as number | undefined,
   } = {},
 ) {
   const config = makeConfig(configOverrides);
@@ -455,6 +456,7 @@ function enhancementElement(
       connected={connected}
       capabilities={capabilities}
       advancedCapabilities={advancedCapabilities}
+      stream1TrialSignal={stream1TrialSignal}
     />
   );
 }
@@ -3054,5 +3056,148 @@ describe("hardware check catalog readiness", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(screen.getByRole("dialog", { name: "Try cleanup on your device" })).toBeInTheDocument();
     await screen.findByRole("button", { name: "Try again" });
+  });
+});
+
+describe("Enhancement — Stream-1 update check chain", () => {
+  const STREAM_1_ROW = {
+    id: "stream-1",
+    label: "Stream-1",
+    disk_mb: 1300,
+    ram_mb: 2048,
+    source: "production",
+    artifact_available: false,
+    selectable: true,
+    downloadable: true,
+    active: false,
+  };
+  const CATALOG = {
+    ...MULTI_PRODUCTION_MODELS_RESPONSE,
+    bundled: [...MULTI_PRODUCTION_MODELS_RESPONSE.bundled, STREAM_1_ROW],
+    available_ids: [...(MULTI_PRODUCTION_MODELS_RESPONSE.available_ids ?? []), "stream-1"],
+  };
+
+  function setup(config: Partial<AppConfig>) {
+    const harness = appEventHarness();
+    const onConfigChange = vi.fn();
+    const onRequestPrivacyModal = vi.fn();
+    const benchBodies: unknown[] = [];
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes("/api/enhancement/benchmark/start")) {
+        benchBodies.push(JSON.parse(String(init?.body)));
+        return Promise.resolve(jsonResponse(200, { status: "started" }));
+      }
+      return Promise.resolve(jsonResponse(200, CATALOG));
+    });
+    renderEnhancement(config, {
+      onConfigChange,
+      onRequestPrivacyModal,
+      subscribe: harness.subscribe,
+      stream1TrialSignal: 1,
+    });
+    return { harness, onConfigChange, onRequestPrivacyModal, benchBodies };
+  }
+
+  function result(modelId: string, verdict: "viable" | "unviable") {
+    return {
+      type: "benchmark.result" as const,
+      verdict,
+      model_downloaded: true,
+      freshly_downloaded: false,
+      mode: "manual" as const,
+      measured_model_id: modelId,
+      measured_tok_per_s: verdict === "viable" ? 80 : 20,
+      verdicts: { [modelId]: verdict },
+    };
+  }
+
+  it("no-cleanup user: one check with the Mini fallback, then the user picks Mini", async () => {
+    const { harness, onConfigChange, onRequestPrivacyModal, benchBodies } = setup({
+      enhancement_enabled: false,
+      enhancement_local_model: "stream-1-mini",
+    });
+    expect(await screen.findByText("Try Stream-1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start speed check" }));
+    await waitFor(() => expect(benchBodies).toEqual([
+      { mode: "manual", model_id: "stream-1", fallback_model_id: "stream-1-mini" },
+    ]));
+    harness.emit({
+      ...result("stream-1", "unviable"),
+      verdicts: { "stream-1": "unviable", "stream-1-mini": "viable" },
+      fallback: {
+        model_id: "stream-1-mini", verdict: "viable",
+        measured_tok_per_s: 80, freshly_downloaded: false,
+      },
+      fetched: [],
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Use Stream-1 Mini" }));
+    expect(onConfigChange).toHaveBeenCalledWith(expect.objectContaining({
+      enhancement_enabled: true,
+      enhancement_provider: "local",
+      enhancement_local_model: "stream-1-mini",
+    }));
+    expect(benchBodies).toHaveLength(1);
+    expect(onRequestPrivacyModal).not.toHaveBeenCalled();
+  });
+
+  it("cloud user: checks Stream-1 alone and keeps the cloud setup when it fails", async () => {
+    const { harness, onConfigChange, onRequestPrivacyModal, benchBodies } = setup({
+      enhancement_enabled: true,
+      enhancement_provider: "gemini",
+      enhancement_local_model: "stream-1-mini",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Start speed check" }));
+    await waitFor(() => expect(benchBodies).toEqual([{ mode: "manual", model_id: "stream-1" }]));
+    harness.emit(result("stream-1", "unviable"));
+    fireEvent.click(await screen.findByRole("button", { name: "Got it" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ enhancement_local_gpu_verdicts: { "stream-1": "unviable" } });
+    expect(onConfigChange).not.toHaveBeenCalledWith(expect.objectContaining({ enhancement_provider: expect.anything() }));
+    expect(onRequestPrivacyModal).not.toHaveBeenCalled();
+  });
+
+  it("reports the signal as handled so a remount does not restart the check", async () => {
+    const onStream1TrialHandled = vi.fn();
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(200, CATALOG));
+    render(
+      <Enhancement
+        {...(enhancementElement({ enhancement_enabled: false }).props as Parameters<typeof Enhancement>[0])}
+        stream1TrialSignal={1}
+        onStream1TrialHandled={onStream1TrialHandled}
+      />,
+    );
+    expect(await screen.findByText("Try Stream-1")).toBeInTheDocument();
+    expect(onStream1TrialHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it("Mini user: Stream-1 fails and Mini stays, with no second check", async () => {
+    const { harness, onConfigChange, benchBodies } = setup({
+      enhancement_enabled: true,
+      enhancement_provider: "local",
+      enhancement_local_model: "stream-1-mini",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Start speed check" }));
+    await waitFor(() => expect(benchBodies).toHaveLength(1));
+    harness.emit(result("stream-1", "unviable"));
+    fireEvent.click(await screen.findByRole("button", { name: "Got it" }));
+    await waitFor(() => expect(screen.queryByText("Try Stream-1 Mini")).toBeNull());
+    expect(benchBodies).toHaveLength(1);
+    expect(onConfigChange).not.toHaveBeenCalledWith(expect.objectContaining({ enhancement_local_model: expect.anything() }));
+    expect(onConfigChange).not.toHaveBeenCalledWith(expect.objectContaining({ enhancement_enabled: false }));
+  });
+
+  it("Mini user: Stream-1 passes and becomes the local model", async () => {
+    const { harness, onConfigChange, benchBodies } = setup({
+      enhancement_enabled: true,
+      enhancement_provider: "local",
+      enhancement_local_model: "stream-1-mini",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Start speed check" }));
+    await waitFor(() => expect(benchBodies).toHaveLength(1));
+    harness.emit(result("stream-1", "viable"));
+    fireEvent.click(await screen.findByRole("button", { name: "Start using it" }));
+    expect(onConfigChange).toHaveBeenCalledWith(expect.objectContaining({
+      enhancement_enabled: true,
+      enhancement_local_model: "stream-1",
+    }));
   });
 });
