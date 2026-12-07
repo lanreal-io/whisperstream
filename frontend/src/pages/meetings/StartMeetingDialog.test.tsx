@@ -13,7 +13,6 @@ function renderDialog(reason?: "output-device" | "macos-version" | "permission")
       initialMic
       initialComputer
       initialKeepAudio
-      retentionDays={7}
       computerAudioUnavailable
       computerAudioUnavailableReason={reason}
       showConsent={false}

@@ -451,13 +451,17 @@ class WhisperstreamConfig:
     claude_reply_hint_dictated_replies: int = 0
     claude_permission_decisions_enabled: bool = False
     # Meeting notes. Capture sources default on; computer audio degrades to
-    # microphone only when loopback is unavailable. keep_audio=False deletes a
-    # meeting's audio once processing finishes. The notes profile id names the
+    # microphone only when loopback is unavailable. Meeting text never expires.
+    # Audio retention is one setting stored as two fields: keep_audio=False is
+    # "Until processed" (audio deleted once processing finishes); otherwise
+    # meeting_audio_retention_days deletes finished, non-failed meetings' audio
+    # after that many days (0 = Forever). The notes profile id names the
     # enhancement profile that drafts notes (Phase 3). consent_shown records
     # that the first-meeting consent reminder was shown.
     meeting_capture_mic: bool = True
     meeting_capture_computer: bool = True
     meeting_keep_audio: bool = True
+    meeting_audio_retention_days: int = 0
     meeting_auto_draft_notes: bool = False
     meeting_notes_profile_id: str = "meeting"
     # Notes model, separate from dictation. "" (the default) follows the
@@ -1018,6 +1022,14 @@ class WhisperstreamConfig:
             except (TypeError, ValueError):
                 days = 7
             merged["transcript_retention_days"] = max(0, days)
+
+        # Coerce meeting_audio_retention_days the same way; invalid -> 0 (Forever).
+        if "meeting_audio_retention_days" in merged:
+            try:
+                audio_days = int(merged["meeting_audio_retention_days"])
+            except (TypeError, ValueError):
+                audio_days = 0
+            merged["meeting_audio_retention_days"] = max(0, audio_days)
 
         # Coerce lockdown_idle_lock_seconds to a non-negative int. Mirrors the
         # transcript_retention_days coercion above. Invalid/missing -> 300 (default);

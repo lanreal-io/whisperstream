@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
 import { SecondaryButton } from "./SecondaryButton";
 
@@ -37,6 +37,9 @@ interface WaveformPlayerProps {
    *  of one jumps to the next and stops after the last, so a meeting can be
    *  heard one speaker at a time. Null or empty plays everything. */
   segments?: { start: number; end: number }[] | null;
+  /** Extra controls at the end of the control bar (e.g. a meeting's
+   *  "Delete audio" button). The page owns their behavior. */
+  actions?: ReactNode;
 }
 
 const SEEK_NUDGE_S = 5;
@@ -147,7 +150,7 @@ function SaveSpinner() {
 /** Short pauses between kept spans are played, not skipped. */
 const SEGMENT_JOIN_S = 0.6;
 
-export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, seekRequest, segments }: WaveformPlayerProps) {
+export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, seekRequest, segments, actions }: WaveformPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
@@ -452,6 +455,8 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, 
             {saving ? <SaveSpinner /> : <SaveIcon />}
           </SecondaryButton>
         )}
+
+        {actions}
       </div>
     </div>
   );

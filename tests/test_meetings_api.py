@@ -349,6 +349,30 @@ def test_keep_audio_off_deletes_audio_after_processing(store):
         h.controller.shutdown()
 
 
+def test_processing_applies_meeting_audio_window(store):
+    import time as _time
+
+    now = int(_time.time() * 1000)
+    old = store.create_meeting(created_at=now - 40 * 86_400_000)
+    store.update_meeting(old, state="ready", ended_at=now - 40 * 86_400_000)
+    old_dir = store.meeting_dir(old)
+    old_dir.mkdir(parents=True, exist_ok=True)
+    (old_dir / "seg-000000.bin").write_bytes(b"x")
+    store.update_meeting(old, audio_path=f"meetings/{old}")
+    h = Harness(store)
+    h.config.meeting_audio_retention_days = 30
+    h.config.transcript_retention_days = 7
+    try:
+        meeting_id = h.record()
+        h.controller.end()
+        h.wait_idle()
+        assert store.get_meeting(meeting_id)["has_audio"] is True
+        old_record = store.get_meeting(old)
+        assert old_record is not None and old_record["has_audio"] is False
+    finally:
+        h.controller.shutdown()
+
+
 def test_start_errors_are_typed(store):
     from whisperstream.meetings.controller import MeetingControllerError
 
@@ -856,6 +880,7 @@ def test_busy_meeting_refuses_turn_edits_and_delete(harness, api):
     assert client.post(f"/api/meetings/{meeting_id}/speakers/merge",
                        json={"source_id": "mic", "target_id": "computer"}).json() == {"error": "meeting_busy"}
     assert client.delete(f"/api/meetings/{meeting_id}").json() == {"error": "meeting_busy"}
+    assert client.delete(f"/api/meetings/{meeting_id}/audio").json() == {"error": "meeting_busy"}
     harness.controller.end()
     harness.wait_idle()
 
@@ -1178,3 +1203,51 @@ def test_api_connect_notes_provider_routes(harness, store, monkeypatch):
     assert bad.status_code == 400 and bad.json() == {"error": "invalid_key"}
     accepted["ok"] = False
     assert client.post("/api/meetings/notes-provider", json=body).status_code == 403
+
+
+def _stored_audio(store, *, state="ready"):
+    mid = store.create_meeting()
+    store.update_meeting(mid, state=state)
+    d = store.meeting_dir(mid)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "seg-000000.bin").write_bytes(b"abcd")
+    store.update_meeting(mid, audio_path=f"meetings/{mid}")
+    return mid
+
+
+def test_api_audio_storage_usage_and_delete_all(api, store):
+    client, gates = api
+    a = _stored_audio(store)
+    b = _stored_audio(store)
+    assert client.get("/api/meetings/audio-storage").json() == {"bytes": 8, "meetings": 2}
+    response = client.delete("/api/meetings/audio-storage")
+    assert response.status_code == 200 and response.json() == {"deleted": 2}
+    for mid in (a, b):
+        record = store.get_meeting(mid)
+        assert record is not None and record["has_audio"] is False
+    assert client.get("/api/meetings/audio-storage").json() == {"bytes": 0, "meetings": 0}
+
+
+def test_api_delete_one_meeting_audio_keeps_transcript(api, store):
+    client, gates = api
+    mid = _stored_audio(store)
+    response = client.delete(f"/api/meetings/{mid}/audio")
+    assert response.status_code == 200 and response.json() == {"deleted": True}
+    record = store.get_meeting(mid)
+    assert record is not None and record["has_audio"] is False
+    assert not store.meeting_dir(mid).exists()
+    missing = client.delete(f"/api/meetings/{'b' * 32}/audio")
+    assert missing.status_code == 404
+
+
+def test_api_audio_routes_respect_gates(api, store):
+    client, gates = api
+    mid = _stored_audio(store)
+    gates.locked = True
+    assert client.delete(f"/api/meetings/{mid}/audio").status_code == 423
+    assert client.delete("/api/meetings/audio-storage").status_code == 423
+    assert client.get("/api/meetings/audio-storage").status_code == 423
+    gates.locked = False
+    gates.accepted = False
+    assert client.delete(f"/api/meetings/{mid}/audio").status_code == 403
+    assert store.get_meeting(mid)["has_audio"] is True

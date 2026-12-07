@@ -66,6 +66,8 @@ _ALLOWED_ACTIONS: frozenset[str] = frozenset(
         "get",
         "get_audio",
         "delete",
+        # A meeting's audio was deleted; its transcript stays.
+        "delete_audio",
         "clear",
         "purge",
         "save",

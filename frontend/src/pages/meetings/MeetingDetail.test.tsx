@@ -25,6 +25,7 @@ vi.mock("../../lib/api/meetings", async (loadOriginal) => {
     speakerSuggestions: vi.fn(),
     fetchMeetingFile: vi.fn(),
     deleteMeeting: vi.fn(),
+    deleteMeetingAudio: vi.fn(),
   };
 });
 vi.mock("../../lib/saveBlob", () => ({ saveBlob: vi.fn() }));
@@ -778,6 +779,60 @@ describe("Delete", () => {
     );
     expect(onDeleted).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "Delete this meeting?" })).toBeNull();
+  });
+});
+
+describe("Delete audio", () => {
+  function openTranscript() {
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+  }
+
+  it("confirms, deletes the audio, refreshes and keeps the meeting", async () => {
+    mocked.deleteMeetingAudio.mockResolvedValue(undefined as never);
+    const { onDeleted, onToast, onRefresh } = setup();
+    openTranscript();
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete audio?" });
+    expect(within(dialog).getByText("You won't be able to play it back. The transcript and notes stay.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete audio" }));
+    await waitFor(() => expect(mocked.deleteMeetingAudio).toHaveBeenCalledWith("m1"));
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith({ message: "Audio deleted" }));
+    expect(onRefresh).toHaveBeenCalled();
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(mocked.deleteMeeting).not.toHaveBeenCalled();
+  });
+
+  it("keeps the audio when cancelled", async () => {
+    setup();
+    openTranscript();
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete audio?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep audio" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete audio?" })).toBeNull());
+    expect(mocked.deleteMeetingAudio).not.toHaveBeenCalled();
+  });
+
+  it("shows the failure toast", async () => {
+    mocked.deleteMeetingAudio.mockRejectedValue(new api.MeetingApiError(500, null));
+    const { onToast } = setup();
+    openTranscript();
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete audio?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete audio" }));
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith({ message: "Couldn't delete the audio. Try again." }));
+  });
+
+  it("explains missing audio instead of the player", () => {
+    setup(record({ has_audio: false }));
+    openTranscript();
+    expect(screen.getByText("Audio deleted. The transcript and notes are still here.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete audio" })).toBeNull();
+    expect(document.querySelector("audio")).toBeNull();
+  });
+
+  it("does not claim audio was deleted while recording", () => {
+    setup(record({ has_audio: false, state: "recording" }));
+    expect(screen.queryByText(/Audio deleted/)).toBeNull();
   });
 });
 

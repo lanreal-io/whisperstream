@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../../lib/api/config";
@@ -7,7 +7,13 @@ import { MeetingSettings } from "./MeetingSettings";
 
 vi.mock("../../lib/api/meetings", async (loadOriginal) => {
   const original = await loadOriginal<typeof import("../../lib/api/meetings")>();
-  return { ...original, getNotesProfiles: vi.fn(), computerAudioPermissionAction: vi.fn() };
+  return {
+    ...original,
+    getNotesProfiles: vi.fn(),
+    computerAudioPermissionAction: vi.fn(),
+    getMeetingAudioStorage: vi.fn(),
+    deleteAllMeetingAudio: vi.fn(),
+  };
 });
 
 const mocked = vi.mocked(api);
@@ -69,6 +75,8 @@ function renderSettings(
 
 beforeEach(() => {
   mocked.getNotesProfiles.mockResolvedValue(PROFILES);
+  mocked.getMeetingAudioStorage.mockResolvedValue({ bytes: 4.2 * 1024 ** 3, meetings: 18 });
+  mocked.deleteAllMeetingAudio.mockResolvedValue({ deleted: 18 });
 });
 afterEach(() => {
   cleanup();
@@ -78,7 +86,7 @@ afterEach(() => {
 describe("MeetingSettings", () => {
   it("shows the four groups from the prototype", () => {
     renderSettings();
-    for (const name of ["Notes", "Capture", "Audio", "Shortcut"]) {
+    for (const name of ["Notes", "Capture", "Storage", "Shortcut"]) {
       expect(screen.getByRole("region", { name })).toBeInTheDocument();
     }
     expect(screen.getByText("Jabra Evolve2 65")).toBeInTheDocument();
@@ -89,13 +97,43 @@ describe("MeetingSettings", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Draft meeting notes automatically" }));
     fireEvent.click(screen.getByRole("switch", { name: "Microphone" }));
     fireEvent.click(screen.getByRole("switch", { name: "Computer audio" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Keep audio for playback" }));
     expect(onConfigChange.mock.calls.map((c) => c[0])).toEqual([
       { meeting_auto_draft_notes: false },
       { meeting_capture_mic: false },
       { meeting_capture_computer: false },
-      { meeting_keep_audio: false },
     ]);
+  });
+
+  it("maps the audio picker onto keep_audio and the retention window", () => {
+    const { onConfigChange } = renderSettings({ meeting_keep_audio: true, meeting_audio_retention_days: 0 });
+    const trigger = screen.getByRole("button", { name: /Keep meeting audio/ });
+    expect(trigger.textContent).toContain("Forever");
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("option", { name: /90 days/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Keep meeting audio/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Until processed/ }));
+    expect(onConfigChange.mock.calls.map((c) => c[0])).toEqual([
+      { meeting_keep_audio: true, meeting_audio_retention_days: 90 },
+      { meeting_keep_audio: false, meeting_audio_retention_days: 0 },
+    ]);
+  });
+
+  it("shows Until processed when keep_audio is off", () => {
+    renderSettings({ meeting_keep_audio: false, meeting_audio_retention_days: 90 });
+    expect(screen.getByRole("button", { name: /Keep meeting audio/ }).textContent).toContain("Until processed");
+  });
+
+  it("shows audio usage and deletes all audio after confirming", async () => {
+    renderSettings();
+    expect(await screen.findByText(/4\.2 GB · 18 meetings/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete all audio" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete all meeting audio?" });
+    expect(dialog.textContent).toContain("You won't be able to play back 18 meetings. Their transcripts and notes stay.");
+    mocked.getMeetingAudioStorage.mockResolvedValue({ bytes: 0, meetings: 0 });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete all audio" }));
+    await waitFor(() => expect(mocked.deleteAllMeetingAudio).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("No meeting audio stored.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete all audio" })).toBeDisabled();
   });
 
   it("picks the notes profile with its Local or Cloud badge", async () => {
@@ -150,12 +188,10 @@ describe("MeetingSettings", () => {
     expect(screen.getByRole("button", { name: "Edit Team notes" })).toBeEnabled();
   });
 
-  it("follows the shared transcript retention", () => {
-    renderSettings({ transcript_retention_days: 30 });
-    expect(screen.getByText(/Meetings follow your transcript retention, currently 30 days\./)).toBeInTheDocument();
-    cleanup();
-    renderSettings({ transcript_retention_days: 0 });
-    expect(screen.getByText(/which keeps them until you delete them\./)).toBeInTheDocument();
+  it("no longer ties meetings to transcript retention", () => {
+    renderSettings({ transcript_retention_days: 7 });
+    expect(screen.queryByText(/transcript retention/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Transcripts and notes stay until you delete them\./)).toBeInTheDocument();
   });
 
   it("disables computer audio when the output device can't be captured", () => {

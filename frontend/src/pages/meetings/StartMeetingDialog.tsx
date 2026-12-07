@@ -41,8 +41,6 @@ interface StartMeetingDialogProps {
   initialMic: boolean;
   initialComputer: boolean;
   initialKeepAudio: boolean;
-  /** Transcript retention in days (0 = forever), for the keep-audio helper. */
-  retentionDays: number;
   /** Computer audio can't be captured from the current output device. */
   computerAudioUnavailable: boolean;
   /** Why: the Windows output device (default), macOS older than 14.2, or a
@@ -78,7 +76,6 @@ export function StartMeetingDialog({
   initialMic,
   initialComputer,
   initialKeepAudio,
-  retentionDays,
   computerAudioUnavailable,
   computerAudioUnavailableReason = "output-device",
   showConsent,
@@ -122,10 +119,6 @@ export function StartMeetingDialog({
 
   const computerOn = computer && !computerAudioUnavailable;
   const canStart = (mic || computerOn) && !starting;
-  const retention =
-    retentionDays > 0
-      ? `Encrypted on this device. Deleted after ${retentionDays} ${retentionDays === 1 ? "day" : "days"}.`
-      : "Encrypted on this device.";
   const start = (override?: Partial<StartMeetingChoice>) =>
     onStart({ title: title.trim(), mic, computer: computerOn, keepAudio, ...override });
 
@@ -213,10 +206,7 @@ export function StartMeetingDialog({
         )}
 
         <div className="flex items-center justify-between gap-3 mt-3.5">
-          <div>
-            <div className="text-[13px] text-slate">Keep audio for playback</div>
-            <div className="text-[11px] text-steel mt-0.5 leading-normal">{retention}</div>
-          </div>
+          <div className="text-[13px] text-slate">Keep audio for playback</div>
           <Toggle checked={keepAudio} onChange={setKeepAudio} ariaLabel="Keep audio for playback" />
         </div>
 

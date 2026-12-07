@@ -19,6 +19,8 @@ export interface AppConfig {
   meeting_capture_mic?: boolean;
   meeting_capture_computer?: boolean;
   meeting_keep_audio?: boolean;
+  /** Meeting audio window in days when meeting_keep_audio is on (0 = Forever). */
+  meeting_audio_retention_days?: number;
   meeting_auto_draft_notes?: boolean;
   meeting_notes_profile_id?: string;
   /** Notes model, separate from dictation: "" follows Enhancement, "local"
