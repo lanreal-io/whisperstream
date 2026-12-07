@@ -1,11 +1,7 @@
 // @vitest-environment node
 
 import { describe, it, expect } from "vitest";
-import {
-  namedShortcutConflict,
-  shortcutConflict,
-  WIN_CONFLICTS,
-} from "./shortcutConflict";
+import { namedShortcutConflict, shortcutConflict, WIN_CONFLICTS, alwaysOnShortcutConflict, meetingShortcutConflict } from "./shortcutConflict";
 
 describe("WIN_CONFLICTS map", () => {
   it("has exactly four entries", () => {
@@ -165,5 +161,32 @@ describe("shortcutConflict - macOS advisories", () => {
   it("does not show Windows-only advisories on macOS", () => {
     expect(shortcutConflict("cmd", "macos")).toBeNull();
     expect(shortcutConflict("cmd+d", "macos")).toBeNull();
+  });
+});
+
+describe("alwaysOnShortcutConflict", () => {
+  const base = {
+    push_to_talk_shortcut: "right shift",
+    toggle_shortcut: "",
+    paste_last_shortcut: "ctrl+alt+v",
+    paste_last_original_shortcut: "",
+    claude_view_shortcut: "ctrl+alt+`",
+  };
+  it("is quiet for a free key or no key", () => {
+    expect(alwaysOnShortcutConflict({ ...base, always_on_shortcut: "ctrl+alt+h" })).toBeNull();
+    expect(alwaysOnShortcutConflict({ ...base })).toBeNull();
+  });
+  it("flags recording, paste, view and profile keys", () => {
+    for (const key of ["right shift", "ctrl+alt+v", "ctrl+alt+`"]) {
+      expect(alwaysOnShortcutConflict({ ...base, always_on_shortcut: key })).not.toBeNull();
+    }
+    expect(
+      alwaysOnShortcutConflict({ ...base, always_on_shortcut: "f9", profile_hotkeys: { p: "f9" } }),
+    ).not.toBeNull();
+  });
+  it("makes the meeting shortcut yield to it", () => {
+    expect(
+      meetingShortcutConflict({ ...base, meeting_shortcut: "f8", always_on_shortcut: "f8" }),
+    ).not.toBeNull();
   });
 });

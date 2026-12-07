@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import sounddevice as sd
 
+from whisperstream.capture_segments import split_frames
 from whisperstream.chunking import ChunkBuffer
 from whisperstream.capture_contract import (
     CAPTURE_CHANNELS,
@@ -408,6 +409,12 @@ class WindowsCaptureAdapter:
         # authoritative, preview, chunking, or level consumer.
         self._capture_armed = threading.Event()
         self._capture_armed.set()
+        # Always-on sessions disable live pre-chunking and split authoritative
+        # audio with ``rollover``. Positions count armed samples per stream.
+        self._live_chunks = True
+        self._frame_tap: Optional[Callable[[np.ndarray, int], None]] = None
+        self._segment_base = 0
+        self._captured_samples = 0
 
     @property
     def stream_open(self) -> bool:
@@ -457,6 +464,35 @@ class WindowsCaptureAdapter:
         if callback is None and self._preview_ring is not None:
             self._preview_ring.reset()
             self._preview_ring = None
+
+    def set_live_chunks(self, enabled: bool) -> None:
+        """Enable or disable live pre-chunking for the next capture."""
+        self._live_chunks = bool(enabled)
+
+    def set_frame_tap(self, tap: Optional[Callable[[np.ndarray, int], None]]) -> None:
+        """Observe each armed block with its absolute sample position.
+
+        Called on the audio thread; the tap must only enqueue.
+        """
+        self._frame_tap = tap
+
+    def rollover(self, split_sample: int) -> np.ndarray:
+        """Return armed audio before ``split_sample`` and keep the rest.
+
+        Atomic against the audio callback. Samples already taken are never
+        returned twice, so a split behind the current segment start is empty.
+        """
+        with self._lock:
+            segment, rest = split_frames(self._frames, split_sample - self._segment_base)
+            self._frames = rest
+            self._segment_base += segment.size
+        return segment
+
+    def reset_preview(self) -> None:
+        """Start the preview ring over, for a new always-on segment."""
+        ring = self._preview_ring
+        if ring is not None:
+            ring.reset()
 
     def preview_snapshot(self) -> PreviewAudioSnapshot:
         """Return the latest preview tail without touching authoritative audio."""
@@ -511,7 +547,7 @@ class WindowsCaptureAdapter:
         return True
 
     def _prepare_stream_work(self) -> None:
-        if self._chunk_duration > 0 and self._chunk_callback is not None:
+        if self._live_chunks and self._chunk_duration > 0 and self._chunk_callback is not None:
             self._chunk_buffer = ChunkBuffer(
                 sample_rate=self.sample_rate,
                 chunk_duration=self._chunk_duration,
@@ -538,6 +574,8 @@ class WindowsCaptureAdapter:
             self._preview_ring = None
         with self._lock:
             self._frames.clear()
+            self._segment_base = 0
+            self._captured_samples = 0
 
     def _record_failure(self, failure: CaptureFailure) -> None:
         with self._state_lock:
@@ -603,6 +641,17 @@ class WindowsCaptureAdapter:
             mono = np.ascontiguousarray(mono, dtype=np.float32)
             with self._lock:
                 self._frames.append(mono)
+                start_sample = self._captured_samples
+                self._captured_samples += mono.size
+            tap = self._frame_tap
+            if tap is not None:
+                try:
+                    tap(mono, start_sample)
+                except Exception as exc:
+                    logger.error(
+                        "audio frame tap failed origin=stream error_type=%s",
+                        type(exc).__name__,
+                    )
             preview_ring = self._preview_ring
             if preview_ring is not None:
                 preview_ring.append(mono)

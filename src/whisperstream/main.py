@@ -69,6 +69,10 @@ from .config_manager import (
     get_log_dir,
 )
 from .error_dialog_copy import COPY
+from .always_on import AlwaysOnListener
+from .always_on_segmenter import AlwaysOnSegmenter, Cut
+from .speech_gate_client import SpeechGateClient
+from .speech_gate_settings import SpeechGateSettings
 from .enhancement_bakeoff import (
     BakeoffBusyError,
     BakeoffPairSelection,
@@ -201,9 +205,17 @@ def _experimental_enabled() -> bool:
 # point. The live pipeline resolves the active plan through cleanup_chunk_plan.
 _CHUNK_THRESHOLD_WORDS = _STANDARD_CHUNK_PLAN.target_words
 
+def _always_on_timing(config) -> dict:
+    return {
+        "pause_s": float(getattr(config, "always_on_pause_s", 1.5)),
+        "streaming": bool(getattr(config, "always_on_streaming", False)),
+        "chunk_s": float(getattr(config, "always_on_chunk_s", 10.0)),
+    }
+
+
 _DICTATION_STATE_VERSION = 1
 _DICTATION_PHASES = frozenset({"recording", "processing", "idle"})
-_DICTATION_ORIGINS = frozenset({"push_to_talk", "toggle", "hud"})
+_DICTATION_ORIGINS = frozenset({"push_to_talk", "toggle", "hud", "always_on"})
 _USE_CURRENT_ROUTING = object()
 _EULA_BLOCK_CODE = "eula_acceptance_required"
 _STT_ROUTING_FIELDS = (
@@ -321,6 +333,9 @@ class _DictationFinalizationContext:
     agent_compose_lease: object | None
     persistence_ready: threading.Event = field(default_factory=threading.Event)
     acceptance_grant: AcceptanceGrant | None = None
+    # Always-on: the listening session and this segment's order within it.
+    always_on_session: int | None = None
+    always_on_index: int = 0
 
 
 # Screen-reader executables we detect by process name (lowercased, no extension)
@@ -650,7 +665,7 @@ class WhisperstreamApp:
                 supervisor_provider=lambda: self.llama_server,
                 # Barge-in outranks everything: no template utterance may
                 # start while a dictation recording is live (Phase 2).
-                recording_provider=lambda: self._recording,
+                recording_provider=self._speech_blocked_by_dictation,
             )
 
         self.text_injector = TextInjector(
@@ -2356,6 +2371,9 @@ class WhisperstreamApp:
             )
 
     def _play_recording_chime(self, kind: ChimeKind) -> None:
+        if getattr(self, "_quiet_chimes", False):
+            # Always-on pauses for a routed agent reply without extra cues.
+            return
         policy = getattr(self, "audio_policy", None)
         generation = int(getattr(self, "_audio_policy_generation", 0))
         if policy is None or generation < 1:
@@ -2482,6 +2500,9 @@ class WhisperstreamApp:
                 persistence_executor = getattr(self, "_persistence_executor", None)
                 import_executor = getattr(self, "_import_executor", None)
                 self._shutting_down = True
+                # The listener's worker closes its detector child on exit.
+                self._always_on_resume = False
+                self._teardown_always_on_listener()
                 application_context = getattr(self, "application_context", None)
                 stt_engine = getattr(self, "stt_engine", None)
                 audio_capture = getattr(self, "audio_capture", None)
@@ -2848,6 +2869,15 @@ class WhisperstreamApp:
         except Exception:
             self.logger.warning("hotkey registration failed mode=agents_toggle")
 
+        try:
+            self.keyboard.register_extra_hotkey(
+                getattr(self.config, "always_on_shortcut", ""),
+                self._on_always_on_press,
+                key="always_on",
+            )
+        except Exception:
+            self.logger.warning("hotkey registration failed mode=always_on")
+
         # Register the per-profile manual-switch hotkeys (issue 14). They ride the
         # primary listener started above, so register them after the primary.
         self._register_profile_hotkeys()
@@ -2860,10 +2890,221 @@ class WhisperstreamApp:
         if not self._require_acceptance():
             self.logger.info("hotkey press ignored mode=push_to_talk reason=acceptance_blocked")
             return
+        if getattr(self, "_always_on_listener", None) is not None:
+            self._on_ptt_during_always_on()
+            return
         if self._start_routed_reply("push_to_talk"):
             return
         with self._lock:
             self._start_recording_for_origin("push_to_talk")
+
+    # ------------------------------------------------------------------
+    # Always-on dictation
+    # ------------------------------------------------------------------
+
+    def _on_always_on_press(self) -> None:
+        """Tap gesture: start or stop one always-on listening session."""
+        if getattr(self, "_shutting_down", False):
+            return
+        if getattr(self, "_always_on_listener", None) is not None:
+            with self._lock:
+                self._always_on_resume = False
+                self._stop_always_on_locked(reason="shortcut")
+            return
+        if not self._require_acceptance():
+            self.logger.info("hotkey press ignored mode=always_on reason=acceptance_blocked")
+            return
+        self._start_always_on()
+
+    def _start_always_on(self, *, quiet: bool = False) -> str:
+        """Open one capture session that cuts and delivers segments."""
+        with self._lock:
+            if getattr(self, "_always_on_listener", None) is not None:
+                return "active"
+            if getattr(self, "_recording", False):
+                self.logger.info("always_on start ignored reason=recording_active")
+                return "recording_active"
+            detector = SpeechGateClient(
+                SpeechGateSettings(),
+                diagnostic_dir=get_log_dir() / "speech-gate-workers",
+                logger=self.logger,
+            )
+            holder: dict[str, AlwaysOnListener] = {}
+            listener = AlwaysOnListener(
+                detector=detector,
+                segmenter=AlwaysOnSegmenter(**_always_on_timing(self.config)),
+                on_cut=lambda cut: self._on_always_on_cut(holder["listener"], cut),
+                on_failure=lambda reason: self._on_always_on_failure(holder["listener"]),
+                logger=self.logger,
+                mute_provider=self._agent_speech_playing,
+            )
+            holder["listener"] = listener
+            self.audio_capture.set_live_chunks(False)
+            self.audio_capture.set_frame_tap(listener.tap)
+            self._always_on_listener = listener
+            self._always_on_session_id = getattr(self, "_always_on_session_id", 0) + 1
+            self._always_on_segment_index = 0
+            self._quiet_chimes = quiet
+            try:
+                status = self._start_recording_for_origin("always_on")
+            finally:
+                self._quiet_chimes = False
+            if status != "started":
+                self._teardown_always_on_listener()
+                return status
+            listener.start()
+            self._reset_toggle_state("always_on")
+            self.logger.info("always_on started streaming=%s", str(
+                bool(getattr(self.config, "always_on_streaming", False))).lower())
+            return "started"
+
+    def _speech_blocked_by_dictation(self) -> bool:
+        """Agent speech waits for dictation, but always-on only mid-utterance.
+
+        Between always-on segments the reply may play; the listener ignores
+        the microphone while it does.
+        """
+        if not getattr(self, "_recording", False):
+            return False
+        listener = getattr(self, "_always_on_listener", None)
+        if listener is not None and getattr(self, "_recording_origin", None) == "always_on":
+            return listener.segment_has_speech
+        return True
+
+    def _agent_speech_playing(self) -> bool:
+        controller = getattr(self, "speech_controller", None)
+        playing = getattr(controller, "is_playing", None)
+        return bool(playing()) if callable(playing) else False
+
+    def _teardown_always_on_listener(self) -> None:
+        """Retire the listener and restore ordinary capture wiring. Idempotent."""
+        listener = getattr(self, "_always_on_listener", None)
+        self._always_on_listener = None
+        if listener is not None:
+            listener.stop()
+        capture = getattr(self, "audio_capture", None)
+        if capture is not None:
+            try:
+                capture.set_frame_tap(None)
+                capture.set_live_chunks(True)
+            except Exception:  # noqa: BLE001 - teardown must not strand lifecycle
+                self.logger.warning("always_on capture detach result=error")
+
+    def _stop_always_on_locked(self, *, reason: str, quiet: bool = False) -> None:
+        """End the session, delivering the open segment when it has speech.
+
+        Must be called while ``self._lock`` is held.
+        """
+        listener = getattr(self, "_always_on_listener", None)
+        has_speech = listener.segment_has_speech if listener is not None else False
+        self._teardown_always_on_listener()
+        if not (getattr(self, "_recording", False)
+                and getattr(self, "_recording_origin", None) == "always_on"):
+            return
+        self._quiet_chimes = quiet
+        try:
+            self._attempt_restore_system_volume()
+            if has_speech:
+                self._stop_recording()
+            else:
+                self._cancel_recording(trigger="always_on_stop", play_feedback=not quiet)
+        finally:
+            self._quiet_chimes = False
+        self._reset_toggle_state("always_on")
+        self.logger.info("always_on stopped reason=%s", reason)
+
+    def _on_always_on_cut(self, listener: "AlwaysOnListener", cut: "Cut") -> None:
+        """Listener thread: split capture and finalize the finished segment."""
+        with self._lock:
+            if (
+                getattr(self, "_always_on_listener", None) is not listener
+                or not getattr(self, "_recording", False)
+                or getattr(self, "_recording_origin", None) != "always_on"
+            ):
+                return
+            segment = self.audio_capture.rollover(cut.split_sample)
+            if not cut.had_speech or segment.size == 0:
+                return
+            state = self.dictation_state_snapshot()
+            context = self._capture_finalization_context(
+                recording_id=state["recording_id"],
+                waveform=segment,
+                dictation_app=getattr(self, "_dictation_app", None),
+            )
+            # The next segment routes by the app focused now, not at session start.
+            self._dictation_app = None
+            process_needed, site_needed = routing_probe_requirements(
+                self.config,
+                manual_profile_id=getattr(self, "_manual_profile_id", None),
+            )
+            if process_needed:
+                self._dictation_app = self._capture_application_context(
+                    include_browser_domain=site_needed
+                )
+            recording_id = self._begin_dictation_state(
+                origin="always_on",
+                screen_reader_detected=bool(state["screen_reader_detected"]),
+            )
+            self._recording_start_time = time.monotonic()
+            with self._live_preview_lock:
+                preview_active = self._live_preview_coordinator is not None
+            if preview_active:
+                self.audio_capture.reset_preview()
+                self._start_live_preview(recording_id, self._recording_stt_manager)
+            self.logger.debug(
+                "always_on segment cut reason=%s duration_s=%.2f",
+                cut.reason, segment.size / 16_000,
+            )
+            self._executor.submit(self._finalize_dictation, context)
+
+    def _on_always_on_failure(self, listener: "AlwaysOnListener") -> None:
+        """Listener thread: the detector failed; end the session off-thread."""
+        def _end() -> None:
+            with self._lock:
+                if getattr(self, "_always_on_listener", None) is not listener:
+                    return
+                self._always_on_resume = False
+                self._stop_always_on_locked(reason="detector_failed")
+            copy = COPY["always_on_failed"]
+            self._dispatch_error_dialog("always_on_failed", copy["title"], copy["message"])
+
+        threading.Thread(target=_end, name="always-on-stop", daemon=True).start()
+
+    def _painted_ptt_reply(self) -> bool:
+        router = getattr(self, "_agent_reply_router", None)
+        check = getattr(router, "has_painted_ptt_reply", None)
+        try:
+            return bool(check()) if callable(check) else False
+        except Exception:
+            return False
+
+    def _on_ptt_during_always_on(self) -> None:
+        """Push to Talk waits during always-on, except to answer a painted agent."""
+        if not self._painted_ptt_reply():
+            self.logger.info("hotkey press ignored mode=push_to_talk reason=always_on_active")
+            return
+        with self._lock:
+            self._stop_always_on_locked(reason="agent_reply", quiet=True)
+            self._always_on_resume = True
+        if self._start_routed_reply("push_to_talk"):
+            return
+        self._resume_always_on_after_reply()
+
+    def _resume_always_on_after_reply(self) -> None:
+        if not getattr(self, "_always_on_resume", False):
+            return
+        self._always_on_resume = False
+        if getattr(self, "_shutting_down", False) or not self._require_acceptance():
+            return
+        self._start_always_on(quiet=True)
+
+    def _reset_toggle_state(self, origin: str) -> None:
+        reset_toggle = getattr(getattr(self, "keyboard", None), "reset_toggle_state", None)
+        if callable(reset_toggle):
+            try:
+                reset_toggle()
+            except Exception:
+                self.logger.warning("shortcut toggle reset result=error origin=%s", origin)
 
     def _on_claude_view_press(self) -> None:
         """Ask the persistent HUD to toggle its current contextual expansion."""
@@ -2946,6 +3187,7 @@ class WhisperstreamApp:
         if getattr(self, "_shutting_down", False):
             return
         if self._stop_routed_reply("push_to_talk"):
+            self._resume_always_on_after_reply()
             return
         with self._lock:
             if getattr(self, "_shutting_down", False):
@@ -2964,6 +3206,11 @@ class WhisperstreamApp:
     def _on_toggle_start(self) -> None:
         """Handle toggle activation — start recording."""
         if getattr(self, "_shutting_down", False) or not self._require_acceptance():
+            return
+        if getattr(self, "_always_on_listener", None) is not None:
+            # Toggle waits while always-on listens; keep its key state neutral.
+            self.logger.info("hotkey press ignored mode=toggle reason=always_on_active")
+            self._reset_toggle_state("always_on")
             return
         if self._start_routed_reply("toggle"):
             return
@@ -3120,6 +3367,9 @@ class WhisperstreamApp:
 
     def _on_toggle_stop(self) -> None:
         if self._stop_routed_reply("toggle"):
+            return
+        if getattr(self, "_always_on_listener", None) is not None:
+            self._reset_toggle_state("always_on")
             return
         self._stop_ordinary_toggle()
 
@@ -3651,6 +3901,12 @@ class WhisperstreamApp:
         dictation_app: ContextSnapshot | RoutingTarget | None | object = _USE_CURRENT_ROUTING,
     ) -> _DictationFinalizationContext:
         """Freeze every per-recording input before queueing finalization."""
+        always_on_session = None
+        always_on_index = 0
+        if getattr(self, "_recording_origin", None) == "always_on":
+            always_on_session = getattr(self, "_always_on_session_id", 0)
+            always_on_index = getattr(self, "_always_on_segment_index", 0)
+            self._always_on_segment_index = always_on_index + 1
         screen_reader_detected = False
         if recording_id is not None:
             state = self.dictation_state_snapshot()
@@ -3704,7 +3960,48 @@ class WhisperstreamApp:
             acceptance_grant=getattr(
                 self, "_recording_acceptance_grant", None
             ) or self._current_acceptance_grant(),
+            always_on_session=always_on_session,
+            always_on_index=always_on_index,
         )
+
+    def _always_on_joined(
+        self, context: _DictationFinalizationContext | None, text: str
+    ) -> str:
+        """Separate a continuing always-on segment from the one delivered before it.
+
+        Delivery-only: history keeps each segment's own text.
+        """
+        # TRANSCRIPT DATA - DO NOT LOG
+        if context is None or context.always_on_session is None or not text:
+            return text
+        previous = getattr(self, "_always_on_last_delivery", None)
+        if (
+            previous is None
+            or previous[0] != context.always_on_session
+            or not previous[1]
+            or previous[1].isspace()
+            or text[:1].isspace()
+        ):
+            return text
+        return " " + text
+
+    def _note_always_on_delivery(
+        self, context: _DictationFinalizationContext | None, text: str
+    ) -> None:
+        # TRANSCRIPT DATA - DO NOT LOG. Keeps only the last character.
+        if context is not None and context.always_on_session is not None and text:
+            self._always_on_last_delivery = (context.always_on_session, text[-1:])
+
+    def _record_review_session(
+        self, context: _DictationFinalizationContext | None
+    ) -> None:
+        """Count one review-cadence session; an always-on session counts once."""
+        session = getattr(context, "always_on_session", None)
+        if session is not None:
+            if getattr(self, "_always_on_counted_session", None) == session:
+                return
+            self._always_on_counted_session = session
+        self.review_state.record_session()
 
     def _cancel_recording(
         self, *, trigger: str = "hud", play_feedback: bool = True,
@@ -3718,6 +4015,8 @@ class WhisperstreamApp:
         """
         if getattr(self, "_shutting_down", False):
             return
+        if getattr(self, "_recording_origin", None) == "always_on":
+            self._teardown_always_on_listener()
         if self._stop_timer:
             self._stop_timer.cancel()
             self._stop_timer = None
@@ -3879,6 +4178,8 @@ class WhisperstreamApp:
         if self._stop_timer:
             self._stop_timer.cancel()
             self._stop_timer = None
+        if getattr(self, "_recording_origin", None) == "always_on":
+            self._teardown_always_on_listener()
 
         # Freeze the reduced routing target into this stack frame and release
         # the live app reference before any terminal operation can fail. The
@@ -4648,7 +4949,7 @@ class WhisperstreamApp:
             self._broadcast(result_event)
         if not self._require_acceptance(grant):
             return
-        self.review_state.record_session()
+        self._record_review_session(context)
         if inject_suppressed or compose_owned:
             reason = (
                 "agent_compose"
@@ -4663,8 +4964,9 @@ class WhisperstreamApp:
             production_delivery = (
                 context is not None and context.recording_id is not None
             )
+            delivered_text = self._always_on_joined(context, processed_text)
             self._inject_and_broadcast_route(
-                processed_text if production_delivery else text,
+                delivered_text if production_delivery else text,
                 input_style=effective_style,
                 already_processed=production_delivery,
                 request_id=(
@@ -4677,6 +4979,7 @@ class WhisperstreamApp:
             )
             if not self._require_acceptance(grant):
                 return
+            self._note_always_on_delivery(context, processed_text)
             self.text_injector.remember_original(raw_text)
 
         # Persist AFTER broadcast + inject so saving never adds paste latency.
@@ -4863,7 +5166,8 @@ class WhisperstreamApp:
         })
         if not self._require_acceptance(grant):
             return DeliveryOutcome.blocked()
-        self.review_state.record_session()
+        self._record_review_session(context)
+        self._note_always_on_delivery(context, processed_text)
 
         aggregate_outcome = aggregate_enhancement_outcomes(
             enhancement_outcomes
@@ -5180,6 +5484,7 @@ class WhisperstreamApp:
         old_claude_view = self.config.claude_view_shortcut
         old_meeting_shortcut = getattr(self.config, "meeting_shortcut", "")
         old_agents_toggle = getattr(self.config, "agents_toggle_shortcut", "")
+        old_always_on = getattr(self.config, "always_on_shortcut", "")
         old_device = self.config.audio_input_device
         old_clipboard_behavior = self.config.clipboard_behavior
         old_clipboard_delay = self.config.clipboard_clear_delay
@@ -5269,6 +5574,7 @@ class WhisperstreamApp:
             or new_config.claude_view_shortcut != old_claude_view
             or getattr(new_config, "meeting_shortcut", "") != old_meeting_shortcut
             or getattr(new_config, "agents_toggle_shortcut", "") != old_agents_toggle
+            or getattr(new_config, "always_on_shortcut", "") != old_always_on
         ):
             self.logger.info("hotkey config changed action=re_register")
             recovery = getattr(self, "_shortcut_recovery", None)
@@ -5286,6 +5592,10 @@ class WhisperstreamApp:
                 recovery.reconcile(force=True)
             else:
                 self._register_profile_hotkeys()
+
+        listener = getattr(self, "_always_on_listener", None)
+        if listener is not None:
+            listener.update_settings(**_always_on_timing(new_config))
 
         # If a manual override is active but its profile was deleted in this save,
         # drop the override so a stale id never sticks (clears + broadcasts).

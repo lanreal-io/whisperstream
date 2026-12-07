@@ -38,6 +38,45 @@ class SpeechGate:
         self.settings = settings
         self.failed = False
         self._session: ort.InferenceSession | None = None
+        self.stream_reset()
+
+    def stream_reset(self) -> None:
+        """Forget streaming state; the next stream call starts a new session."""
+        self._stream_state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._stream_context = np.zeros((1, CONTEXT_SAMPLES), dtype=np.float32)
+        self._stream_remainder = np.zeros(0, dtype=np.float32)
+
+    def stream_probabilities(self, audio: np.ndarray) -> np.ndarray:
+        """Per-frame speech probabilities for continuous 16 kHz audio.
+
+        Unlike ``has_speech``, recurrent state and a partial-frame remainder
+        persist across calls, so one instance serves exactly one stream (the
+        always-on segmenter owns its own child). Raises on detector failure;
+        the caller decides how to degrade.
+        """
+        waveform = np.concatenate((
+            self._stream_remainder,
+            np.asarray(audio, dtype=np.float32).reshape(-1),
+        ))
+        frames = waveform.size // FRAME_SAMPLES
+        self._stream_remainder = waveform[frames * FRAME_SAMPLES:].copy()
+        out = np.empty(frames, dtype=np.float32)
+        if not frames:
+            return out
+        session = self._load_session()
+        rate = np.array(SAMPLE_RATE, dtype=np.int64)
+        for index in range(frames):
+            frame = waveform[index * FRAME_SAMPLES:(index + 1) * FRAME_SAMPLES].reshape(1, -1)
+            inputs = np.concatenate((self._stream_context, frame), axis=1)
+            probability, self._stream_state = session.run(None, {
+                "input": inputs, "state": self._stream_state, "sr": rate,
+            })
+            score = float(probability[0, 0])
+            if not math.isfinite(score) or not 0 <= score <= 1:
+                raise ValueError("Invalid speech probability")
+            self._stream_context = inputs[:, -CONTEXT_SAMPLES:]
+            out[index] = score
+        return out
 
     def _load_session(self) -> ort.InferenceSession:
         if self._session is None:

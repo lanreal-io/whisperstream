@@ -184,6 +184,12 @@ class SpeechController:
         except Exception:  # noqa: BLE001 -- never-raise probe
             return False
 
+    def is_playing(self) -> bool:
+        """Whether agent speech is playing or about to play. Never raises."""
+        if self._normal_active is not None:
+            return True
+        return self.active_engine() is not None
+
     def active_engine(self) -> Optional[str]:
         """Return the concrete engine currently playing audio, if any."""
 

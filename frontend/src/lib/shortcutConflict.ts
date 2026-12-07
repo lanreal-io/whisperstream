@@ -116,6 +116,7 @@ export function meetingShortcutConflict(config: {
   paste_last_original_shortcut: string;
   claude_view_shortcut?: string;
   agents_toggle_shortcut?: string;
+  always_on_shortcut?: string;
   profile_hotkeys?: Record<string, string>;
 }): string | null {
   const shortcut = config.meeting_shortcut ?? "";
@@ -128,6 +129,35 @@ export function meetingShortcutConflict(config: {
       config.paste_last_original_shortcut,
       config.claude_view_shortcut ?? "",
       config.agents_toggle_shortcut ?? "",
+      config.always_on_shortcut ?? "",
+      ...Object.values(config.profile_hotkeys ?? {}),
+    ])
+  );
+}
+
+/**
+ * Conflict hint for the Always-on shortcut. Mirrors the backend reserved set
+ * in `config_manager.py`, which clears a conflicting always-on shortcut;
+ * the meeting and Agents on/off slots yield to it instead.
+ */
+export function alwaysOnShortcutConflict(config: {
+  always_on_shortcut?: string;
+  push_to_talk_shortcut: string;
+  toggle_shortcut: string;
+  paste_last_shortcut: string;
+  paste_last_original_shortcut: string;
+  claude_view_shortcut?: string;
+  profile_hotkeys?: Record<string, string>;
+}): string | null {
+  const shortcut = config.always_on_shortcut ?? "";
+  return (
+    currentShortcutConflict(shortcut) ||
+    crossFieldConflict(shortcut, [
+      config.push_to_talk_shortcut,
+      config.toggle_shortcut,
+      config.paste_last_shortcut,
+      config.paste_last_original_shortcut,
+      config.claude_view_shortcut ?? "",
       ...Object.values(config.profile_hotkeys ?? {}),
     ])
   );

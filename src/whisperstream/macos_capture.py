@@ -47,6 +47,7 @@ from whisperstream.capture_contract import (
     CaptureTerminalEvent,
     allocate_capture_owner_epoch,
 )
+from whisperstream.capture_segments import split_frames
 from whisperstream.chunking import ChunkBuffer
 from whisperstream.permission_contract import PermissionKind, PermissionState
 
@@ -577,6 +578,8 @@ class _CaptureContext:
     token: object = field(default_factory=object)
     frames: list[np.ndarray] = field(default_factory=list)
     frames_lock: threading.Lock = field(default_factory=threading.Lock)
+    segment_base: int = 0  # always-on: absolute sample where ``frames`` begins
+    captured: int = 0  # armed samples captured by this admission
     ring: _PreviewAudioRing | None = None
     chunk_buffer: ChunkBuffer | None = None
     chunk_queue: queue.Queue[np.ndarray | None] = field(default_factory=queue.Queue)
@@ -638,6 +641,8 @@ class MacosCaptureAdapter:
         self._generation = 0
         self._legacy_session = None
         self._discard_until_armed = False
+        self._live_chunks = True
+        self._frame_tap: Callable[[np.ndarray, int], None] | None = None
         self._operations = queue.Queue()
         self._worker = None
         self._shutdown_queued = False
@@ -730,6 +735,40 @@ class MacosCaptureAdapter:
             if self._context:
                 self._context.preview = callback
 
+    def set_live_chunks(self, enabled: bool) -> None:
+        """Enable or disable live pre-chunking for the next capture."""
+        with self._state_lock:
+            self._live_chunks = bool(enabled)
+
+    def set_frame_tap(self, tap: Callable[[np.ndarray, int], None] | None) -> None:
+        """Observe each armed block with its absolute sample position (audio thread)."""
+        with self._state_lock:
+            self._frame_tap = tap
+
+    def _live_context(self):
+        with self._state_lock:
+            ctx = self._context
+            if ctx is None or ctx.retired or ctx.abandoned:
+                return None
+            return ctx
+
+    def rollover(self, split_sample: int) -> np.ndarray:
+        """Return armed audio before ``split_sample`` and keep the rest."""
+        ctx = self._live_context()
+        if ctx is None:
+            return np.empty(0, dtype=np.float32)
+        with ctx.frames_lock:
+            segment, rest = split_frames(ctx.frames, split_sample - ctx.segment_base)
+            ctx.frames[:] = rest
+            ctx.segment_base += segment.size
+        return segment
+
+    def reset_preview(self) -> None:
+        """Start the preview ring over, for a new always-on segment."""
+        ctx = self._live_context()
+        if ctx is not None and ctx.ring is not None:
+            ctx.ring.reset()
+
     def preview_snapshot(self) -> PreviewAudioSnapshot:
         with self._state_lock:
             ctx = self._context
@@ -764,6 +803,7 @@ class MacosCaptureAdapter:
                 if self._context is not ctx or ctx.token is not token or ctx.retired or ctx.abandoned or not ctx.armed or ctx.failure:
                     return
                 level, preview, ring = ctx.level, ctx.preview, ctx.ring
+                tap = self._frame_tap
             if status:
                 self._notify(self._status_callback, "stream-status")
             data = np.asarray(indata, dtype=np.float32)
@@ -771,6 +811,13 @@ class MacosCaptureAdapter:
             mono = np.ascontiguousarray(mono, dtype=np.float32)
             with ctx.frames_lock:
                 ctx.frames.append(mono)
+                start_sample = ctx.captured
+                ctx.captured += mono.size
+            if tap is not None:
+                try:
+                    tap(mono, start_sample)
+                except Exception as exc:
+                    logger.warning("audio frame tap failed reason=%s", type(exc).__name__)
             if ctx.chunk_buffer is not None:
                 for chunk in ctx.chunk_buffer.append(mono):
                     ctx.chunk_queue.put(chunk)
@@ -875,7 +922,7 @@ class MacosCaptureAdapter:
                 raise AudioCaptureError(CaptureFailure.OPEN_FAILED if permission in {
                     PermissionState.NOT_DETERMINED, PermissionState.RESTRICTED, PermissionState.DENIED
                 } else CaptureFailure.NATIVE_ERROR)
-            if self._chunk_duration > 0 and ctx.chunk:
+            if self._live_chunks and self._chunk_duration > 0 and ctx.chunk:
                 ctx.chunk_buffer = ChunkBuffer(sample_rate=self.sample_rate,
                     chunk_duration=self._chunk_duration, chunk_overlap=self._chunk_overlap)
                 ctx.chunk_worker = threading.Thread(target=self._chunks, args=(ctx,), daemon=True, name="macos-chunk-dispatch")

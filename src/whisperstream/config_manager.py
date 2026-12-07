@@ -292,6 +292,12 @@ class WhisperstreamConfig:
     # app. Unbound by default (owner, 2026-11-12) so it cannot collide with an
     # editor shortcut.
     agents_toggle_shortcut: str = ""
+    # Always-on dictation: a tap shortcut starts/stops one long listening
+    # session that delivers each pause-ended segment. Unbound by default.
+    always_on_shortcut: str = ""
+    always_on_pause_s: float = 1.5  # silence that ends a segment (0.5-5.0)
+    always_on_streaming: bool = False  # also cut at word gaps during long speech
+    always_on_chunk_s: float = 10.0  # streaming cadence in seconds (5.0-30.0)
     # Automatic follows Whisperstream's exact recommendation for `language`.
     # Manual pins the exact artifact encoded by stt_backend + parakeet_model
     # while that artifact supports the selected language.
@@ -728,6 +734,16 @@ class WhisperstreamConfig:
             merged["meeting_shortcut"] = str(merged["meeting_shortcut"] or "").lower()
         if "agents_toggle_shortcut" in merged:
             merged["agents_toggle_shortcut"] = str(merged["agents_toggle_shortcut"]).lower()
+        if "always_on_shortcut" in merged:
+            merged["always_on_shortcut"] = str(merged["always_on_shortcut"] or "").lower()
+        for field, default in (("always_on_pause_s", 1.5), ("always_on_chunk_s", 10.0)):
+            if field in merged:
+                try:
+                    merged[field] = round(float(merged[field]), 1)
+                except (TypeError, ValueError):
+                    merged[field] = default
+        if "always_on_streaming" in merged:
+            merged["always_on_streaming"] = bool(merged["always_on_streaming"])
         # Kitten was the former voice engine. Preserve the stored TOML while
         # mapping legacy installs to the lightweight successor in memory.
         default_speech_engine = "auto" if platform.system() == "Darwin" else "supertonic"
@@ -1443,6 +1459,45 @@ class WhisperstreamConfig:
                 )
                 self.claude_view_shortcut = ""
 
+        if not isinstance(self.always_on_shortcut, str):
+            raise ValueError(
+                f"always_on_shortcut must be a string, got {self.always_on_shortcut!r}"
+            )
+        always_on = self.always_on_shortcut.strip().lower()
+        if always_on:
+            reserved_always_on_conflicts = {
+                (self.primary_shortcut or "").strip().lower(),
+                (self.push_to_talk_shortcut or "").strip().lower(),
+                (self.toggle_shortcut or "").strip().lower(),
+                (self.paste_last_shortcut or "").strip().lower(),
+                (self.paste_last_original_shortcut or "").strip().lower(),
+                (self.claude_view_shortcut or "").strip().lower(),
+                "enter",
+                "esc",
+                "escape",
+            }
+            reserved_always_on_conflicts.update(
+                (shortcut or "").strip().lower()
+                for shortcut in self.profile_hotkeys.values()
+            )
+            reserved_always_on_conflicts.discard("")
+            if always_on in reserved_always_on_conflicts:
+                _log_validation_warning(
+                    ValueError(
+                        "always_on_shortcut conflicts with another action; "
+                        "clearing the always-on shortcut"
+                    )
+                )
+                self.always_on_shortcut = ""
+        if not 0.5 <= self.always_on_pause_s <= 5.0:
+            raise ValueError(
+                f"always_on_pause_s must be between 0.5 and 5.0, got {self.always_on_pause_s}"
+            )
+        if not 5.0 <= self.always_on_chunk_s <= 30.0:
+            raise ValueError(
+                f"always_on_chunk_s must be between 5.0 and 30.0, got {self.always_on_chunk_s}"
+            )
+
         if not isinstance(self.meeting_shortcut, str):
             raise ValueError(
                 f"meeting_shortcut must be a string, got {self.meeting_shortcut!r}"
@@ -1456,6 +1511,7 @@ class WhisperstreamConfig:
                 (self.paste_last_shortcut or "").strip().lower(),
                 (self.paste_last_original_shortcut or "").strip().lower(),
                 (self.claude_view_shortcut or "").strip().lower(),
+                (self.always_on_shortcut or "").strip().lower(),
                 "enter",
                 "esc",
                 "escape",
@@ -1485,6 +1541,7 @@ class WhisperstreamConfig:
                 (self.claude_view_shortcut or "").strip().lower(),
                 # The meeting shortcut was validated above; one key never does both.
                 (self.meeting_shortcut or "").strip().lower(),
+                (self.always_on_shortcut or "").strip().lower(),
                 "enter",
                 "esc",
                 "escape",
@@ -1715,6 +1772,7 @@ class WhisperstreamConfig:
                 self.paste_last_original_shortcut, self.claude_view_shortcut,
                 self.meeting_shortcut,
                 self.agents_toggle_shortcut,
+                self.always_on_shortcut,
             ),
         )
         self.power_mode_map = routing["power_mode_map"]

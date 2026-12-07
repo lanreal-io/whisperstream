@@ -24,7 +24,7 @@ _DICTATION_STATE_EVENT_VERSION = 1
 _DICTATION_PHASE_ORDER = {"recording": 0, "processing": 1, "idle": 2}
 
 
-_DICTATION_ORIGINS = frozenset({"push_to_talk", "toggle", "hud"})
+_DICTATION_ORIGINS = frozenset({"push_to_talk", "toggle", "hud", "always_on"})
 
 
 # Central outbound defense for transcript-class and provider-returned payloads.

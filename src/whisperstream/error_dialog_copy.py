@@ -21,4 +21,8 @@ COPY = {
         "title": "Couldn't start recording",
         "message": "Check that your microphone is connected, then try again.",
     },
+    "always_on_failed": {
+        "title": "Always-on turned off",
+        "message": "Speech detection stopped working. Press your Always-on shortcut to turn it back on.",
+    },
 }
