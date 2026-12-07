@@ -1,15 +1,17 @@
 """Tests for the auto-warm diff logic in WhisperstreamApp.reload_config().
 
-Task 2.2: Verify that kick_warm is called on exactly the two qualifying
-config transitions and NOT on any other transition.
+Task 2.2: Verify that kick_warm is called on exactly the qualifying config
+transitions and NOT on any other transition.
 
 Qualifying transitions:
   1. User toggles enhancement ON while provider is already "local".
   2. User switches provider from cloud -> "local" while enhancement is enabled.
+  3. User picks a different local model while Local stays active. The server
+     must repoint to the new GGUF; without this the old model kept serving.
 
-Non-qualifying (deferred per scope.md):
+Non-qualifying:
   - Enable ON with cloud provider.
-  - Local model change only (enhancement_local_model changes, stays local+enabled).
+  - Any other save while Local stays active on the same model.
   - Disable (enabled True -> False).
   - Any transition when _can_warm_local() guards fail.
 """
@@ -269,6 +271,79 @@ def test_manual_gemma_benchmark_then_config_put_creates_and_warms_supervisor(
         owned_loop.close()
 
 
+def test_local_model_change_while_active_kicks_warm(app, monkeypatch, tmp_path):
+    """Transition 3: only the local model changes while Local stays active."""
+    mock_server, model_id = _make_app_warmable(app, monkeypatch, tmp_path)
+    from whisperstream.enhancement_models import get_local_bundled_model
+
+    other_id = "stream-1-mini"
+    other = get_local_bundled_model(other_id)
+    assert other is not None
+    (tmp_path / other["gguf_filename"]).write_bytes(b"\x00" * 16)
+
+    app.config = replace(
+        app.config,
+        enhancement_enabled=True,
+        enhancement_provider="local",
+        enhancement_local_model=other_id,
+        enhancement_local_endpoint="",
+    )
+
+    app.reload_config(replace(app.config, enhancement_local_model=model_id))
+
+    mock_server.kick_warm.assert_called_once()
+
+
+def test_picker_switch_repoints_running_server_to_new_model(app, monkeypatch, tmp_path):
+    """A picker switch while Local is active stops the old GGUF and warms the new one.
+
+    Regression: the config was saved but the running server kept serving the
+    previous model until Enhancement was toggled or the app restarted.
+    """
+    from unittest.mock import AsyncMock
+
+    from whisperstream.enhancement_models import get_local_bundled_model
+    from whisperstream.server import WhisperstreamServer
+
+    monkeypatch.setattr(
+        "whisperstream.config_manager.get_local_llm_dir", lambda: tmp_path
+    )
+    paths = {}
+    for model_id in ("stream-1-mini", "gemma4-e2b-instruct"):
+        entry = get_local_bundled_model(model_id)
+        assert entry is not None
+        paths[model_id] = tmp_path / entry["gguf_filename"]
+        paths[model_id].write_bytes(b"gguf")
+
+    app.config = replace(
+        app.config,
+        enhancement_enabled=True,
+        enhancement_provider="local",
+        enhancement_local_model="stream-1-mini",
+        enhancement_local_endpoint="",
+    )
+    server = WhisperstreamServer(app, port=0, register_hotkeys=False)
+    owned_loop = asyncio.new_event_loop()
+    server._loop = owned_loop
+    app.set_server_loop(owned_loop)
+    supervisor = MagicMock()
+    supervisor._gguf_path = paths["stream-1-mini"]
+    supervisor.is_residency_pinned = False
+    supervisor.restart_for_model = AsyncMock()
+    app.llama_server = supervisor
+    try:
+        app.reload_config(replace(app.config, enhancement_local_model="gemma4-e2b-instruct"))
+        owned_loop.run_until_complete(asyncio.sleep(0))
+        owned_loop.run_until_complete(asyncio.sleep(0))
+
+        supervisor.restart_for_model.assert_awaited_once_with(paths["gemma4-e2b-instruct"])
+        supervisor.kick_warm.assert_called_once_with(owned_loop)
+    finally:
+        app.set_server_loop(None)
+        server._loop = None
+        owned_loop.close()
+
+
 # ---------------------------------------------------------------------------
 # Tests: non-qualifying transitions that must NOT kick_warm
 # ---------------------------------------------------------------------------
@@ -291,11 +366,8 @@ def test_enable_on_with_cloud_provider_does_not_kick(app, monkeypatch, tmp_path)
     mock_server.kick_warm.assert_not_called()
 
 
-def test_local_model_change_does_not_kick(app, monkeypatch, tmp_path):
-    """Provider stays 'local', enabled stays True, only local model changes -> no kick.
-
-    This is the auto-warm-on-local-model-switch path explicitly deferred in scope.md.
-    """
+def test_unrelated_save_while_local_active_does_not_kick(app, monkeypatch, tmp_path):
+    """Local stays active on the same model; another field changes -> no kick."""
     mock_server, model_id = _make_app_warmable(app, monkeypatch, tmp_path)
 
     app.config = replace(
@@ -304,10 +376,10 @@ def test_local_model_change_does_not_kick(app, monkeypatch, tmp_path):
         enhancement_provider="local",
         enhancement_local_model=model_id,
         enhancement_local_endpoint="",
+        clipboard_clear_delay=0.0,
     )
 
-    # Change only the local model name (no enable/provider transition).
-    new_config = replace(app.config, enhancement_local_model="some-other-model")
+    new_config = replace(app.config, clipboard_clear_delay=5.0)
     app.reload_config(new_config)
 
     mock_server.kick_warm.assert_not_called()
