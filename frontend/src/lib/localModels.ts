@@ -8,6 +8,7 @@
  *  literals in either consumer. */
 export const LOCAL_MODEL_DISPLAY_LABEL: Record<string, string> = {
   "stream-1-mini": "Stream-1 Mini",
+  "stream-1": "Stream-1",
   // Naming round §1/§9: the steerable general tier is named by the ONE
   // capability that justifies it ("Customizable"), never by vendor. The
   // backing model is named only in its panel description hover, so swapping
@@ -26,6 +27,7 @@ export const AUTO_BENCHMARK_MODEL_ID = "stream-1-mini";
  *  defaults to third-party. */
 export const LOCAL_MODEL_FIRST_PARTY: Record<string, boolean> = {
   "stream-1-mini": true,
+  "stream-1": true,
   "gemma4-e2b-instruct": false,
 };
 
@@ -33,6 +35,7 @@ export const LOCAL_MODEL_FIRST_PARTY: Record<string, boolean> = {
  *  speed-check intro card (design.md "Open panel rows"). */
 export const LOCAL_MODEL_DESCRIPTION: Record<string, string> = {
   "stream-1-mini": "Fast enhancement for Chat and Email",
+  "stream-1": "More accurate cleanup for Chat and Email",
   "gemma4-e2b-instruct": "Write your own prompts. Built on Gemma 4.",
 };
 

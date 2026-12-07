@@ -1,0 +1,19 @@
+{
+  "model": "Stream-1 by Whisperstream",
+  "license": "LicenseRef-Stream-1-License-1.0",
+  "license_name": "stream-1-license",
+  "license_description": "Stream-1 License, Version 1.0: Apache-2.0 with an identification condition; includes the Apache License 2.0 for Qwen/Qwen3.5-2B",
+  "repository": "whisperstream/stream-1",
+  "revision": "3cf986bb6a4612484c9b7330c7b24c03cd34e67c",
+  "file": "stream-1-vocabulary-q4_k_m.gguf",
+  "sha256": "b05e4f27b1cd0b274503866387c35eee8328795f1e3ba0c94bd6bda4d3f671e3",
+  "size_bytes": 1274396320,
+  "delivery": "Direct pinned Hugging Face download; no automatic backup source.",
+  "base_model": "Qwen/Qwen3.5-2B",
+  "base_revision": "15852e8c16360a2fea060d615a32b45270f8a8fc",
+  "base_copyright": "Copyright 2026 Alibaba Cloud",
+  "publisher_copyright": "Copyright 2026 Lanreal Technologies Inc.",
+  "license_sha256": "bb9309ae3845ede4de24b197988b83a80b91e6711cd5b9adede1cdb233551867",
+  "notice_sha256": "18b96c63b54ba32a3f12b2a02305f56dcfbb2915f41101881294d4370b4da862",
+  "evidence": "LICENSE and NOTICE retrieved from the pinned revision and byte-verified 2026-12-07; revision, file, size and SHA-256 match src/whisperstream/model_sources.py."
+}

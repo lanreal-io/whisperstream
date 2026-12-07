@@ -464,6 +464,7 @@ class ModelId(str, Enum):
     # Local-LLM GGUFs (kind="gguf" in DOWNLOAD_REGISTRY below). Values match
     # enhancement_models.LOCAL_BUNDLED_MODELS ids exactly.
     STREAM_1_MINI_Q4 = "stream-1-mini"
+    STREAM_1_Q4 = "stream-1"
     GEMMA_4_E2B_Q4 = "gemma4-e2b-instruct"
     GEMMA_4_E2B_GOOGLE_QAT = "gemma4-e2b-google-qat"
     # Agent-speech TTS voices use pinned Hugging Face files or archives.
@@ -600,6 +601,14 @@ DOWNLOAD_REGISTRY: dict[ModelId, ModelSpec] = {
         kind="gguf",
         download_bytes=484215648,
         installed_bytes=484215648,
+    ),
+    ModelId.STREAM_1_Q4: ModelSpec(
+        id=ModelId.STREAM_1_Q4.value,
+        files=("stream-1-vocabulary-q4_k_m.gguf",),
+        dir_name="local-llm",
+        kind="gguf",
+        download_bytes=1274396320,
+        installed_bytes=1274396320,
     ),
     ModelId.GEMMA_4_E2B_Q4: ModelSpec(
         id=ModelId.GEMMA_4_E2B_Q4.value,

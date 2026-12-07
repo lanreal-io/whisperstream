@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from whisperstream.enhancement_models import LOCAL_BUNDLED_MODELS
 from whisperstream.history_security import UnavailableLicenseStateAdapter
 from whisperstream.history_security_contract import LicenseSnapshot, LicenseState
 from tests._platform_test_support import _make_mock_config, _make_mock_app, _make_server  # noqa: F401
@@ -1313,12 +1314,10 @@ class TestGetEnhancementModelsLocal:
         assert resp.status_code == 200
         data = resp.json()
         assert data["provider"] == "local"
-        assert [m["id"] for m in data["bundled"]] == [
-            "stream-1-mini",
-            "gemma4-e2b-instruct",
-        ]
+        assert [m["id"] for m in data["bundled"]] == [m["id"] for m in LOCAL_BUNDLED_MODELS]
+        assert data["bundled"][0]["id"] == "stream-1-mini"
         assert data["installed_ids"] == []
-        assert data["available_ids"] == ["stream-1-mini", "gemma4-e2b-instruct"]
+        assert data["available_ids"] == [m["id"] for m in LOCAL_BUNDLED_MODELS]
         assert "discovered" not in data
         assert "discovery_error" not in data
         assert data["active_id"] == "gemma4-e2b-instruct"
@@ -1352,7 +1351,7 @@ class TestGetEnhancementModelsLocal:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert len(data["bundled"]) == 4
+        assert len(data["bundled"]) == len(LOCAL_BUNDLED_MODELS) + 2
 
         production = next(
             row
@@ -1416,13 +1415,11 @@ class TestGetEnhancementModelsLocal:
         # Compatibility arrays retain their production-managed semantics, so
         # an older frontend cannot send candidates into download/benchmark.
         assert data["installed_ids"] == []
-        assert data["available_ids"] == ["stream-1-mini", "gemma4-e2b-instruct"]
+        assert data["available_ids"] == [m["id"] for m in LOCAL_BUNDLED_MODELS]
         assert data["active_id"] == "candidate-available"
 
     def test_installed_ids_populated_when_gguf_present(self, tmp_path):
         """When a GGUF file exists on disk, its model id appears in installed_ids."""
-        from whisperstream.enhancement_models import LOCAL_BUNDLED_MODELS
-
         # Stage the only catalog entry's GGUF as a non-empty file.
         entry = LOCAL_BUNDLED_MODELS[0]
         gguf = tmp_path / entry["gguf_filename"]
@@ -1472,8 +1469,6 @@ class TestGetEnhancementModelsLocal:
 
     def test_zero_byte_gguf_not_counted_as_installed(self, tmp_path):
         """A zero-byte GGUF (interrupted download) should NOT appear in installed_ids."""
-        from whisperstream.enhancement_models import LOCAL_BUNDLED_MODELS
-
         entry = LOCAL_BUNDLED_MODELS[0]
         gguf = tmp_path / entry["gguf_filename"]
         gguf.write_bytes(b"")  # zero bytes
@@ -1550,7 +1545,8 @@ class TestGetEnhancementModelsLocal:
         mini = next(e for e in entries if e["id"] == "stream-1-mini")
         assert (mini["gguf_repo"], mini["recommended"]) == ("whisperstream/stream-1-mini", True)
 
-        assert {e["id"] for e in entries} == {"stream-1-mini", "gemma4-e2b-instruct"}
+        assert {e["id"] for e in entries} == {m["id"] for m in LOCAL_BUNDLED_MODELS}
+        assert {"stream-1-mini", "gemma4-e2b-instruct"} <= {e["id"] for e in entries}
 
 
 # ---------------------------------------------------------------------------
@@ -1932,8 +1928,6 @@ class TestLocalLLMDownloadDelete:
 
     def test_delete_unlinks_gguf_and_tmp(self, tmp_path):
         """Both the GGUF and its sibling .tmp file should be removed on delete."""
-        from whisperstream.enhancement_models import LOCAL_BUNDLED_MODELS
-
         entry = LOCAL_BUNDLED_MODELS[0]
         gguf = tmp_path / entry["gguf_filename"]
         tmp_file = tmp_path / (entry["gguf_filename"] + ".tmp")

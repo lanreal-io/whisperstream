@@ -122,6 +122,19 @@ MODEL_SOURCES["stream-1-mini"] = {
     }},
 }
 
+# First-party Stream-1 (Qwen3.5-2B fine-tune, Q4_K_M), published on Hugging Face.
+# Needs llama.cpp b11477 or later, which accepts Qwen3.5 files without the
+# multi-token-prediction block's tensors.
+STREAM_1_REVISION = "3cf986bb6a4612484c9b7330c7b24c03cd34e67c"
+MODEL_SOURCES["stream-1"] = {
+    "repo": "whisperstream/stream-1",
+    "revision": STREAM_1_REVISION,
+    "files": {"stream-1-vocabulary-q4_k_m.gguf": {
+        "size": 1274396320,
+        "sha256": "b05e4f27b1cd0b274503866387c35eee8328795f1e3ba0c94bd6bda4d3f671e3",
+    }},
+}
+
 
 # Upstream k2-fsa release archives, measured against every existing file pin.
 # These are never model substitutions.
