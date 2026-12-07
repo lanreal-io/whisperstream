@@ -28,6 +28,8 @@ src-tauri/Cargo.lock text eol=lf
 # Preserve exact upstream legal evidence and published notice bytes.
 vendor/stream-1-mini/LICENSE.txt -text
 vendor/stream-1-mini/NOTICE.txt -text
+vendor/stream-1/LICENSE.txt -text
+vendor/stream-1/NOTICE.txt -text
 
 # Preserve the exact upstream LLVM OpenMP notice bytes.
 scripts/license-texts/llvm-openmp.txt -text

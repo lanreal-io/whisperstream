@@ -12,7 +12,8 @@ if TYPE_CHECKING:
 # Local bundled model catalog (llama.cpp / GGUF, downloaded on first use)
 # ---------------------------------------------------------------------------
 
-# The production lineup: Stream-1 Mini (default) and Customizable (Gemma).
+# The production lineup: Stream-1 Mini (default), Stream-1 and Customizable
+# (Gemma). List order is the speed-check ladder's preference order.
 LOCAL_BUNDLED_MODELS: list[dict] = [
     {
         # First-party default (Balanced seed 23). Fixed Chat/Email prompts; the
@@ -26,6 +27,25 @@ LOCAL_BUNDLED_MODELS: list[dict] = [
         "auto_recommend": True,
         "gguf_repo": "whisperstream/stream-1-mini",
         "gguf_filename": "stream-1-mini-vocabulary-q4_k_m.gguf",
+        "prompt_key": "stream-mini-vocabulary",
+        "serving_contract": "wrap-v2",
+        "trained_modes": ["chat", "email"],
+    },
+    {
+        # First-party Qwen3.5-2B fine-tune. Same fixed Chat/Email prompts and
+        # vocabulary contract as Stream-1 Mini (byte-identical prompts), so it
+        # shares Mini's prompt key and thinking-off handling. Opt-in for now:
+        # never the auto-recommendation.
+        "id": "stream-1",
+        "label": "Stream-1",
+        "disk_mb": 1216,
+        # Peak llama-server working set 1.68 GB with --cache-ram 0 (v1.0.0).
+        "ram_mb": 2048,
+        "min_system_ram_mb": 8192,
+        "recommended": False,
+        "auto_recommend": False,
+        "gguf_repo": "whisperstream/stream-1",
+        "gguf_filename": "stream-1-vocabulary-q4_k_m.gguf",
         "prompt_key": "stream-mini-vocabulary",
         "serving_contract": "wrap-v2",
         "trained_modes": ["chat", "email"],

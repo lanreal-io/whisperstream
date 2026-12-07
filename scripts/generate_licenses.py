@@ -1200,6 +1200,8 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     nemo_speech_third_party_file = LICENSE_TEXTS_DIR / "nemo-speech-0.3.0-THIRD_PARTY_NOTICES.md"
     stream_mini_license_file = ROOT / "vendor" / "stream-1-mini" / "LICENSE.txt"
     stream_mini_notice_file = ROOT / "vendor" / "stream-1-mini" / "NOTICE.txt"
+    stream_1_license_file = ROOT / "vendor" / "stream-1" / "LICENSE.txt"
+    stream_1_notice_file = ROOT / "vendor" / "stream-1" / "NOTICE.txt"
     kokoro_upstream_notice_file = ROOT / "vendor" / "kokoro" / "UPSTREAM-NOTICE.txt"
     kokoro_notice_file = ROOT / "vendor" / "kokoro" / "NOTICE.txt"
     nltk_perceptron_mit_file = (
@@ -1224,6 +1226,8 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         nemo_speech_third_party_file,
         stream_mini_license_file,
         stream_mini_notice_file,
+        stream_1_license_file,
+        stream_1_notice_file,
         kokoro_notice_file,
         nltk_perceptron_mit_file,
         taylorchu_mit_file,
@@ -1518,6 +1522,37 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         "Model", "Stream-1 Mini by Whisperstream", "Q4_K_M GGUF",
         "LicenseRef-Stream-1-Mini-License-1.0 (Stream-1 Mini License, Version 1.0; includes Apache-2.0 for Qwen/Qwen3-0.6B-Base)",
         "https://huggingface.co/whisperstream/stream-1-mini", "Custom",
+    )
+
+    # First-party fine-tune of Qwen/Qwen3.5-2B, same terms structure as
+    # Stream-1 Mini. vendor/stream-1/provenance.json records the artifact.
+    txt.line(SUB_SEP)
+    txt.line("Component : Stream-1 by Whisperstream (GGUF, user-downloaded)")
+    txt.line("Holder    : Copyright 2026 Lanreal Technologies Inc.")
+    txt.line("Base      : Qwen/Qwen3.5-2B, Copyright 2026 Alibaba Cloud")
+    txt.line("License   : Stream-1 License, Version 1.0 (stream-1-license),")
+    txt.line("            includes the Apache License 2.0 for Qwen/Qwen3.5-2B")
+    txt.line("Source    : https://huggingface.co/whisperstream/stream-1")
+    txt.line("Revision  : 3cf986bb6a4612484c9b7330c7b24c03cd34e67c")
+    txt.line("Artifact  : stream-1-vocabulary-q4_k_m.gguf (1274396320 bytes)")
+    txt.line("SHA-256   : b05e4f27b1cd0b274503866387c35eee8328795f1e3ba0c94bd6bda4d3f671e3")
+    txt.line(SUB_SEP)
+    txt.line("")
+    txt.line("Stream-1 is Whisperstream's larger dictation cleanup model, fine-tuned")
+    txt.line("from Qwen/Qwen3.5-2B and downloaded from the pinned Hugging Face")
+    txt.line("repository for on-device text cleanup. It is offered under the")
+    txt.line("Stream-1 License, Version 1.0, which combines the Apache License 2.0")
+    txt.line("with an identification condition. The upstream Qwen work remains")
+    txt.line("under the Apache License 2.0. The published LICENSE and NOTICE follow")
+    txt.line("verbatim; the Apache License 2.0 text appears above.")
+    txt.line("")
+    txt.raw(stream_1_license_file.read_text(encoding="utf-8"))
+    txt.line("")
+    txt.raw(stream_1_notice_file.read_text(encoding="utf-8"))
+    rows.add(
+        "Model", "Stream-1 by Whisperstream", "Q4_K_M GGUF",
+        "LicenseRef-Stream-1-License-1.0 (Stream-1 License, Version 1.0; includes Apache-2.0 for Qwen/Qwen3.5-2B)",
+        "https://huggingface.co/whisperstream/stream-1", "Custom",
     )
 
     # ---- 7f: Supertonic 3 TTS voice model (OpenRAIL-M) ----
@@ -1885,7 +1920,7 @@ def _build_report(
     w(f"- Rust closure: extracted via `{rust_tool_used}` against `src-tauri/Cargo.toml`.")
     w("- Native libs (ONNX Runtime, sherpa-onnx, PortAudio) are manually attributed in SECTION 2 of `THIRD_PARTY_LICENSES.txt`.")
     w("- NVIDIA Parakeet TDT 0.6B v3 model license is fetched from HuggingFace at audit time.")
-    w(f"- Bundled binaries (llama.cpp/llama-server.exe, MIT, release {LLAMA_CPP_RELEASE_TAG}; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.")
+    w(f"- Bundled binaries (llama.cpp/llama-server.exe, MIT, release {LLAMA_CPP_RELEASE_TAG}; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Stream-1 by Whisperstream under the Stream-1 License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.")
     w("")
     w("## Python runtime closure (uv tree --no-dev)")
     w("")

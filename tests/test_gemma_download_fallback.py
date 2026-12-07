@@ -39,7 +39,8 @@ def test_availability_falls_back_and_reuses_verified_google(monkeypatch, tmp_pat
     assert models.resolve_local_model_path(a.PUBLIC_ID).read_bytes() == artifacts[a.GOOGLE_ID]
     d.download(d.ModelId(a.PUBLIC_ID), tmp_path)
     assert len(calls) == 3
-    assert [row["id"] for row in models.LOCAL_BUNDLED_MODELS] == ["stream-1-mini", a.PUBLIC_ID]
+    catalog_ids = [row["id"] for row in models.LOCAL_BUNDLED_MODELS]
+    assert a.PUBLIC_ID in catalog_ids and a.GOOGLE_ID not in catalog_ids
     assert models.get_local_bundled_model(a.GOOGLE_ID) is None
 
 

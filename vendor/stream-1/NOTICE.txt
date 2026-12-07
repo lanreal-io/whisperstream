@@ -1,0 +1,21 @@
+Stream-1 by Whisperstream
+Copyright 2026 Lanreal Technologies Inc., to the extent copyright subsists
+in its contributions.
+
+Based on Qwen/Qwen3.5-2B, Copyright 2026 Alibaba Cloud.
+Upstream revision: 15852e8c16360a2fea060d615a32b45270f8a8fc
+https://huggingface.co/Qwen/Qwen3.5-2B/tree/15852e8c16360a2fea060d615a32b45270f8a8fc
+
+Changes by Lanreal: task-specific supervised fine-tuning for dictation
+cleanup in two stages, each with merged adapter weights on the language
+model; the vision encoder is unchanged; associated configuration and
+prompts; and GGUF conversion/quantization of the language model only.
+The chat template is upstream's, unchanged.
+
+The weights, configuration and tokenizer distribution are modified from
+the original upstream distribution. The original Apache-2.0 license is
+provided in LICENSE-APACHE-2.0. Stream-1's additional identification
+condition appears in LICENSE, not in this informational notice.
+
+Qwen and Alibaba Cloud are credited as upstream sources. Their names do
+not imply endorsement of this release.

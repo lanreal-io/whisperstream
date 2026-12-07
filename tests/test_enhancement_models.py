@@ -27,11 +27,21 @@ def test_local_bundled_catalog_has_one_default_and_stable_ids():
     models = enhancement_models.LOCAL_BUNDLED_MODELS
     assert [row["id"] for row in models] == [
         "stream-1-mini",
+        "stream-1",
         "gemma4-e2b-instruct",
     ]
     assert [row["id"] for row in models if row.get("recommended")] == [
         "stream-1-mini"
     ]
+    assert [row["id"] for row in models if row.get("auto_recommend")] == [
+        "stream-1-mini"
+    ]
+
+
+def test_stream_1_shares_mini_serving_contract():
+    rows = {row["id"]: row for row in enhancement_models.LOCAL_BUNDLED_MODELS}
+    for key in ("prompt_key", "serving_contract", "trained_modes"):
+        assert rows["stream-1"][key] == rows["stream-1-mini"][key]
 
 
 def test_local_catalog_returns_fresh_production_rows(tmp_path):
