@@ -135,6 +135,66 @@ export function DeleteMeetingDialog({
   );
 }
 
+/** Delete one meeting's audio; its transcript and notes stay (locked copy). */
+export function DeleteAudioDialog({
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Frame
+      labelledBy="delete-audio-heading"
+      title="Delete audio?"
+      cancelLabel="Keep audio"
+      confirmLabel="Delete audio"
+      destructive
+      busy={busy}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    >
+      <p className="text-[12.5px] text-steel leading-relaxed">
+        You won't be able to play it back. The transcript and notes stay.
+      </p>
+    </Frame>
+  );
+}
+
+/** Delete every finished meeting's audio from Meeting settings (locked copy). */
+export function DeleteAllAudioDialog({
+  meetings,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  meetings: number;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Frame
+      labelledBy="delete-all-audio-heading"
+      title="Delete all meeting audio?"
+      cancelLabel="Keep audio"
+      confirmLabel="Delete all audio"
+      destructive
+      busy={busy}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    >
+      <p className="text-[12.5px] text-steel leading-relaxed">
+        {meetings === 1
+          ? "You won't be able to play back this meeting. Its transcript and notes stay."
+          : `You won't be able to play back ${meetings} meetings. Their transcripts and notes stay.`}
+      </p>
+    </Frame>
+  );
+}
+
 export function MergeSpeakersDialog({
   source,
   speakers,

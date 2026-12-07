@@ -305,6 +305,28 @@ export function deleteMeeting(id: string): Promise<{ deleted: boolean }> {
   return request(`/api/meetings/${enc(id)}`, { method: "DELETE" });
 }
 
+/** `DELETE /api/meetings/{id}/audio`: the meeting's audio only; its
+ *  transcript and notes stay. A 409 `meeting_busy` throws a MeetingApiError. */
+export function deleteMeetingAudio(id: string): Promise<{ deleted: boolean }> {
+  return request(`/api/meetings/${enc(id)}/audio`, { method: "DELETE" });
+}
+
+export interface MeetingAudioStorage {
+  bytes: number;
+  meetings: number;
+}
+
+/** `GET /api/meetings/audio-storage`: disk used by meetings that still have audio. */
+export function getMeetingAudioStorage(): Promise<MeetingAudioStorage> {
+  return request("/api/meetings/audio-storage");
+}
+
+/** `DELETE /api/meetings/audio-storage`: audio of every finished meeting
+ *  (recording, processing and failed meetings keep theirs). */
+export function deleteAllMeetingAudio(): Promise<{ deleted: number }> {
+  return request("/api/meetings/audio-storage", { method: "DELETE" });
+}
+
 export function renameSpeaker(id: string, speakerId: string, name: string | null): Promise<unknown> {
   return postJSON(`/api/meetings/${enc(id)}/speakers/rename`, { speaker_id: speakerId, name });
 }

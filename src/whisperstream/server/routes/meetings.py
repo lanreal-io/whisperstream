@@ -380,6 +380,58 @@ def register_meeting_routes(
             return JSONResponse(status_code=exc.status, content=exc.body())
         return Response(status_code=204)
 
+    # ---------------------------------------------------------- audio storage
+    # Registered before the /api/meetings/{meeting_id} routes so "audio-storage"
+    # is never read as a meeting id. Content-free: sizes and counts only.
+
+    @api.get("/api/meetings/audio-storage")
+    async def meeting_audio_storage(request: Request):
+        grant, _store, denied = content_gate(request)
+        if denied is not None:
+            return denied
+        try:
+            usage = await asyncio.to_thread(require_controller().audio_usage)
+        except MeetingControllerError as exc:
+            return _error(exc)
+        except Exception as exc:  # noqa: BLE001 - typed storage boundary
+            return storage_failure(exc)
+        if not acceptance_is_current(grant):
+            return blocked_response(request.url.path)
+        return usage
+
+    @api.delete("/api/meetings/audio-storage")
+    async def delete_all_meeting_audio(request: Request):
+        grant, _store, denied = content_gate(request)
+        if denied is not None:
+            return denied
+        try:
+            count = await asyncio.to_thread(require_controller().delete_all_audio)
+        except MeetingControllerError as exc:
+            return _error(exc)
+        except Exception as exc:  # noqa: BLE001 - typed storage boundary
+            return storage_failure(exc)
+        if not acceptance_is_current(grant):
+            return blocked_response(request.url.path)
+        if count:
+            touched("delete_audio", None)
+        return {"deleted": count}
+
+    @api.delete("/api/meetings/{meeting_id}/audio")
+    async def delete_meeting_audio(meeting_id: str, request: Request):
+        grant, _store, denied = content_gate(request)
+        if denied is not None:
+            return denied
+        try:
+            deleted = await asyncio.to_thread(require_controller().delete_audio, meeting_id)
+        except MeetingControllerError as exc:
+            return _error(exc)
+        except Exception as exc:  # noqa: BLE001 - typed storage boundary
+            return storage_failure(exc)
+        if not acceptance_is_current(grant):
+            return blocked_response(request.url.path)
+        touched("delete_audio", meeting_id)
+        return {"deleted": deleted}
+
     # ---------------------------------------------------------------- records
 
     @api.get("/api/meetings")

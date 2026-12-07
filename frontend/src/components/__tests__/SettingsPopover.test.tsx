@@ -87,6 +87,12 @@ describe("SettingsPopover focus", () => {
     expect(document.activeElement).toBe(gear());
   });
 
+  it("says retention applies to dictations only", () => {
+    renderPopover();
+    fireEvent.click(gear());
+    expect(screen.getByText("Older dictations are deleted automatically. Meetings aren't affected.")).toBeTruthy();
+  });
+
   it("keeps its actions as plain buttons, not menu items", () => {
     const props = renderPopover();
     fireEvent.click(gear());

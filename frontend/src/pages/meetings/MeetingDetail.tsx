@@ -10,6 +10,7 @@ import { NotesProfileEditor } from "../enhancement/ProfilesSection";
 import type { AppConfig } from "../../lib/api/config";
 import {
   deleteMeeting,
+  deleteMeetingAudio,
   draftNotes,
   fetchMeetingFile,
   getNotesProfiles,
@@ -35,7 +36,7 @@ import type { AppEvent } from "../../lib/socket/events";
 import { ExportGlyph, NoteGlyph, TrashGlyph, WaveGlyph } from "./icons";
 import { EditableTitle } from "./EditableTitle";
 import { copyRich, hasDraftedNotes, notesHtml, notesMarkdown, transcriptPlainText } from "./meetingClipboard";
-import { DeleteMeetingDialog, MergeSpeakersDialog, NotesConsentDialog, RedraftConfirmDialog } from "./MeetingDialogs";
+import { DeleteAudioDialog, DeleteMeetingDialog, MergeSpeakersDialog, NotesConsentDialog, RedraftConfirmDialog } from "./MeetingDialogs";
 import {
   formatClock,
   formatMeetingLength,
@@ -172,6 +173,8 @@ export function MeetingDetail({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteAudio, setConfirmDeleteAudio] = useState(false);
+  const [deletingAudio, setDeletingAudio] = useState(false);
   const pendingJump = useRef<number | null>(null);
   // Drafting is order-independent: a fast terminal `meeting.notes` event can
   // arrive before the 202 from POST /draft-notes. `draftRequest` numbers each
@@ -339,6 +342,27 @@ export function MeetingDetail({
   };
 
   // ------------------------------------------------------------ delete
+
+  const doDeleteAudio = async () => {
+    setDeletingAudio(true);
+    try {
+      await deleteMeetingAudio(id);
+      setConfirmDeleteAudio(false);
+      await onRefresh();
+      onToast({ message: "Audio deleted" });
+    } catch (err) {
+      console.error(`[Meetings] delete audio failed error_type=${errorType(err)}`);
+      setConfirmDeleteAudio(false);
+      onToast({
+        message:
+          err instanceof MeetingApiError && err.code === "meeting_busy"
+            ? "This meeting is still processing. Try again when it finishes."
+            : "Couldn't delete the audio. Try again.",
+      });
+    } finally {
+      setDeletingAudio(false);
+    }
+  };
 
   const doDelete = async () => {
     setDeleting(true);
@@ -673,7 +697,27 @@ export function MeetingDetail({
               barColor={barColor}
               seekRequest={seek}
               segments={onlySegments}
+              actions={
+                <HoverTooltip content="Delete audio" side="bottom-right">
+                  <SecondaryButton
+                    type="button"
+                    aria-label="Delete audio"
+                    onClick={() => setConfirmDeleteAudio(true)}
+                    disabled={busy}
+                    className="shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center text-steel hover:text-rose disabled:opacity-50"
+                  >
+                    <TrashGlyph size={14} />
+                  </SecondaryButton>
+                </HoverTooltip>
+              }
             />
+          )}
+
+          {!record.has_audio && (record.state === "ready" || record.state === "failed") && (
+            <div className="flex items-center gap-2 rounded-[18px] border border-dashed border-hairline-steel px-3.5 py-2.5 text-[12px] text-steel">
+              <TrashGlyph size={12} />
+              Audio deleted. The transcript and notes are still here.
+            </div>
           )}
 
           <TranscriptTurns
@@ -749,6 +793,10 @@ export function MeetingDetail({
 
       {confirmDelete && (
         <DeleteMeetingDialog busy={deleting} onConfirm={() => void doDelete()} onCancel={() => setConfirmDelete(false)} />
+      )}
+
+      {confirmDeleteAudio && (
+        <DeleteAudioDialog busy={deletingAudio} onConfirm={() => void doDeleteAudio()} onCancel={() => setConfirmDeleteAudio(false)} />
       )}
 
       {redraft && (

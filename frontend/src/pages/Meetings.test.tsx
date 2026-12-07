@@ -235,7 +235,6 @@ describe("Start meeting dialog", () => {
     const dialog = await screen.findByRole("dialog", { name: "Start a meeting" });
     expect(within(dialog).getByText(/Let people know you're recording/)).toBeTruthy();
     expect(within(dialog).getByText("Jabra Evolve2 65")).toBeTruthy();
-    expect(within(dialog).getByText("Encrypted on this device. Deleted after 7 days.")).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText("Meeting name"), { target: { value: "Pricing review" } });
     fireEvent.click(within(dialog).getByRole("button", { name: /Start recording/ }));
     await waitFor(() => expect(mocked.startMeeting).toHaveBeenCalledWith("Pricing review"));

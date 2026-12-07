@@ -52,10 +52,12 @@ const PANEL_WIDTH = 256; // w-64
  *  setting has no effect (history off). */
 function Row({
   label,
+  description,
   disabled = false,
   children,
 }: {
   label: string;
+  description?: string;
   disabled?: boolean;
   children: React.ReactNode;
 }) {
@@ -67,6 +69,9 @@ function Row({
         }`}
       >
         {label}
+        {description && (
+          <span className="block text-[11px] text-steel mt-0.5 leading-normal">{description}</span>
+        )}
       </span>
       {children}
     </div>
@@ -270,7 +275,11 @@ export function SettingsPopover({
                 />
               </Row>
 
-              <Row label="Keep for" disabled={settingsDisabled}>
+              <Row
+                label="Keep for"
+                description="Older dictations are deleted automatically. Meetings aren't affected."
+                disabled={settingsDisabled}
+              >
                 <Dropdown
                   value={retentionDays}
                   options={RETENTION_OPTIONS.map((o) => ({ ...o }))}

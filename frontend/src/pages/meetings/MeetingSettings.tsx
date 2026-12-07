@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnchoredPopover } from "../../components/AnchoredPopover";
+import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import { SettingsGroup } from "../../components/SettingsGroup";
 import { SettingsSection as Section } from "../../components/SettingsSection";
@@ -7,11 +8,21 @@ import { ShortcutCapture } from "../../components/ShortcutCapture";
 import { Toggle } from "../../components/Toggle";
 import type { AdvancedCapabilityReport } from "../../lib/advancedCapabilities";
 import type { AppConfig } from "../../lib/api/config";
-import { computerAudioPermissionAction, getNotesProfiles, type NotesModelInfo, type NotesProfile } from "../../lib/api/meetings";
+import {
+  computerAudioPermissionAction,
+  deleteAllMeetingAudio,
+  getMeetingAudioStorage,
+  getNotesProfiles,
+  type MeetingAudioStorage,
+  type NotesModelInfo,
+  type NotesProfile,
+} from "../../lib/api/meetings";
+import { formatModelBytes } from "../../lib/format";
 import { errorType } from "../../lib/logCapture";
 import { meetingShortcutConflict } from "../../lib/shortcutConflict";
 import type { AppEvent } from "../../lib/socket/events";
 import { ChevronGlyph } from "./icons";
+import { DeleteAllAudioDialog } from "./MeetingDialogs";
 import { NotesProfileMenu, WhereBadge } from "./NotesProfileMenu";
 import { NotesModelPicker, notesModelChoice, notesModelPatch, useConnectNotesProvider, useNotesModelChooser } from "./notesModel";
 import { BackLink } from "./ProcessingView";
@@ -19,7 +30,7 @@ import { NotesProfileEditor } from "../enhancement/ProfilesSection";
 import { useDismiss } from "./ui";
 
 // Meeting settings sub-page, opened from the gear on the Meetings tab. Groups
-// follow the accepted prototype: Notes, Capture, Audio and Shortcut. Every row
+// follow the accepted prototype: Notes, Capture, Storage and Shortcut. Every row
 // edits a config key used for new meetings; the shortcut is the same
 // `meeting_shortcut` the Controls row edits. The notes model is separate from
 // dictation and defaults to following Enhancement.
@@ -47,11 +58,36 @@ export interface MeetingSettingsProps {
  *  and the default output device (owner review item). */
 const COMPUTER_DEVICE_LABEL = "Default output device";
 
-export function retentionSentence(days: number): string {
-  if (days > 0) {
-    return `Meetings follow your transcript retention, currently ${days} ${days === 1 ? "day" : "days"}.`;
-  }
-  return "Meetings follow your transcript retention, which keeps them until you delete them.";
+/** Meeting audio retention is one picker over two config fields: "Until
+ *  processed" is meeting_keep_audio=false; the rest set
+ *  meeting_audio_retention_days (0 = Forever). Labels are locked copy. */
+const UNTIL_PROCESSED = "processed";
+const AUDIO_WINDOWS: { days: number; label: string }[] = [
+  { days: 0, label: "Forever" },
+  { days: 365, label: "1 year" },
+  { days: 90, label: "90 days" },
+  { days: 30, label: "30 days" },
+];
+
+export function audioRetentionValue(config: AppConfig): string {
+  if (config.meeting_keep_audio === false) return UNTIL_PROCESSED;
+  return String(config.meeting_audio_retention_days ?? 0);
+}
+
+export function audioRetentionPatch(value: string): Partial<AppConfig> {
+  if (value === UNTIL_PROCESSED) return { meeting_keep_audio: false, meeting_audio_retention_days: 0 };
+  return { meeting_keep_audio: true, meeting_audio_retention_days: Number(value) };
+}
+
+function audioRetentionOptions(config: AppConfig): DropdownOption<string>[] {
+  const days = config.meeting_audio_retention_days ?? 0;
+  const windows = AUDIO_WINDOWS.some((w) => w.days === days)
+    ? AUDIO_WINDOWS
+    : [...AUDIO_WINDOWS, { days, label: `${days} ${days === 1 ? "day" : "days"}` }];
+  return [
+    ...windows.map((w) => ({ value: String(w.days), label: w.label })),
+    { value: UNTIL_PROCESSED, label: "Until processed", dividerBefore: true },
+  ];
 }
 
 export function MeetingSettings({
@@ -71,6 +107,10 @@ export function MeetingSettings({
   const [defaultId, setDefaultId] = useState("meeting");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [notesModel, setNotesModel] = useState<NotesModelInfo | null>(null);
+  const [audioStorage, setAudioStorage] = useState<MeetingAudioStorage | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [deleteAllError, setDeleteAllError] = useState(false);
   const { choose: chooseNotesModel, consentModal } = useNotesModelChooser((choice) =>
     onConfigChange(notesModelPatch(choice)),
   );
@@ -95,6 +135,36 @@ export function MeetingSettings({
       cancelled = true;
     };
   }, []);
+
+  const loadAudioStorage = useRef<() => void>(() => {});
+  loadAudioStorage.current = () => {
+    getMeetingAudioStorage()
+      .then(setAudioStorage)
+      .catch((err) => console.error(`[Meetings] audio storage fetch failed error_type=${errorType(err)}`));
+  };
+  useEffect(() => {
+    loadAudioStorage.current();
+    return subscribe((event) => {
+      if (event.type === "meetings.changed") loadAudioStorage.current();
+    });
+  }, [subscribe]);
+
+  const deleteAllAudio = async () => {
+    setDeletingAll(true);
+    setDeleteAllError(false);
+    try {
+      await deleteAllMeetingAudio();
+      setConfirmDeleteAll(false);
+    } catch (err) {
+      console.error(`[Meetings] delete all audio failed error_type=${errorType(err)}`);
+      setConfirmDeleteAll(false);
+      setDeleteAllError(true);
+    } finally {
+      setDeletingAll(false);
+      loadAudioStorage.current();
+    }
+  };
+  const storedMeetings = audioStorage?.meetings ?? 0;
 
   const micLabel = config.audio_input_device_label || config.audio_input_device || "System default microphone";
   const micOn = config.meeting_capture_mic ?? true;
@@ -222,24 +292,61 @@ export function MeetingSettings({
           {computerOn && <ComputerAudioAccess permission={computerAudioPermission} />}
         </SettingsGroup>
 
-        <SettingsGroup title="Audio" id="meeting-settings-audio">
+        <SettingsGroup title="Storage" id="meeting-settings-storage">
           <Section
             inline
             last
             index={6}
-            title="Keep audio for playback"
-            description={`Needed to play back meetings and fix speakers. ${retentionSentence(config.transcript_retention_days)} Change it in Transcripts.`}
+            title="Keep meeting audio"
+            description="Used for playback and fixing speakers. Transcripts and notes stay until you delete them."
           >
-            <Toggle
-              checked={config.meeting_keep_audio ?? true}
-              onChange={(v) => onConfigChange({ meeting_keep_audio: v })}
-              ariaLabel="Keep audio for playback"
+            <Dropdown
+              value={audioRetentionValue(config)}
+              options={audioRetentionOptions(config)}
+              onChange={(v) => onConfigChange(audioRetentionPatch(v))}
+              ariaLabel="Keep meeting audio"
+              triggerClassName="w-[160px]"
             />
           </Section>
+          <Section
+            inline
+            last
+            index={7}
+            title="Audio on this device"
+            description={
+              audioStorage === null
+                ? ""
+                : storedMeetings === 0
+                  ? "No meeting audio stored."
+                  : `${formatModelBytes(audioStorage.bytes)} · ${storedMeetings} ${storedMeetings === 1 ? "meeting" : "meetings"}. About 230 MB per recorded hour.`
+            }
+          >
+            <SecondaryButton
+              type="button"
+              onClick={() => setConfirmDeleteAll(true)}
+              disabled={storedMeetings === 0 || deletingAll}
+              className="h-7 px-3 text-[12px] whitespace-nowrap hover:text-rose disabled:opacity-50"
+            >
+              Delete all audio
+            </SecondaryButton>
+          </Section>
+          {deleteAllError && (
+            <div className="text-[11px] text-steel -mt-2 pb-3" role="status">
+              Couldn't delete the audio. Try again.
+            </div>
+          )}
+          {confirmDeleteAll && (
+            <DeleteAllAudioDialog
+              meetings={storedMeetings}
+              busy={deletingAll}
+              onConfirm={() => void deleteAllAudio()}
+              onCancel={() => setConfirmDeleteAll(false)}
+            />
+          )}
         </SettingsGroup>
 
         <SettingsGroup title="Shortcut" id="meeting-settings-shortcut">
-          <Section inline last index={7} title="Start or end a meeting" description="Optional. The same shortcut as in Controls.">
+          <Section inline last index={8} title="Start or end a meeting" description="Optional. The same shortcut as in Controls.">
             <ShortcutCapture
               value={config.meeting_shortcut ?? ""}
               onChange={(keys) => onConfigChange({ meeting_shortcut: keys })}

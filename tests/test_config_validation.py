@@ -2584,3 +2584,24 @@ class TestChunkPlanMigration(unittest.TestCase):
                 conf = WhisperstreamConfig(enhancement_chunk_plan_version=value)
                 with self.assertRaisesRegex(ValueError, "enhancement_chunk_plan_version"):
                     conf.validate()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, 0), (0, 0), (90, 90), ("365", 365), (-4, 0), ("soon", 0)],
+)
+def test_meeting_audio_retention_days_coercion(raw, expected):
+    data = {} if raw is None else {"meeting_audio_retention_days": raw}
+    conf = WhisperstreamConfig.from_dict(data)
+    assert conf.meeting_audio_retention_days == expected
+    # The keep-audio switch is independent and keeps its stored value.
+    assert conf.meeting_keep_audio is True
+
+
+def test_meeting_audio_retention_round_trips(tmp_path):
+    conf = WhisperstreamConfig.from_dict(
+        {"meeting_audio_retention_days": 30, "meeting_keep_audio": False}
+    )
+    loaded = WhisperstreamConfig.from_dict(conf.to_dict())
+    assert loaded.meeting_audio_retention_days == 30
+    assert loaded.meeting_keep_audio is False

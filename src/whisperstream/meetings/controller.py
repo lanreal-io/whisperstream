@@ -42,7 +42,11 @@ import numpy as np
 
 from ..chunking import CHUNK_DURATION_SECONDS, CHUNK_OVERLAP_SECONDS
 from ..temp_lifecycle import close_then_unlink, create_owned_temp_file
-from ..transcript_store import MeetingNotFoundError, MeetingStoreUnavailableError
+from ..transcript_store import (
+    MeetingNotFoundError,
+    MeetingStoreUnavailableError,
+    run_retention_sweep,
+)
 from .alignment import align_words_to_speakers, drop_bleed_words, provisional_turns_by_channel
 from .capture_session import (
     AudioSource,
@@ -755,6 +759,9 @@ class MeetingController:
         config = self._config()
         if reason is None and not bool(getattr(config, "meeting_keep_audio", True)):
             store.delete_meeting_audio(meeting_id)
+        # Apply the meeting-audio window now too, so people who only record
+        # meetings (no dictation saves) stay within it. Swallows its own errors.
+        run_retention_sweep(config, store)
         self._logger.info(
             "meeting processing finished state=%s reason=%s",
             "failed" if reason else "ready", reason.value if reason else "none",
@@ -1154,6 +1161,33 @@ class MeetingController:
         if deleted:
             self._emit_changed(meeting_id)
         return deleted
+
+    def delete_audio(self, meeting_id: str) -> bool:
+        """Delete one meeting's audio; its transcript, speakers and notes stay."""
+        store = self._require_store()
+        if self.is_busy(meeting_id):
+            raise MeetingControllerError("meeting_busy")
+        with self._edit_lock:
+            try:
+                if store.get_meeting(meeting_id) is None:
+                    raise MeetingControllerError("not_found", 404)
+                store.delete_meeting_audio(meeting_id)
+            except ValueError as exc:
+                raise MeetingControllerError("not_found", 404) from exc
+        self._emit_changed(meeting_id)
+        return True
+
+    def delete_all_audio(self) -> int:
+        """Delete the audio of every finished, non-failed meeting. Returns count."""
+        store = self._require_store()
+        with self._edit_lock:
+            count = store.delete_all_meeting_audio()
+        if count:
+            self._emit_changed(None)
+        return count
+
+    def audio_usage(self) -> dict[str, int]:
+        return self._require_store().meeting_audio_usage()
 
     def speaker_suggestions(self, meeting_id: str, query: str, *, limit: int = 5,
                             max_meetings: int = 200) -> list[str]:

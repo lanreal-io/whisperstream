@@ -156,7 +156,12 @@ export function Meetings({
       if (!computerUnavailable && (config.meeting_capture_computer ?? true) !== choice.computer) {
         patch.meeting_capture_computer = choice.computer;
       }
-      if ((config.meeting_keep_audio ?? true) !== choice.keepAudio) patch.meeting_keep_audio = choice.keepAudio;
+      // The toggle is the audio retention picker's on/off: off is "Until
+      // processed"; on keeps the chosen window (Forever after Until processed).
+      if ((config.meeting_keep_audio ?? true) !== choice.keepAudio) {
+        patch.meeting_keep_audio = choice.keepAudio;
+        if (!choice.keepAudio) patch.meeting_audio_retention_days = 0;
+      }
       if (Object.keys(patch).length) await onCommitConfig(patch);
       const next = await startMeeting(choice.title);
       if (!config.meeting_consent_shown) onConfigChange({ meeting_consent_shown: true });
@@ -296,7 +301,6 @@ export function Meetings({
         initialMic={config.meeting_capture_mic ?? true}
         initialComputer={config.meeting_capture_computer ?? true}
         initialKeepAudio={config.meeting_keep_audio ?? true}
-        retentionDays={config.transcript_retention_days}
         computerAudioUnavailable={computerUnavailable}
         computerAudioUnavailableReason={computerUnavailableReason}
         showConsent={!config.meeting_consent_shown}

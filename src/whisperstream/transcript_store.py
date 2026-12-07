@@ -1805,38 +1805,23 @@ class TranscriptStore:
             return True
 
     def purge_older_than(self, cutoff_ms: int) -> int:
-        """Delete dictations and finished meetings older than cutoff. Returns count.
+        """Delete dictations older than cutoff and their audio. Returns count.
 
-        Meetings still recording, processing or recovering are never purged;
-        their owner finishes them first. Referenced audio is removed too.
+        Meetings are never purged here: their text stays until the user deletes
+        it, and their audio follows its own window
+        (``purge_meeting_audio_older_than``).
         """
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, audio_path FROM recordings WHERE created_at < ?",
                 (int(cutoff_ms),),
             ).fetchall()
-            placeholders = ",".join("?" for _ in _MEETING_ACTIVE_STATES)
-            meeting_where = (
-                f"created_at < ? AND state NOT IN ({placeholders})"
-            )
-            meeting_params = (int(cutoff_ms), *_MEETING_ACTIVE_STATES)
-            meeting_ids = [
-                r["id"]
-                for r in self._conn.execute(
-                    f"SELECT id FROM meetings WHERE {meeting_where}", meeting_params
-                ).fetchall()
-            ]
-            if not rows and not meeting_ids:
+            if not rows:
                 return 0
             try:
                 self._conn.execute(
                     "DELETE FROM recordings WHERE created_at < ?", (int(cutoff_ms),)
                 )
-                for mid in meeting_ids:
-                    self._conn.execute(
-                        "DELETE FROM meeting_turn_batches WHERE meeting_id = ?", (mid,)
-                    )
-                    self._conn.execute("DELETE FROM meetings WHERE id = ?", (mid,))
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()
@@ -1844,9 +1829,62 @@ class TranscriptStore:
             self._advance_integrity_cache_after_trusted_mutation_locked()
             for row in rows:
                 self._unlink_audio(row["audio_path"], reason="retention")
-            for mid in meeting_ids:
-                self._remove_meeting_dir(mid, reason="retention")
-        return len(rows) + len(meeting_ids)
+        return len(rows)
+
+    def _finished_audio_meeting_ids_locked(self, extra_where: str = "", params: tuple = ()) -> list[str]:
+        """Meetings with audio that are not active and not failed.
+
+        Failed meetings keep their audio so they can be reprocessed.
+        """
+        skip = (*_MEETING_ACTIVE_STATES, "failed")
+        placeholders = ",".join("?" for _ in skip)
+        where = f"audio_path IS NOT NULL AND state NOT IN ({placeholders}){extra_where}"
+        return [
+            r["id"]
+            for r in self._conn.execute(
+                f"SELECT id FROM meetings WHERE {where} ORDER BY created_at", (*skip, *params)
+            ).fetchall()
+        ]
+
+    def purge_meeting_audio_older_than(self, cutoff_ms: int) -> int:
+        """Delete the audio of finished meetings that ended before cutoff.
+
+        Transcripts, speakers and notes stay. Returns the number of meetings
+        whose audio was removed.
+        """
+        with self._lock:
+            ids = self._finished_audio_meeting_ids_locked(
+                " AND COALESCE(ended_at, created_at) < ?", (int(cutoff_ms),)
+            )
+        return sum(1 for mid in ids if self.delete_meeting_audio(mid))
+
+    def delete_all_meeting_audio(self) -> int:
+        """Delete the audio of every finished, non-failed meeting. Returns count."""
+        with self._lock:
+            ids = self._finished_audio_meeting_ids_locked()
+        return sum(1 for mid in ids if self.delete_meeting_audio(mid))
+
+    def meeting_audio_usage(self) -> dict[str, int]:
+        """Bytes on disk and meeting count for meetings that still have audio."""
+        with self._lock:
+            ids = [
+                r["id"]
+                for r in self._conn.execute(
+                    "SELECT id FROM meetings WHERE audio_path IS NOT NULL"
+                ).fetchall()
+            ]
+        total = 0
+        for mid in ids:
+            path = self._meetings_dir / mid
+            if not path.is_dir() or path.is_symlink():
+                continue
+            for f in path.rglob("*"):
+                try:
+                    if f.is_file() and not f.is_symlink():
+                        total += f.stat().st_size
+                except OSError:
+                    continue
+        return {"bytes": total, "meetings": len(ids)}
 
     def sweep_orphans(self) -> int:
         """Delete unreferenced dictation audio and meeting directories. Returns count."""
@@ -1922,6 +1960,9 @@ def run_retention_sweep(
       * When ``config.transcript_retention_days > 0``: compute
         ``cutoff_ms = now_ms - days * 86_400_000`` and ``purge_older_than(cutoff)``.
       * When ``transcript_retention_days == 0`` (Forever): SKIP the age purge.
+      * Meetings are never age-purged. When ``meeting_keep_audio`` and
+        ``meeting_audio_retention_days > 0``, finished meetings lose only their
+        audio past that window, independent of the transcript window.
       * In BOTH cases, ALWAYS ``sweep_orphans()`` afterward.
 
     A ``None`` store (init failed) or any sweep error is swallowed so callers can
@@ -1935,11 +1976,16 @@ def run_retention_sweep(
         return 0
 
     purged = 0
+    audio_purged = 0
     try:
         days = int(getattr(config, "transcript_retention_days", 0) or 0)
         if days > 0:
             cutoff_ms = int(time.time() * 1000) - days * _DAY_MS
             purged = store.purge_older_than(cutoff_ms)
+        audio_days = int(getattr(config, "meeting_audio_retention_days", 0) or 0)
+        if audio_days > 0 and bool(getattr(config, "meeting_keep_audio", True)):
+            audio_cutoff_ms = int(time.time() * 1000) - audio_days * _DAY_MS
+            audio_purged = store.purge_meeting_audio_older_than(audio_cutoff_ms)
         # Orphan sweep runs regardless of the retention window (Forever included).
         orphans = store.sweep_orphans()
     except Exception as exc:
@@ -1950,6 +1996,9 @@ def run_retention_sweep(
         return 0
 
     # Metadata-only count (no transcript text).
-    if purged or orphans:
-        _log.info("retention sweep purged=%d orphans=%d", purged, orphans)
+    if purged or orphans or audio_purged:
+        _log.info(
+            "retention sweep purged=%d meeting_audio=%d orphans=%d",
+            purged, audio_purged, orphans,
+        )
     return purged

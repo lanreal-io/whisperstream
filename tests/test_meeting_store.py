@@ -349,34 +349,92 @@ def test_clear_meetings_removes_rows_and_dirs(store, tmp_path):
     assert not d.exists()
 
 
-def test_purge_older_than_covers_finished_meetings(store):
+def test_purge_older_than_never_deletes_meetings(store):
     now = int(time.time() * 1000)
     old = store.create_meeting(created_at=now - 10 * 86_400_000)
     store.update_meeting(old, state="ready")
     old_dir = _make_audio(store, old)
-    old_recording = store.create_meeting(created_at=now - 10 * 86_400_000)  # still active
-    new = store.create_meeting(created_at=now)
-    store.update_meeting(new, state="ready")
     store.save(
         raw_text="old", enhanced_text=None, duration_ms=1, model="m", source="mic",
         created_at=now - 10 * 86_400_000,
     )
     purged = store.purge_older_than(now - 7 * 86_400_000)
-    assert purged == 2  # one dictation + one finished meeting
-    assert store.get_meeting(old) is None
-    assert not old_dir.exists()
-    assert store.get_meeting(old_recording) is not None
-    assert store.get_meeting(new) is not None
+    assert purged == 1  # the dictation only
+    assert store.get_meeting(old) is not None
+    assert old_dir.exists()
 
 
-def test_run_retention_sweep_covers_meetings(store):
+def test_run_retention_sweep_keeps_meetings(store):
     from whisperstream.transcript_store import run_retention_sweep
 
     now = int(time.time() * 1000)
     old = store.create_meeting(created_at=now - 10 * 86_400_000)
-    store.update_meeting(old, state="failed")
-    assert run_retention_sweep(SimpleNamespace(transcript_retention_days=7), store) == 1
-    assert store.get_meeting(old) is None
+    store.update_meeting(old, state="ready")
+    _make_audio(store, old)
+    cfg = SimpleNamespace(transcript_retention_days=7)
+    assert run_retention_sweep(cfg, store) == 0
+    meeting = store.get_meeting(old)
+    assert meeting is not None and meeting["has_audio"] is True
+
+
+def _aged_meeting(store, *, days: int, state: str = "ready", audio: bool = True) -> str:
+    now = int(time.time() * 1000)
+    mid = store.create_meeting(created_at=now - days * 86_400_000)
+    store.update_meeting(mid, state=state, ended_at=now - days * 86_400_000)
+    if audio:
+        _make_audio(store, mid)
+    return mid
+
+
+def test_purge_meeting_audio_older_than_keeps_text(store):
+    now = int(time.time() * 1000)
+    old = _aged_meeting(store, days=40)
+    recent = _aged_meeting(store, days=5)
+    failed = _aged_meeting(store, days=40, state="failed")
+    active = _aged_meeting(store, days=40, state="processing")
+    no_audio = _aged_meeting(store, days=40, audio=False)
+    assert store.purge_meeting_audio_older_than(now - 30 * 86_400_000) == 1
+    assert store.get_meeting(old)["has_audio"] is False
+    assert not store.meeting_dir(old).exists()
+    for mid in (recent, failed, active):
+        assert store.get_meeting(mid)["has_audio"] is True
+    assert store.get_meeting(no_audio) is not None
+
+
+def test_purge_meeting_audio_uses_ended_at(store):
+    now = int(time.time() * 1000)
+    mid = store.create_meeting(created_at=now - 40 * 86_400_000)
+    store.update_meeting(mid, state="ready", ended_at=now - 5 * 86_400_000)
+    _make_audio(store, mid)
+    assert store.purge_meeting_audio_older_than(now - 30 * 86_400_000) == 0
+
+
+def test_run_retention_sweep_applies_meeting_audio_window(store):
+    from whisperstream.transcript_store import run_retention_sweep
+
+    old = _aged_meeting(store, days=40)
+    cfg = SimpleNamespace(
+        transcript_retention_days=0, meeting_keep_audio=True, meeting_audio_retention_days=30,
+    )
+    run_retention_sweep(cfg, store)
+    assert store.get_meeting(old)["has_audio"] is False
+    forever = _aged_meeting(store, days=400)
+    run_retention_sweep(SimpleNamespace(transcript_retention_days=0, meeting_audio_retention_days=0), store)
+    assert store.get_meeting(forever)["has_audio"] is True
+
+
+def test_meeting_audio_usage_and_delete_all(store):
+    a = _aged_meeting(store, days=1)
+    b = _aged_meeting(store, days=2)
+    busy = _aged_meeting(store, days=1, state="recording")
+    _aged_meeting(store, days=1, audio=False)
+    usage = store.meeting_audio_usage()
+    assert usage == {"bytes": 3 * len(b"ciphertext"), "meetings": 3}
+    assert store.delete_all_meeting_audio() == 2
+    assert store.get_meeting(a)["has_audio"] is False
+    assert store.get_meeting(b)["has_audio"] is False
+    assert store.get_meeting(busy)["has_audio"] is True
+    assert store.meeting_audio_usage() == {"bytes": len(b"ciphertext"), "meetings": 1}
 
 
 def test_sweep_orphans_removes_unreferenced_meeting_dirs(store, tmp_path):
