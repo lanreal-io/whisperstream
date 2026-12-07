@@ -92,8 +92,8 @@ export const STREAM_1_TOUR_LABEL = "What's new in Whisperstream";
  *  claim anything about serious or critical errors. */
 export const STREAM_1_CLAIM = "It makes about 40% fewer cleanup mistakes than Stream-1 Mini on our evaluation.";
 
-/** "See benchmark" target. The Stream-1 Mini page until a Stream-1 page exists. */
-export const STREAM_1_BENCHMARK_URL = "https://whisperstream.io/stream-1-mini-vs-s1-mini";
+/** "See benchmark" target: the Stream-1 benchmarks page. */
+export const STREAM_1_BENCHMARK_URL = "https://whisperstream.io/stream-1-benchmark";
 
 export const STREAM_1_MEETINGS_STEP: WhatsNewStep = {
   feature: "Meeting notes",
