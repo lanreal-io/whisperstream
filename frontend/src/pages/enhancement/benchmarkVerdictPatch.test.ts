@@ -176,3 +176,38 @@ describe("onboardingVerdictContext", () => {
     expect(plan.downloadModelId).toBeNull();
   });
 });
+
+describe("shared bench flow outcomes", () => {
+  const ctx = {
+    failureFallback: "gemini" as const,
+    benchmarkModelId: "gemma4-e2b-instruct",
+    currentLocalModelId: "stream-1-mini",
+    installedLocalModelIds: ["stream-1-mini", "gemma4-e2b-instruct"],
+  };
+  const config = { enhancement_local_gpu_verdicts: {} };
+
+  it("deletes the models the outcome discards", () => {
+    const plan = buildBenchmarkVerdictPatch(
+      { kind: "viable", appliedModelId: "gemma4-e2b-instruct", verdicts: { "gemma4-e2b-instruct": "viable" }, discardModelIds: ["stream-1-mini"] },
+      config, ctx,
+    );
+    expect(plan.deleteModelIds).toEqual(["stream-1-mini"]);
+  });
+
+  it("the discard list replaces the single-model give-up delete", () => {
+    const plan = buildBenchmarkVerdictPatch(
+      { kind: "unviable", freshlyDownloaded: true, verdicts: {}, discardModelIds: [] },
+      config, ctx,
+    );
+    expect(plan.deleteModelIds).toEqual([]);
+  });
+
+  it("declining the Gemini route only caches verdicts", () => {
+    const plan = buildBenchmarkVerdictPatch(
+      { kind: "unviable", freshlyDownloaded: false, verdicts: { "gemma4-e2b-instruct": "unviable" }, declineFallback: true },
+      config, ctx,
+    );
+    expect(plan.providerPick).toBeNull();
+    expect(plan.patch).toEqual({ enhancement_local_gpu_verdicts: { "gemma4-e2b-instruct": "unviable" } });
+  });
+});

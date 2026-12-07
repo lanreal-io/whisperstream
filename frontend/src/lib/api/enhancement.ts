@@ -206,11 +206,13 @@ export async function deleteLocalModel(modelId: string): Promise<void> {
  *  WebSocket `benchmark.progress` / `benchmark.result` events. Returns 409 if a
  *  benchmark is already running. */
 export async function startBenchmark(
-  opts?: { mode?: "auto" | "manual"; modelId?: string },
+  opts?: { mode?: "auto" | "manual"; modelId?: string; fallbackModelId?: string },
 ): Promise<{ status: string }> {
   const body: Record<string, unknown> = {};
   if (opts?.mode) body.mode = opts.mode;
   if (opts?.modelId) body.model_id = opts.modelId;
+  // Manual only: measured when the chosen model is not fast enough.
+  if (opts?.fallbackModelId) body.fallback_model_id = opts.fallbackModelId;
   const init: RequestInit = { method: "POST" };
   if (Object.keys(body).length > 0) {
     init.headers = { "Content-Type": "application/json" };

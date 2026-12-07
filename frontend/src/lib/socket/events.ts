@@ -187,6 +187,17 @@ export type AppEvent =
       // receipt bar.
       measured_model_id?: string;
       measured_tok_per_s?: number;
+      // Manual checks that named a fallback (Stream-1 Mini) report it here.
+      // `verdict` is null when the chosen model was fast enough and the
+      // fallback was not measured.
+      fallback?: {
+        model_id: string;
+        verdict: "viable" | "marginal" | "unviable" | null;
+        measured_tok_per_s?: number | null;
+        freshly_downloaded?: boolean;
+      };
+      // Every model this check freshly downloaded.
+      fetched?: string[];
       // Tiered-recommender fields retained for back-compat (retired in round 01;
       // the auto path measures rungs directly instead of estimating). Optional
       // so the type still matches older backends that emit them.

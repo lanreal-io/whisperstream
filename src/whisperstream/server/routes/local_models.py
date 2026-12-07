@@ -20,7 +20,9 @@ def register_local_model_status_routes(
         """Kick off a GPU viability benchmark in one of two modes.
 
         Accepts an OPTIONAL JSON body ``{"mode": "auto"|"manual",
-        "model_id": "<id>"}``. A missing/empty body (or a missing field)
+        "model_id": "<id>", "fallback_model_id": "<id>"}``. A manual request
+        with a fallback downloads both models and measures the fallback only
+        when the selected model is not viable. Unknown ids return 400. A missing/empty body (or a missing field)
         defaults to ``mode="auto"`` with ``model_id=None`` -- the
         fully-automatic check of Stream-1 Mini (Gemma excluded), with zero
         user decisions. ``mode="manual"`` benches
@@ -42,6 +44,7 @@ def register_local_model_status_routes(
         # default (existing callers POST with no body at all).
         mode = "auto"
         model_id: Optional[str] = None
+        fallback_model_id: Optional[str] = None
         try:
             body = await request.json()
         except Exception:
@@ -53,6 +56,9 @@ def register_local_model_status_routes(
             raw_model_id = body.get("model_id")
             if isinstance(raw_model_id, str) and raw_model_id:
                 model_id = raw_model_id
+            raw_fallback = body.get("fallback_model_id")
+            if isinstance(raw_fallback, str) and raw_fallback:
+                fallback_model_id = raw_fallback
 
         logger.info(
             "[Benchmark] start requested mode=%s requested_model=%s active_model=%s",
@@ -61,26 +67,32 @@ def register_local_model_status_routes(
             current_config().enhancement_local_model or "none",
         )
 
-        # Candidate artifacts are developer supplied and bypass every
-        # production download/benchmark path. They are selected through
-        # /api/enhancement/local-activate after a local availability check.
-        if mode == "manual" and model_id:
-            from ...enhancement_models import get_local_model
+        # An unknown id must never silently bench another model and report
+        # that model's result. Production catalog ids only.
+        from ...enhancement_models import get_local_bundled_model
 
-            catalog_entry = get_local_model(model_id)
-            if (
-                catalog_entry is not None
-                and catalog_entry.get("source") == "candidate"
-            ):
+        for requested in (model_id, fallback_model_id) if mode == "manual" else ():
+            if requested and get_local_bundled_model(requested) is None:
+                from ...enhancement_models import get_local_model
+
+                entry = get_local_model(requested)
+                if entry is not None and entry.get("source") == "candidate":
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "error": "candidate_benchmark_not_supported",
+                            "model_id": str(entry["id"]),
+                        },
+                    )
                 return JSONResponse(
                     status_code=400,
-                    content={
-                        "error": "candidate_benchmark_not_supported",
-                        "model_id": str(catalog_entry["id"]),
-                    },
+                    content={"error": "unknown_model", "model_id": requested},
                 )
 
-        if not operation.try_start(mode=mode, model_id=model_id):
+        if not operation.try_start(
+            mode=mode, model_id=model_id,
+            fallback_model_id=fallback_model_id if mode == "manual" else None,
+        ):
             return JSONResponse(status_code=409, content={"status": "busy"})
         return {"status": "started"}
 
