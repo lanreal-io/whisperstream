@@ -5493,6 +5493,7 @@ class WhisperstreamApp:
         old_model = self.config.parakeet_model
         old_quant = self.config.parakeet_quantization
         old_local_endpoint = self.config.enhancement_local_endpoint
+        old_local_model = self.config.enhancement_local_model
         old_enhancement_enabled = self.config.enhancement_enabled
         # effective_provider() so the warm-up transition detection honors
         # Lockdown Mode (forces "local"). Comparing effective providers keeps
@@ -5701,10 +5702,16 @@ class WhisperstreamApp:
             and new_config.effective_provider() == "local"
             and not new_config.enhancement_local_endpoint.strip()
         )
-        should_warm = local_active and not (
+        was_local_active = (
             old_enhancement_enabled
             and old_enhancement_provider == "local"
             and not old_local_endpoint.strip()
+        )
+        # A model switch while Local stays active must also repoint: otherwise
+        # the running server keeps serving the previous GGUF until a restart.
+        should_warm = local_active and (
+            not was_local_active
+            or new_config.enhancement_local_model != old_local_model
         )
         if not local_active and self.llama_server is not None:
             loop = self._server_loop
