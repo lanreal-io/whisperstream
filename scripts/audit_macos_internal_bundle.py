@@ -95,11 +95,12 @@ EXPECTED_RESOURCES = {
 FORBIDDEN_SUFFIXES = {".dll", ".exe", ".ico", ".msi", ".nsh", ".pyd"}
 FORBIDDEN_NAME_MARKERS = {"x86_64-pc-windows-msvc"}
 EXPECTED_LLAMA_DYLIBS = {
-    "libggml-metal.0.12.0.dylib",
+    "libggml-metal.1.0.0.dylib",
     "libggml-metal.dylib",
     "libggml.dylib",
     "libllama.dylib",
     "libllama-common.dylib",
+    "libllama-server-impl.dylib",
 }
 
 
