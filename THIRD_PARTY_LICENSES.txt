@@ -27071,14 +27071,14 @@ This section covers:
 Component : llama.cpp (llama-server.exe + runtime DLLs)
 Holder    : The ggml authors
 License   : MIT
-Release   : b10537
+Release   : b12359
 URL       : https://github.com/ggml-org/llama.cpp
 ------------------------------------------------------------
 
 The llama-server.exe binary and its companion DLLs (ggml.dll,
 llama.dll, llama-server-impl.dll, and ggml-cpu-*.dll) are shipped
 inside the Whisperstream installer. They are built from the llama.cpp
-project, pinned to release b10537. The governing MIT
+project, pinned to release b12359. The governing MIT
 license terms appear verbatim below.
 
 MIT License

@@ -838,6 +838,9 @@ class LlamaServerSupervisor:
             "--no-repack",            # gemma 4 E2B: avoids ~1 GiB CPU-repacked weight copy
             "--reasoning", "off",     # gemma 4 E2B ships thinking-on by default; routes
                                       # output to content (not reasoning_content) field
+            "--cache-ram", "0",       # no host prompt cache: Qwen3.5 recurrent-state
+                                      # checkpoints otherwise grow the server toward the
+                                      # 8 GiB default. Per-slot prefix reuse is unaffected.
             "--log-disable",
         ]
         if _thinking_off_model(model_id):

@@ -52,7 +52,7 @@ Rust audit tool: `cargo-about`
 
 | Ecosystem | Package | Version | License (SPDX) | Source | Flags |
 |-----------|---------|---------|----------------|--------|-------|
-| Binary | llama.cpp | b10537 | MIT | https://github.com/ggml-org/llama.cpp |  |
+| Binary | llama.cpp | b12359 | MIT | https://github.com/ggml-org/llama.cpp |  |
 | Binary | LLVM OpenMP | 20.1.8 | Apache-2.0 WITH LLVM-exception | https://github.com/llvm/llvm-project/tree/llvmorg-20.1.8/openmp |  |
 | Binary | NeMo-Speech.cpp | 0.3.0 | Apache-2.0 | https://github.com/NVIDIA/NeMo-Speech.cpp |  |
 | Font | Inter | bundled | OFL-1.1 | https://rsms.me/inter/ | Custom |
@@ -738,7 +738,7 @@ Rust audit tool: `cargo-about`
 - Rust closure: extracted via `cargo-about` against `src-tauri/Cargo.toml`.
 - Native libs (ONNX Runtime, sherpa-onnx, PortAudio) are manually attributed in SECTION 2 of `THIRD_PARTY_LICENSES.txt`.
 - NVIDIA Parakeet TDT 0.6B v3 model license is fetched from HuggingFace at audit time.
-- Bundled binaries (llama.cpp/llama-server.exe, MIT, release b10537; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.
+- Bundled binaries (llama.cpp/llama-server.exe, MIT, release b12359; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.
 
 ## Python runtime closure (uv tree --no-dev)
 

@@ -156,6 +156,8 @@ async def test_start_passes_correct_spawn_args(tmp_path: Path):
     assert "--n-gpu-layers" in captured_args
     assert "0" in captured_args
     assert "--log-disable" in captured_args
+    cache_ram = captured_args.index("--cache-ram")
+    assert captured_args[cache_ram + 1] == "0"
     # The packaged macOS guardian forwards these arguments through the Nuitka
     # engine, whose self-execution guard rejects interpreter flags.
     assert "-m" not in captured_args
