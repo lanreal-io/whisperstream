@@ -309,6 +309,32 @@ def test_mod_resend_after_its_route_was_reaped_is_dropped(monkeypatch):
         client.close()
 
 
+def test_mod_copy_after_backend_restart_is_dropped(monkeypatch):
+    # A restarted backend has no poll history, so the first Stop arrives from a
+    # session whose mod is unknown here. The hook delivers it; the mod then
+    # connects with its held copy of the same turn under its own turn ID.
+    client, server = _make_client(config=_make_mock_config(claude_reply_grace_seconds=0))
+    try:
+        published = _published_turns(server, monkeypatch)
+        queued = []
+        original_queue = server._queue_claude_response
+
+        def queue_spy(*args, **kwargs):
+            queued.append(kwargs.get("result", args[0] if args else None))
+            return original_queue(*args, **kwargs)
+
+        monkeypatch.setattr(server, "_queue_claude_response", queue_spy)
+        assert server._claude_mod_poll_gaps is None
+        assert _hook_stop(client).status_code == 200
+        client.post("/api/agent-transport/claude", json=packet(
+            session_id="claude-1", completion={"text": TURN, "turn_id": "turn-native"}))
+        assert published == ["Merged the PR and cleaned up."]
+        assert len(queued) == 1
+    finally:
+        server._clear_agent_speak_state(reason="test_cleanup")
+        client.close()
+
+
 def test_equal_answer_in_a_later_turn_is_still_delivered(monkeypatch):
     client, server = _make_client(config=_make_mock_config(claude_reply_grace_seconds=0))
     try:
