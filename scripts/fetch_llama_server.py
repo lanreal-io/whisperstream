@@ -8,7 +8,7 @@ standalone for development staging.
 
 Pinning strategy
 ----------------
-Pin to a specific release tag (e.g. b10537) rather than tracking "latest".
+Pin to a specific release tag (e.g. b12359) rather than tracking "latest".
 Before changing the tag, verify the new zip exists:
     https://github.com/ggml-org/llama.cpp/releases/download/<TAG>/llama-<TAG>-bin-win-vulkan-x64.zip
 Then update LLAMA_CPP_RELEASE_TAG, LLAMA_CPP_ARTIFACT, LLAMA_CPP_BASE_URL, and LLAMA_CPP_SHA256.
@@ -21,8 +21,8 @@ the llama runtime, the common/mtmd helpers, and the OpenMP runtime. All are
 required at load time; missing any one causes llama-server to abort with a
 DLL not found error. The llama-server.exe binary is renamed to the Tauri
 sidecar convention (llama-server-x86_64-pc-windows-msvc.exe); DLLs are NOT
-renamed. SHA256 verified against llama-b10537-bin-win-vulkan-x64.zip on
-2026-09-18.
+renamed. SHA256 verified against llama-b12359-bin-win-vulkan-x64.zip on
+2026-12-07.
 """
 
 from __future__ import annotations
@@ -35,19 +35,23 @@ from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Pinned release constants -- update all together when upgrading.
-# b10537 is exactly upstream PR #26678 (bf0040e15fd5b716262658f4d652c9cee959cf91),
-# replacing the restricted Microsoft OpenMP runtime with LLVM OpenMP 20.1.8.
+# b12359 is llama.cpp v1.0.0 (commit b1b770d90); the v1.0.0 release carries only
+# a tag file naming b12359, so the binaries come from the b12359 release. It
+# keeps the LLVM OpenMP 20.1.8 runtime from upstream PR #26678 (first in b10537)
+# and loads Qwen3.5 GGUFs without the MTP block's tensors (upstream #30097).
 # ---------------------------------------------------------------------------
-LLAMA_CPP_RELEASE_TAG = "b10537"
+LLAMA_CPP_RELEASE_TAG = "b12359"
 # The artifact name embeds the build number, so it changes with every tag bump.
 LLAMA_CPP_ARTIFACT = f"llama-{LLAMA_CPP_RELEASE_TAG}-bin-win-vulkan-x64.zip"
 LLAMA_CPP_BASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_RELEASE_TAG}"
-# SHA256 of llama-b10537-bin-win-vulkan-x64.zip downloaded on 2026-09-18. Re-verify when bumping the tag.
-LLAMA_CPP_SHA256 = "36fb9809433edc17364955880b5a14a7a0b4b967f465e10723119c150418de8c"
+# SHA256 of llama-b12359-bin-win-vulkan-x64.zip downloaded on 2026-12-07; matches the
+# published asset digest. Re-verify when bumping the tag.
+LLAMA_CPP_SHA256 = "e8d18c6e4210cca87e7307c2ea78363ac8d158e4e1397358ec96ab70b53a0d5e"
 
 # ---------------------------------------------------------------------------
 # DLLs to copy alongside llama-server.exe.
-# Enumerated from llama-b10537-bin-win-vulkan-x64.zip on 2026-09-18.
+# Enumerated from llama-b10537-bin-win-vulkan-x64.zip on 2026-09-18; unchanged in
+# llama-b12359-bin-win-vulkan-x64.zip (re-checked 2026-12-07).
 # All are present in the Vulkan zip and required at runtime.
 # ---------------------------------------------------------------------------
 REQUIRED_DLLS = [
