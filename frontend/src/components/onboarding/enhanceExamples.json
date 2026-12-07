@@ -11,7 +11,7 @@
     "trained_modes": ["chat", "email"]
   },
   "llama_cpp": "b12359",
-  "verified": "2026-10-20 on b10537, re-verified 2026-12-07 on b12359 (llama.cpp v1.0.0): CPU and Vulkan GPU, fresh-install config (output guard enforce), each example both first and after the others on one warm server",
+  "verified": "2026-10-20 on b10537, re-verified 2026-12-07 on b12359 (llama.cpp v1.0.0): CPU and Vulkan GPU on Windows, CPU and Metal on Apple Silicon, fresh-install config (output guard enforce), each example both first and after the others on one warm server",
   "intro": [
     {
       "id": "correction",

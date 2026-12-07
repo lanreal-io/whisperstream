@@ -177,12 +177,8 @@ if [ ! -e "$ENGINE_STUB" ]; then
   chmod u+x "$ENGINE_STUB"
 fi
 
-LLAMA_SIDECAR="$BINARIES/llama-server-aarch64-apple-darwin"
-LLAMA_LIBRARY="$TAURI_DIR/resources/llama-cpp/libllama.dylib"
-if [ ! -x "$LLAMA_SIDECAR" ] || [ ! -f "$LLAMA_LIBRARY" ]; then
-  echo "[mac-dev] staging the pinned Metal llama-server and dylibs"
-  (cd "$ROOT" && uv run --no-sync python scripts/fetch_macos_llama_server.py)
-fi
+# Restages when the pinned release changes; a no-op when it is already current.
+(cd "$ROOT" && uv run --no-sync python scripts/fetch_macos_llama_server.py)
 
 # This is the standalone terminal wrapper, not a packaged application. Tauri
 # validates every staged externalBin above before compiling this crate.

@@ -341,6 +341,43 @@ def test_pinned_macos_sidecar_stage_is_exact_and_content_scoped(
     assert result["dylib_count"] == 1
 
 
+def test_macos_sidecar_restage_replaces_an_older_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from scripts import fetch_macos_llama_server as staging
+
+    archive = tmp_path / "llama.tar.gz"
+    payloads = {
+        "llama-test/llama-server": b"Mach-O sidecar",
+        "llama-test/LICENSE": b"MIT",
+        "llama-test/libggml.1.dylib": b"Mach-O dylib",
+    }
+    with tarfile.open(archive, "w:gz") as bundle:
+        for name, content in payloads.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            bundle.addfile(info, io.BytesIO(content))
+    monkeypatch.setattr(
+        staging, "LLAMA_CPP_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()
+    )
+    monkeypatch.setattr(staging, "REQUIRED_DYLIBS", ("libggml.1.dylib",))
+    checkout = tmp_path / "checkout"
+    resources = checkout / "src-tauri/resources/llama-cpp"
+    resources.mkdir(parents=True)
+    (resources / "libggml.0.12.0.dylib").write_bytes(b"old release")
+    (checkout / "src-tauri/binaries").mkdir(parents=True)
+    (checkout / "src-tauri/binaries" / staging.STAGED_RELEASE_STAMP).write_text("b1\n")
+    assert staging.staged_release_is_current(checkout) is False
+
+    staging._stage_archive(archive, checkout)
+
+    assert not (resources / "libggml.0.12.0.dylib").exists()
+    assert (resources / "libggml.1.dylib").is_file()
+    assert staging.staged_release_is_current(checkout) is True
+    (resources / "libggml.1.dylib").unlink()
+    assert staging.staged_release_is_current(checkout) is False
+
+
 def test_macos_bundle_contract_requires_pinned_llama_sidecar() -> None:
     config = json.loads(
         (

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,8 @@ def _binary_path() -> Path:
     override = os.environ.get("WHISPERSTREAM_LLAMA_SERVER_BINARY")
     if override:
         return Path(override)
+    if sys.platform == "darwin":
+        return REPO / "src-tauri" / "binaries" / "llama-server-aarch64-apple-darwin"
     return REPO / "src-tauri" / "binaries" / "llama-server-x86_64-pc-windows-msvc.exe"
 
 
@@ -93,6 +96,7 @@ def test_real_model_reproduces_pinned_outputs(monkeypatch):
     from whisperstream.config_manager import ConfigManager
     from whisperstream.llama_server import LlamaServerSupervisor
     from whisperstream.llm_enhancer import LLMEnhancer
+    from whisperstream.local_llm_runtime_contract import RuntimeAcceleration
 
     data = _load()
     import hashlib
@@ -119,6 +123,11 @@ def test_real_model_reproduces_pinned_outputs(monkeypatch):
             n_gpu_layers=ngl,
             device_index_provider=lambda: -1 if ngl == 0 else 0,
             model_id_provider=lambda: data["model"]["id"],
+            # The app runs Metal on macOS whenever it offloads; ngl=0 stays CPU.
+            acceleration=(
+                RuntimeAcceleration.METAL
+                if sys.platform == "darwin" and ngl > 0 else None
+            ),
         )
         assert await sup.ensure_ready()
         try:
