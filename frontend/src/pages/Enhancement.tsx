@@ -42,6 +42,11 @@ import { LowRamDialog } from "../components/LowRamDialog";
 import { DataLeavesDialog } from "../components/DataLeavesDialog";
 import { SlowModelConsentDialog } from "../components/SlowModelConsentDialog";
 import { LocalNudgeDialog } from "../components/LocalNudgeDialog";
+import {
+  STREAM_1_MODEL_ID,
+  stream1TrialGroup,
+  stream1TryUsesFallback,
+} from "../lib/stream1Trial";
 
 
 interface EnhancementProps {
@@ -68,6 +73,12 @@ interface EnhancementProps {
   /** Bumped by the feature-spotlight Gemini offer's "Switch to 3.5 Flash" CTA.
    *  On each increment, switch to Gemini (consent-safe) and select 3.5 Flash. */
   geminiFlashSwitchSignal?: number;
+  /** Bumped by the Stream-1 update tour's "Try now": run the Stream-1
+   *  device check (and the Stream-1 Mini fallback for users without cleanup). */
+  stream1TrialSignal?: number;
+  /** Called once the signal is consumed, so App can clear it and a later
+   *  remount of this page does not start the check again. */
+  onStream1TrialHandled?: () => void;
   /** Live lock status from useLockdown (App.tsx). When `config.lockdown_mode`
    *  is true the page renders the Surface D policy banner and disables cloud /
    *  Ollama provider rows (Task 5.7). Optional so the page renders safely
@@ -91,6 +102,8 @@ export function Enhancement({
   send,
   connected,
   geminiFlashSwitchSignal,
+  stream1TrialSignal,
+  onStream1TrialHandled,
   lockStatus,
   onNavigateHome,
   capabilities,
@@ -312,6 +325,29 @@ export function Enhancement({
     null | { modelId: string; variant: "cached" | "fresh" }
   >(null);
 
+  // Stream-1 update "Try now": the shared speed check for Stream-1, the same
+  // flow as picking it in the model picker. People whose cleanup already works
+  // check Stream-1 alone and keep their setup if it fails. The signal can
+  // arrive before the model catalog loads, so the request waits until the
+  // catalog lists Stream-1.
+  const [stream1TryPending, setStream1TryPending] = useState(false);
+  const stream1TrialSignalRef = useRef(0);
+  useEffect(() => {
+    const sig = stream1TrialSignal ?? 0;
+    if (sig === 0 || sig === stream1TrialSignalRef.current) return;
+    stream1TrialSignalRef.current = sig;
+    onStream1TrialHandled?.();
+    setStream1TryPending(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream1TrialSignal]);
+  useEffect(() => {
+    if (!stream1TryPending || !availableLocalModelIds.includes(STREAM_1_MODEL_ID)) return;
+    setStream1TryPending(false);
+    const keepSetup = !stream1TryUsesFallback(stream1TrialGroup(config, isLockdown));
+    openBenchmarkFlow("intro", "setup", STREAM_1_MODEL_ID, { keepSetup });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream1TryPending, availableLocalModelIds, localBundledModels]);
+
   // First-visit nudge (Feature #2): shown once to a pre-existing cloud user.
   const [showLocalNudge, setShowLocalNudge] = useState(false);
   const nudgeEvaluatedRef = useRef(false);
@@ -323,7 +359,9 @@ export function Enhancement({
     if (
       getLocalGpuVerdict(config.enhancement_local_gpu_verdicts, currentLocalModelId) === "not_run" &&
       provider !== "local" &&
-      !config.enhancement_local_nudge_seen
+      !config.enhancement_local_nudge_seen &&
+      // The Stream-1 check owns this visit.
+      !stream1TrialSignal
     ) {
       setShowLocalNudge(true);
     }
@@ -887,7 +925,7 @@ export function Enhancement({
   //              enhancement_enabled ride the combined write. The existing
   //              currentProvider !== "local" gate auto-reveals the cloud model
   //              picker — no reveal flag.
-  const handleBenchmarkVerdict = (v: BenchmarkVerdict) => {
+  const applyBenchmarkVerdict = (v: BenchmarkVerdict) => {
     // Snapshot the failure route (decided by the provider at flow-open) before
     // clearing the flow. "gemini" == ordinary local; "current" == an existing
     // cloud provider; "local" == Lockdown.
@@ -2263,6 +2301,7 @@ export function Enhancement({
           local; measured failure follows the snapshotted fallback policy. */}
       {benchmarkFlow && (
         <BenchmarkFlow
+          key={benchmarkFlow.benchModelId ?? "default"}
           currentCleanupEnabled={config.enhancement_enabled}
           startPhase={benchmarkFlow.start}
           mode={benchmarkFlow.mode}
@@ -2280,7 +2319,7 @@ export function Enhancement({
           currentModelId={currentLocalModelId}
           subscribe={subscribe}
           onCancel={() => setBenchmarkFlow(null)}
-          onVerdict={handleBenchmarkVerdict}
+          onVerdict={applyBenchmarkVerdict}
         />
       )}
 

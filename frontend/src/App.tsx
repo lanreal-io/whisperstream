@@ -28,7 +28,9 @@ import { DownloadDialog } from "./components/DownloadDialog";
 import { EnhancementRecoveryHost } from "./components/EnhancementRecoveryHost";
 import { FeatureSpotlightHost } from "./components/FeatureSpotlightHost";
 import { WhatsNewTourHost } from "./components/WhatsNewTourHost";
-import { launchOverlayGates } from "./lib/whatsNew";
+import { launchOverlayGates, stream1TourGate, stream1TourHoldsSpotlight } from "./lib/whatsNew";
+import { Stream1UpdateTourHost } from "./components/Stream1UpdateTourHost";
+import { stream1Available as catalogHasStream1 } from "./lib/stream1Trial";
 import type { SpotlightNav } from "./lib/spotlightOffers";
 import { OnboardingOverlay } from "./components/onboarding/OnboardingOverlay";
 import { LanguagePopup } from "./components/onboarding/LanguagePopup";
@@ -451,6 +453,10 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   // CTA fires, so the Enhancement tab performs the consent-safe provider switch
   // + model auto-select. 0 = idle; Enhancement's effect fires only on increment.
   const [geminiFlashSwitch, setGeminiFlashSwitch] = useState(0);
+  // Stream-1 update tour: "Try now" bumps this; Enhancement runs the check.
+  const [stream1Trial, setStream1Trial] = useState(0);
+  // Whether the backend lists Stream-1 as available (undefined while unknown).
+  const [stream1Offerable, setStream1Offerable] = useState<boolean | undefined>(undefined);
   // Lowest-priority launch gate for the spotlight overlay: opens a beat after
   // launch so the update / review popups (which fire near startup) win
   // the moment. The host still requires setup_completed + no lockdown.
@@ -589,6 +595,23 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       cancelled = true;
     };
   }, [devTabVisible, config?.enhancement_local_model]);
+
+  // One catalog read per connection decides whether the Stream-1 update can be
+  // offered. A failed read fails closed.
+  useEffect(() => {
+    if (!connected || stream1Offerable !== undefined) return;
+    let cancelled = false;
+    getEnhancementModels("local")
+      .then((catalog) => {
+        if (!cancelled) setStream1Offerable(catalogHasStream1(catalog));
+      })
+      .catch(() => {
+        if (!cancelled) setStream1Offerable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, stream1Offerable]);
 
   const refreshAcknowledgedProviders = useCallback(async () => {
     try {
@@ -2050,6 +2073,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             send={send}
             connected={connected}
             geminiFlashSwitchSignal={geminiFlashSwitch}
+            stream1TrialSignal={stream1Trial}
+            onStream1TrialHandled={() => setStream1Trial(0)}
             lockStatus={lockStatus}
             onNavigateHome={() => setTab("home")}
             capabilities={dailyCapabilities}
@@ -2089,20 +2114,31 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     !lockStatus.enabled && historyRecovery.status?.needs_setup === true;
   // Plain function (NOT a hook) so it can live below ReadyApp's `if (!config)`
   // early return without changing hook order.
-  const handleResolveOffer = (offerId: string) => {
+  const handleResolveOffers = (offerIds: readonly string[]) => {
     const current = configRef.current?.dismissed_offer_ids ?? [];
-    if (current.includes(offerId)) return;
-    patchConfig({ dismissed_offer_ids: [...current, offerId] });
+    const added = offerIds.filter((id, i) => !current.includes(id) && offerIds.indexOf(id) === i);
+    if (added.length === 0) return;
+    patchConfig({ dismissed_offer_ids: [...current, ...added] });
   };
+  const handleResolveOffer = (offerId: string) => handleResolveOffers([offerId]);
+  const overlaysClear = (config.setup_completed as boolean) === true && spotlightGateOpen && connected
+    && !dictationActivity.arming && !dictationActivity.recording && !dictationActivity.transcribing
+    && !amendmentInlinePayload && !reacknowledgeInlinePayload && !downloadModel
+    && !enhancementRecoveryOpen && !switchDialogGuidance && !pendingDownload && !pendingLanguageGuidance && !languagePopupOpen;
   const launchGates = launchOverlayGates({
-    overlaysClear: (config.setup_completed as boolean) === true && spotlightGateOpen && connected
-      && !dictationActivity.arming && !dictationActivity.recording && !dictationActivity.transcribing
-      && !amendmentInlinePayload && !reacknowledgeInlinePayload && !downloadModel
-      && !enhancementRecoveryOpen && !switchDialogGuidance && !pendingDownload && !pendingLanguageGuidance && !languagePopupOpen,
+    overlaysClear,
     lockdown: lockStatus.enabled,
     dismissedOfferIds: config.dismissed_offer_ids ?? [],
     tourShownThisSession: whatsNewShownThisSession,
   });
+  const stream1TourClear = stream1TourGate({
+    overlaysClear,
+    dismissedOfferIds: config.dismissed_offer_ids ?? [],
+    tourShownThisSession: whatsNewShownThisSession,
+    stream1Available: stream1Offerable,
+  });
+  const spotlightClear = launchGates.spotlight
+    && !stream1TourHoldsSpotlight(config.dismissed_offer_ids ?? [], stream1Offerable);
 
   return (
     <ExperimentalProvider enabled={experimentalEnabled}>
@@ -2305,13 +2341,29 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         onStartDictating={() => setTab("home")}
         onShow={markWhatsNewShown}
       />
+      {/* Stream-1 update tour (meetings, then Stream-1): after the 2.0 tour,
+          on a later launch, only when the backend lists Stream-1. Dev preview:
+          ?forceSpotlight=whats-new-stream-1. */}
+      <Stream1UpdateTourHost
+        config={config}
+        gatesClear={stream1TourClear}
+        lockdownEnabled={lockStatus.enabled}
+        meetingsAvailable={meetingsAvailable}
+        platform={historyPlatform(dailyCapabilities?.platform)}
+        onResolveOffers={handleResolveOffers}
+        onTryStream1={() => {
+          setTab("enhancement");
+          setStream1Trial((n) => n + 1);
+        }}
+        onShow={markWhatsNewShown}
+      />
       <FeatureSpotlightHost
         config={config}
         lockdownEnabled={lockStatus.enabled}
         hardwareCapable={true}
         nav={spotlightNav}
         onResolveOffer={handleResolveOffer}
-        gatesClear={launchGates.spotlight}
+        gatesClear={spotlightClear}
         historyRecoveryNeedsSetup={historyNeedsRecoverySetup}
         platform={historyPlatform(dailyCapabilities?.platform)}
         meetingsAvailable={meetingsAvailable}

@@ -65,6 +65,8 @@ BROWSER_HANDOFF_MODULES = {
     # Meetings opens the OS Sound settings (ms-settings:sound): a local
     # operating-system handoff with no network destination.
     "pages/Meetings.tsx",
+    # Stream-1 update tour's fixed "See benchmark" page, hidden under Lockdown.
+    "components/Stream1UpdateTourHost.tsx",
 }
 EXTERNAL_LINK_MODULES = {
     # target=_blank links handed to the WebView/browser integration.
