@@ -12,6 +12,18 @@ export function consentRequest(config: AppConfig, provider = config.enhancement_
   };
 }
 
+/** Named providers keep consent across their own models (mirrors the
+ *  backend's MODEL_INDEPENDENT_PROVIDERS). Ollama and Custom bind the model. */
+export const MODEL_INDEPENDENT_PROVIDERS: ReadonlySet<string> = new Set(["gemini", "openai", "anthropic"]);
+
+/** The part of a consent request that decides permission: a named provider's
+ *  model change keeps permission, so it is not part of the lookup key. */
+export function permissionRequest(request: BYOKConsentRequest): BYOKConsentRequest {
+  if (!MODEL_INDEPENDENT_PROVIDERS.has(request.provider)) return request;
+  const { model: _model, ...rest } = request;
+  return rest;
+}
+
 export function consentConfigPatch(context: BYOKConsentContext): Partial<AppConfig> {
   return {
     enhancement_provider: context.provider,

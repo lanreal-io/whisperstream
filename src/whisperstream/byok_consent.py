@@ -97,8 +97,21 @@ def has_consent(provider: str) -> bool:
     return provider in acknowledged_providers()
 
 
+def _covers_recipient(record: Dict[str, Any], target: ConsentTarget) -> bool:
+    """Whether *record* identifies *target*'s recipient.
+
+    Named providers match on provider and endpoint, so a model change within
+    the provider keeps consent; records from before that rule (which also name
+    the model) count too. Ollama and Custom need the exact provider, endpoint
+    and model identity. Records are never rewritten.
+    """
+    if target.covers_any_model:
+        return record.get("recipient_endpoint") == target.endpoint
+    return record.get("recipient_identity") == target.identity
+
+
 def has_target_consent(target: ConsentTarget) -> bool:
-    """Only exact current disclosure/recipient evidence admits a request.
+    """Only current disclosure evidence for this recipient admits a request.
 
     Old provider-only records remain readable evidence, never an inferred grant
     for a destination or onward-processing disclosure they did not identify.
@@ -112,7 +125,7 @@ def has_target_consent(target: ConsentTarget) -> bool:
         if record.get("event") == "revoked":
             return False
         if (
-            record.get("recipient_identity") == target.identity
+            _covers_recipient(record, target)
             and record.get("disclosure_version") == DISCLOSURE_VERSION
             and record.get("dialog_content_hash")
         ):
@@ -147,6 +160,7 @@ def record_consent(
             "recipient_identity": target.identity,
             "recipient_endpoint": target.endpoint,
             "processing_model": target.model,
+            "model_scope": "any" if target.covers_any_model else "exact",
             "disclosure_version": DISCLOSURE_VERSION,
         })
     if legal_identity is not None:
@@ -162,7 +176,7 @@ MEETING_NOTES_PURPOSE = "meeting_notes"
 
 
 def has_meeting_notes_consent(target: ConsentTarget) -> bool:
-    """Exact meeting-notes evidence for this recipient and model.
+    """Meeting-notes evidence for this recipient (and model, for Ollama/Custom).
 
     Meetings contain other people's speech, so the first cloud draft needs
     this record on top of the connection's own consent (``has_target_consent``).
@@ -176,7 +190,7 @@ def has_meeting_notes_consent(target: ConsentTarget) -> bool:
             return False
         if (
             record.get("purpose") == MEETING_NOTES_PURPOSE
-            and record.get("recipient_identity") == target.identity
+            and _covers_recipient(record, target)
             and record.get("disclosure_version") in MEETING_NOTES_ACCEPTED_VERSIONS
             and record.get("dialog_content_hash")
         ):
@@ -205,6 +219,7 @@ def record_meeting_notes_consent(
         "recipient_identity": target.identity,
         "recipient_endpoint": target.endpoint,
         "processing_model": target.model,
+        "model_scope": "any" if target.covers_any_model else "exact",
         "disclosure_version": MEETING_NOTES_DISCLOSURE_VERSION,
         **legal_identity,
     }

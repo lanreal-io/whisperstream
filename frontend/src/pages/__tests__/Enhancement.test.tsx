@@ -501,9 +501,20 @@ describe("Enhancement recipient admission", () => {
     vi.mocked(api_consent.getBYOKConsentContext).mockResolvedValue({ has_consent: true, matches_config: false } as api_consent.BYOKConsentContext);
     const check = vi.spyOn(api_enhancement, "checkEnhancement");
     renderEnhancement({ enhancement_provider: "openai", enhancement_enabled: true, enhancement_openai_api_key: "test-key", enhancement_openai_model: "new-model" });
-    await waitFor(() => expect(api_consent.getBYOKConsentContext).toHaveBeenCalledWith({ provider: "openai", model: "new-model" }));
+    await waitFor(() => expect(api_consent.getBYOKConsentContext).toHaveBeenCalledWith({ provider: "openai" }));
     expect(screen.getByRole("button", { name: "Review privacy notice" })).toBeInTheDocument();
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it("keeps a named provider's permission when only its model changes", async () => {
+    vi.mocked(api_consent.getBYOKConsentContext).mockResolvedValue({ has_consent: true, matches_config: true } as api_consent.BYOKConsentContext);
+    const base = { enhancement_provider: "openai", enhancement_enabled: true, enhancement_openai_api_key: "test-key" } as Partial<AppConfig>;
+    const { rerender } = renderEnhancement({ ...base, enhancement_openai_model: "model-a" });
+    await waitFor(() => expect(api_consent.getBYOKConsentContext).toHaveBeenCalledOnce());
+    rerender(enhancementElement({ ...base, enhancement_openai_model: "model-b" }));
+    expect(screen.queryByText("Connection settings changed. Review the privacy notice before sending text.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review privacy notice" })).toBeNull();
+    expect(api_consent.getBYOKConsentContext).toHaveBeenCalledOnce();
   });
 
   it("invalidates permission immediately when an endpoint is typed before debounce", async () => {
@@ -1690,6 +1701,11 @@ describe("Enhancement - development candidate model selector", () => {
 describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> PrivacyModal", () => {
   beforeEach(() => {
     globalThis.fetch = makeFetchMock(200, LOCAL_MODELS_RESPONSE);
+    // Only the current Anthropic connection holds consent; a picked provider
+    // without its own consent goes through the notices.
+    vi.mocked(api_consent.getBYOKConsentContext).mockImplementation(async (request) => (
+      { has_consent: request.provider === "anthropic", matches_config: true } as api_consent.BYOKConsentContext
+    ));
   });
 
   it("clicking gemini in the provider dropdown opens DataLeavesDialog (NOT PrivacyModal directly)", async () => {
@@ -1721,6 +1737,26 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
     expect(onConfigChange).not.toHaveBeenCalledWith(
       expect.objectContaining({ enhancement_provider: "gemini" }),
     );
+  });
+
+  it("switches straight back to a provider that already holds consent", async () => {
+    vi.mocked(api_consent.getBYOKConsentContext).mockResolvedValue({
+      provider: "gemini", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai",
+      model: "gemini-3.8-flash", has_consent: true, matches_config: false,
+    } as api_consent.BYOKConsentContext);
+    const onConfigChange = vi.fn();
+    const onRequestPrivacyModal = vi.fn();
+    renderEnhancement(
+      { enhancement_provider: "anthropic", enhancement_api_key: "test-key" },
+      { onConfigChange, onRequestPrivacyModal, acknowledgedProviders: ["anthropic", "gemini"] },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Anthropic/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Gemini\./ }));
+    await waitFor(() => expect(onConfigChange).toHaveBeenCalledWith({
+      enhancement_provider: "gemini", enhancement_enabled: true, enhancement_gemini_model: "gemini-3.8-flash",
+    }));
+    expect(screen.queryByText("Review where your text goes")).toBeNull();
+    expect(onRequestPrivacyModal).not.toHaveBeenCalled();
   });
 
   it("DataLeavesDialog also fires for Ollama (endpoint may be remote)", async () => {
@@ -1829,9 +1865,9 @@ describe("Enhancement — picking a cloud provider chains DataLeavesDialog -> Pr
     const geminiOption = await screen.findByRole("option", { name: /^Gemini\./ });
     fireEvent.click(geminiOption);
 
-    // Historical provider names do not prove permission for this recipient/model.
+    // Historical provider names do not prove permission for this recipient.
+    expect(await screen.findByText("Review where your text goes")).toBeInTheDocument();
     expect(onRequestPrivacyModal).not.toHaveBeenCalled();
-    expect(screen.getByText("Review where your text goes")).toBeInTheDocument();
     expect(onConfigChange).not.toHaveBeenCalledWith({ enhancement_provider: "gemini" });
   });
 });

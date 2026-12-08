@@ -1687,14 +1687,15 @@ def test_meeting_notes_notice_v2_names_provider_terms_and_accepts_v1_records(dat
         "If those terms let the provider use what you send or have people review it, "
         "don't send personal, sensitive or confidential meetings."
     )
-    assert MEETING_NOTES_DISCLOSURE_VERSION == "meeting-notes-v2"
+    assert MEETING_NOTES_DISCLOSURE_VERSION == "meeting-notes-v3"
     record = byok_consent.record_meeting_notes_consent(target, legal_identity=LEGAL)
-    assert record["disclosure_version"] == "meeting-notes-v2"
-    # A v1 record (accepted before the line was added) still admits drafting.
+    assert record["disclosure_version"] == "meeting-notes-v3"
+    # v1 and v2 records (accepted before later wording) still admit drafting.
     records = byok_consent.list_records()
-    records[-1]["disclosure_version"] = "meeting-notes-v1"
-    byok_consent._write_raw(records)
-    assert byok_consent.has_meeting_notes_consent(target)
+    for old in ("meeting-notes-v1", "meeting-notes-v2"):
+        records[-1]["disclosure_version"] = old
+        byok_consent._write_raw(records)
+        assert byok_consent.has_meeting_notes_consent(target)
     records[-1]["disclosure_version"] = "meeting-notes-v0"
     byok_consent._write_raw(records)
     assert not byok_consent.has_meeting_notes_consent(target)

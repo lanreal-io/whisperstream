@@ -688,13 +688,17 @@ default. They are drafted in one of two ways:
 - **On your device.** Local drafting uses the Gemma model described in Section
   3.8, and the transcript does not leave your device.
 - **By your selected cloud provider or endpoint.** If you selected a cloud
-  provider or self-specified endpoint for AI cleanup (Section 6), notes are
-  drafted there only when AI cleanup is on, that connection's own consent and
-  credential are in place, and you have also accepted a separate meeting-notes
-  notice for that exact provider, endpoint and model. The notice explains that
-  the full transcript, including what other people said, is sent. Changing the
-  provider, endpoint or model asks again, and each request re-checks these
-  conditions.
+  provider or self-specified endpoint for AI cleanup or for meeting notes
+  (Section 6), notes are drafted there only when AI cleanup is on, that
+  connection's own consent and credential are in place, and you have also
+  accepted a separate meeting-notes notice for that connection. The notice
+  explains that the full transcript, including what other people said, is
+  sent. For Google Gemini, OpenAI and Anthropic, these permissions cover any
+  model from that provider, so choosing a different model from the same
+  provider does not ask again, but changing the provider does. For an Ollama
+  server or other self-specified endpoint, they cover only the endpoint and
+  model you accepted, and changing either asks again. Each request re-checks
+  these conditions.
 
 For a cloud draft, the Software sends the meeting transcript text with its
 speaker names or labels and time offsets, the notes drafted so far, Lanreal's
