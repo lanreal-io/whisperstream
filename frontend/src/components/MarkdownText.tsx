@@ -5,10 +5,10 @@ import { type CSSProperties, type ReactNode, Fragment, memo } from "react";
 // elements: paragraphs, single line breaks, headings, bold, italic,
 // strikethrough, inline code, fenced code, lists and quotes. There is no HTML
 // path: every string reaches the DOM as a text child, so markup in agent text
-// is shown, never interpreted. Links render as their label only; the HUD never
-// opens URLs from agent text. HUD-private, used by the console timeline, the
-// summary card and the compact pill's accessible label (via the plain-text
-// helper below).
+// is shown, never interpreted. Links render as their label only; nothing here
+// opens URLs from the text. Used by the HUD console timeline, the summary card
+// and the compact pill's accessible label (via the plain-text helper below),
+// and by Meetings' Your notes (with the `notes-markdown` style).
 
 type ListItem = { depth: number; lines: string[] };
 

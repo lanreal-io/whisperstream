@@ -2288,8 +2288,11 @@ icon = ["chat"]
             ("OpenAI", " gpt-5.6-terra "): ("openai", "gpt-5.6-terra"),
             ("local", "ignored"): ("local", ""),
             ("gemini", ""): ("", ""),
-            ("ollama", "llama3.2"): ("", ""),
+            ("ollama", "llama3.2"): ("ollama", "llama3.2"),
+            ("custom", "my-model"): ("custom", "my-model"),
+            ("ollama", ""): ("", ""),
             ("gemini", "bad\nid"): ("", ""),
+            ("bedrock", "x"): ("", ""),
             (5, "x"): ("", ""),
         }
         for (provider, model), expected in cases.items():
@@ -2298,9 +2301,58 @@ icon = ["chat"]
             )
             self.assertEqual((conf.meeting_notes_provider, conf.meeting_notes_model), expected, provider)
             conf.validate()
-        for provider, model in (("ollama", ""), ("gemini", ""), ("local", "gemma"), ("", "x")):
+        for provider, model in (("ollama", ""), ("custom", ""), ("gemini", ""), ("local", "gemma"), ("", "x")):
             with self.assertRaises(ValueError, msg=provider):
                 WhisperstreamConfig(meeting_notes_provider=provider, meeting_notes_model=model).validate()
+
+    def test_meeting_notes_endpoint_is_validated_like_enhancements(self):
+        ok = WhisperstreamConfig.from_dict({
+            "meeting_notes_provider": "ollama", "meeting_notes_model": "qwen3",
+            "meeting_notes_endpoint": " http://localhost:11500 ",
+        })
+        self.assertEqual(ok.meeting_notes_endpoint, "http://localhost:11500")
+        ok.validate()
+        # Only Ollama and custom notes models keep an endpoint.
+        dropped = WhisperstreamConfig.from_dict({
+            "meeting_notes_provider": "openai", "meeting_notes_model": "gpt-5.6-luna",
+            "meeting_notes_endpoint": "https://example.com/v1",
+        })
+        self.assertEqual(dropped.meeting_notes_endpoint, "")
+        # Remote plain HTTP is refused, as for Enhancement's endpoints.
+        for endpoint in ("http://example.com/v1", "not a url", "https://user:pw@example.com"):
+            with self.assertRaises(ValueError, msg=endpoint):
+                WhisperstreamConfig(
+                    meeting_notes_provider="custom", meeting_notes_model="m",
+                    meeting_notes_endpoint=endpoint,
+                ).validate()
+        with self.assertRaises(ValueError):
+            WhisperstreamConfig(meeting_notes_endpoint="https://example.com/v1").validate()
+
+    def test_meeting_notes_mode_load_migration(self):
+        # New installs and configs without a notes model follow Enhancement.
+        self.assertEqual(WhisperstreamConfig().meeting_notes_mode, "enhancement")
+        self.assertEqual(WhisperstreamConfig.from_dict({}).meeting_notes_mode, "enhancement")
+        # A config saved before the mode existed keeps its meaning.
+        chosen = WhisperstreamConfig.from_dict(
+            {"meeting_notes_provider": "openai", "meeting_notes_model": "gpt-5.6-luna"}
+        )
+        self.assertEqual(chosen.meeting_notes_mode, "model")
+        self.assertEqual(WhisperstreamConfig.from_dict({"meeting_notes_provider": "local"}).meeting_notes_mode, "model")
+        # An explicit mode is kept, and the stored model stays alongside it.
+        for mode in ("enhancement", "off", "model"):
+            conf = WhisperstreamConfig.from_dict({
+                "meeting_notes_provider": "openai", "meeting_notes_model": "gpt-5.6-luna",
+                "meeting_notes_mode": mode,
+            })
+            self.assertEqual(conf.meeting_notes_mode, mode)
+            self.assertEqual((conf.meeting_notes_provider, conf.meeting_notes_model), ("openai", "gpt-5.6-luna"))
+            conf.validate()
+        # An unknown mode falls back to the migration rule.
+        junk = WhisperstreamConfig.from_dict({"meeting_notes_provider": "local", "meeting_notes_mode": True})
+        self.assertEqual(junk.meeting_notes_mode, "model")
+        self.assertEqual(WhisperstreamConfig.from_dict({"meeting_notes_mode": "nope"}).meeting_notes_mode, "enhancement")
+        with self.assertRaises(ValueError):
+            WhisperstreamConfig(meeting_notes_mode="yes").validate()
 
     def test_meeting_notes_model_round_trips_through_config_manager(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2310,11 +2362,38 @@ icon = ["chat"]
                 meeting_notes_provider="anthropic", meeting_notes_model="claude-sonnet-5",
             ))
             reloaded = manager.load()
+            manager.save(WhisperstreamConfig(
+                meeting_notes_provider="custom", meeting_notes_model="my-model",
+                meeting_notes_endpoint="https://llm.example.com/v1",
+                meeting_notes_mode="off",
+            ))
+            custom = manager.load()
         self.assertEqual(
             (reloaded.meeting_notes_provider, reloaded.meeting_notes_model),
             ("anthropic", "claude-sonnet-5"),
         )
+        self.assertEqual(reloaded.meeting_notes_mode, "enhancement")
+        self.assertEqual(
+            (custom.meeting_notes_provider, custom.meeting_notes_model, custom.meeting_notes_endpoint,
+             custom.meeting_notes_mode),
+            ("custom", "my-model", "https://llm.example.com/v1", "off"),
+        )
         self.assertEqual(reloaded.enhancement_provider, WhisperstreamConfig().enhancement_provider)
+
+    def test_invalid_meeting_notes_endpoint_is_cleared_on_load(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            path = root / "config.toml"
+            path.write_text(
+                'meeting_notes_provider = "ollama"\nmeeting_notes_model = "qwen3"\n'
+                'meeting_notes_endpoint = "http://example.com:11434"\n',
+                encoding="utf-8",
+            )
+            loaded = ConfigManager(config_path=path, models_root=root / "models").load()
+        self.assertEqual(
+            (loaded.meeting_notes_provider, loaded.meeting_notes_model, loaded.meeting_notes_endpoint),
+            ("ollama", "qwen3", ""),
+        )
 
     # --- Enhancement output guard rollout mode ---
 

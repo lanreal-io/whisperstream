@@ -24,7 +24,7 @@ import type { AppEvent } from "../../lib/socket/events";
 import { ChevronGlyph } from "./icons";
 import { DeleteAllAudioDialog } from "./MeetingDialogs";
 import { NotesProfileMenu, WhereBadge } from "./NotesProfileMenu";
-import { NotesModelPicker, notesModelChoice, notesModelPatch, useConnectNotesProvider, useNotesModelChooser } from "./notesModel";
+import { NotesModelOptions, notesMode, useNotesModelFlow } from "./notesModel";
 import { BackLink } from "./ProcessingView";
 import { NotesProfileEditor } from "../enhancement/ProfilesSection";
 import { useDismiss } from "./ui";
@@ -38,6 +38,9 @@ import { useDismiss } from "./ui";
 export interface MeetingSettingsProps {
   config: AppConfig;
   onConfigChange: (patch: Partial<AppConfig>) => void;
+  /** Awaited config write, so the notes choice is saved before its notice is
+   *  checked. Default: `onConfigChange`. */
+  onCommitConfig?: (patch: Partial<AppConfig>) => Promise<void>;
   onBack: () => void;
   /** Navigate to another tab (Enhancement for profiles, Transcripts for retention). */
   onNavigate: (tab: "enhancement" | "transcripts" | "controls") => void;
@@ -93,6 +96,7 @@ function audioRetentionOptions(config: AppConfig): DropdownOption<string>[] {
 export function MeetingSettings({
   config,
   onConfigChange,
+  onCommitConfig,
   onBack,
   onNavigate,
   send,
@@ -111,12 +115,16 @@ export function MeetingSettings({
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [deletingAll, setDeletingAll] = useState(false);
   const [deleteAllError, setDeleteAllError] = useState(false);
-  const { choose: chooseNotesModel, consentModal } = useNotesModelChooser((choice) =>
-    onConfigChange(notesModelPatch(choice)),
-  );
-  // Connecting in place records the connection consent itself, so the new
-  // model is applied directly.
-  const connectProvider = useConnectNotesProvider((choice) => onConfigChange(notesModelPatch(choice)));
+  const notesFlow = useNotesModelFlow({
+    config,
+    info: notesModel,
+    commit: onCommitConfig ?? ((patch) => onConfigChange(patch)),
+    onInfo: (res) => {
+      setProfiles(res.profiles);
+      setNotesModel(res.notes_model ?? null);
+    },
+  });
+  const draftingOff = notesMode(config, notesModel) === "off";
 
   useEffect(() => {
     let cancelled = false;
@@ -192,21 +200,29 @@ export function MeetingSettings({
 
       <div>
         <SettingsGroup first title="Notes" id="meeting-settings-notes">
+          {/* Don't draft notes dims these two and shows auto-draft off; both
+              come back as they were when a model is chosen again. */}
           <Section
             inline
             last
             index={1}
+            dimmed={draftingOff}
             title="Draft meeting notes automatically"
-            description="When a meeting ends, write notes with the notes model. If enhancement is off, use Draft notes on each meeting."
+            description={
+              draftingOff
+                ? "Off while notes drafting is off."
+                : "When a meeting ends, write notes with the notes model. If enhancement is off, use Draft notes on each meeting."
+            }
           >
             <Toggle
-              checked={config.meeting_auto_draft_notes ?? false}
+              checked={draftingOff ? false : (config.meeting_auto_draft_notes ?? false)}
+              disabled={draftingOff}
               onChange={(v) => onConfigChange({ meeting_auto_draft_notes: v })}
               ariaLabel="Draft meeting notes automatically"
             />
           </Section>
-          <Section inline last index={2} title="Notes profile" description="Writes the summary, decisions and action items with owners.">
-            <span className="flex items-center gap-2">
+          <Section inline last index={2} dimmed={draftingOff} title="Notes profile" description="Writes the summary, decisions and action items with owners.">
+            <span className={`flex items-center gap-2 transition-opacity duration-200 ${draftingOff ? "opacity-55" : ""}`}>
               <ProfilePicker
                 profiles={profiles}
                 selectedId={selectedId}
@@ -237,26 +253,25 @@ export function MeetingSettings({
               />
             )}
           </Section>
-          <Section
-            inline
-            last
-            index={3}
-            title="Notes model"
-            description={
-              notesModel?.lockdown
+          <div className="py-3" data-testid="meeting-settings-notes-model">
+            <div id="meeting-settings-notes-model-title" className="text-[13px] font-medium text-slate">
+              Notes model
+            </div>
+            <div className="text-[11px] text-steel mt-0.5">
+              {notesModel?.lockdown
                 ? "Lockdown drafts notes on this device."
-                : "The model that drafts notes. Dictation keeps its own model."
-            }
-          >
-            <NotesModelPicker
+                : "Drafts the summary, decisions and action items. Dictation keeps its own model."}
+            </div>
+            <NotesModelOptions
+              config={config}
               info={notesModel}
-              choice={notesModelChoice(config)}
-              onSelect={(choice) => void chooseNotesModel(choice)}
-              onConnectProvider={connectProvider.open}
+              selected={notesModel ? notesMode(config, notesModel) : null}
+              onSelect={(mode) => void notesFlow.select(mode)}
+              onChangeModel={() => void notesFlow.openDialog()}
+              labelledBy="meeting-settings-notes-model-title"
             />
-            {consentModal}
-            {connectProvider.dialog}
-          </Section>
+            {notesFlow.elements}
+          </div>
         </SettingsGroup>
 
         <SettingsGroup title="Capture" id="meeting-settings-capture">

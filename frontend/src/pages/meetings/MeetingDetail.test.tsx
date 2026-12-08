@@ -172,7 +172,7 @@ describe("Notes", () => {
     mocked.draftNotes.mockResolvedValue({ kind: "drafting" });
     render(
       <MeetingDetail
-        record={record({ sections: [], notes_status: "none", profile_id: null })}
+        record={record({ sections: [], notes_status: "none", profile_id: null, notes: "" })}
         state={READY_STATE}
         config={{ ...CONFIG, meeting_auto_draft_notes: false }}
         subscribe={bus().subscribe}
@@ -362,7 +362,10 @@ describe("Copy and export", () => {
     expect(text).toContain("## Action items");
     expect(text).toContain("Meeting: Onboarding flow review");
     expect(text).toContain("Priya [00:14]\nI would push for November");
-    expect(onToast).toHaveBeenCalledWith({ message: "Prompt copied. Paste it into any AI chat." });
+    // The reply goes in Your notes: the editor opens ready for the paste.
+    expect(await screen.findByText("Prompt copied. Paste it into your AI, then paste its reply here.")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Your notes" })).toBeTruthy();
+    expect(onToast).not.toHaveBeenCalled();
   });
 
   it("offers the prompt under Draft notes before a draft, with the profile's style", async () => {
@@ -1007,15 +1010,72 @@ describe("Speaker placeholders in notes", () => {
 });
 
 describe("Your notes", () => {
-  it("offers Add your notes instead of an empty heading", async () => {
+  it("offers Add your notes instead of an empty heading and saves from the editor", async () => {
     mocked.patchMeeting.mockResolvedValue(record());
     setup(record({ notes: "" }));
     expect(screen.queryByText("Your notes")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add your notes" }));
     const box = screen.getByRole("textbox", { name: "Your notes" });
-    box.textContent = "Follow up with support";
-    fireEvent.blur(box);
-    await waitFor(() => expect(mocked.patchMeeting).toHaveBeenCalledWith("m1", { notes: "Follow up with support" }));
+    expect(screen.getByText("Markdown works.")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "## Follow up\n- Ask support" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save notes" }));
+    await waitFor(() => expect(mocked.patchMeeting).toHaveBeenCalledWith("m1", { notes: "## Follow up\n- Ask support" }));
+  });
+
+  it("renders Markdown as elements and never interprets HTML", () => {
+    const { container } = setup(
+      record({ notes: "## Plan\n- **Priya:** ship it\n<img src=x onerror=alert(1)> <b>raw</b>\n<script>bad()</script>" }),
+    );
+    const notes = container.querySelector(".notes-markdown")!;
+    expect(notes.querySelector("h4")?.textContent).toBe("Plan");
+    expect(notes.querySelector("li strong")?.textContent).toBe("Priya:");
+    expect(notes.querySelector("img, script, b")).toBeNull();
+    expect(notes.textContent).toContain("<b>raw</b>");
+    expect(notes.textContent).toContain("<script>bad()</script>");
+    expect(screen.getByRole("button", { name: "Edit your notes" })).toBeTruthy();
+  });
+
+  it("enables Copy notes for your own notes alone", () => {
+    setup(record({ sections: [], notes_status: "none", profile_id: null, notes: "Ask support" }));
+    expect((screen.getByRole("button", { name: /Copy notes/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("Don't draft notes", () => {
+  function renderOff(rec: MeetingRecord) {
+    const onOpenSettings = vi.fn();
+    render(
+      <MeetingDetail
+        record={rec}
+        state={READY_STATE}
+        config={{ ...CONFIG, meeting_notes_mode: "off" }}
+        subscribe={bus().subscribe}
+        onBack={vi.fn()}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onToast={vi.fn()}
+        onNavigate={vi.fn()}
+        onOpenSettings={onOpenSettings}
+        onDeleted={vi.fn()}
+      />,
+    );
+    return { onOpenSettings };
+  }
+
+  it("puts the Your notes card where Draft notes was", () => {
+    const { onOpenSettings } = renderOff(record({ sections: [], notes_status: "none", profile_id: null, notes: "" }));
+    expect(screen.getByText("Add your own notes")).toBeTruthy();
+    expect(screen.queryByText("Draft notes for this meeting")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Draft notes/ })).toBeNull();
+    const line = screen.getByTestId("notes-drafting-off");
+    expect(line.textContent).toContain("Notes drafting is off.");
+    fireEvent.click(within(line).getByRole("button", { name: "Change in Meeting settings" }));
+    expect(onOpenSettings).toHaveBeenCalled();
+  });
+
+  it("keeps drafted notes but offers no Redraft", () => {
+    renderOff(record({ drafted_with: { provider: "local", model: "gemma4-e2b-instruct" } }));
+    expect(screen.getByText("Ship in November with a fallback.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Redraft" })).toBeNull();
   });
 });
 

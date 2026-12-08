@@ -143,13 +143,17 @@ export function MeetingsList({
   const historyOff = availability === "unavailable";
   const empty = items !== null && visible.length === 0 && !searching && !recording && !historyOff && !unreadable && !loadFailed;
 
+  // While the first-visit setup shows, Done or Skip is the only way on: a
+  // Start meeting button there could read as finishing setup and drop its
+  // unsaved choices. It returns once setup is done.
+  const showingSetup = empty && !!setup;
   const header = (
     <div className="flex items-start justify-between gap-3">
       <div>
         <h2 className="text-[18px] font-medium text-slate mb-1">Meetings</h2>
         <p className="text-[12px] text-steel leading-relaxed">Calls and in-person meetings, transcribed on this device.</p>
       </div>
-      <div className={`shrink-0 ${TITLE_BAR_CLEARANCE}`}>
+      {!showingSetup && <div className={`shrink-0 ${TITLE_BAR_CLEARANCE}`}>
         {recording ? (
           <HoverTooltip content="A meeting is already recording" side="bottom-right">
             <PrimaryButton disabled className="inline-flex items-center gap-1.5 h-9 px-3.5 text-[13px]">
@@ -163,11 +167,11 @@ export function MeetingsList({
             Start meeting
           </PrimaryButton>
         )}
-      </div>
+      </div>}
     </div>
   );
 
-  if (empty && setup) {
+  if (showingSetup) {
     return (
       <div className="space-y-4">
         {header}

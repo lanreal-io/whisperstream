@@ -40,7 +40,7 @@ import {
   AgentTimeline,
 } from "../../../components/agentSpeak/AgentTimeline";
 import { useMeasuredClaudeCard } from "../components/useMeasuredHudCard";
-import { MarkdownText } from "../components/MarkdownText";
+import { MarkdownText } from "../../../components/MarkdownText";
 import { hudMetaText } from "../metaText";
 import {
   CLAUDE_CARD_GAP_RAIL_FOOTER,

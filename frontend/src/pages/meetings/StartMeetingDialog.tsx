@@ -53,6 +53,8 @@ interface StartMeetingDialogProps {
   onStart: (choice: StartMeetingChoice) => void;
   onOpenSoundSettings: () => void;
   onCancel: () => void;
+  /** A dialog over this one (the meeting-notes notice) owns Escape. */
+  covered?: boolean;
 }
 
 const ROW = "flex items-center gap-3 px-3 py-2.5";
@@ -84,6 +86,7 @@ export function StartMeetingDialog({
   onStart,
   onOpenSoundSettings,
   onCancel,
+  covered = false,
 }: StartMeetingDialogProps) {
   const [title, setTitle] = useState("");
   const [mic, setMic] = useState(initialMic);
@@ -104,7 +107,7 @@ export function StartMeetingDialog({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || covered) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -113,7 +116,7 @@ export function StartMeetingDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onCancel]);
+  }, [open, covered, onCancel]);
 
   if (!open) return null;
 

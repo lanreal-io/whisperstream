@@ -49,3 +49,37 @@ describe("StartMeetingDialog unavailable computer audio", () => {
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ mic: true, computer: false }));
   });
 });
+
+describe("StartMeetingDialog under the meeting-notes notice", () => {
+  function renderCovered(covered: boolean) {
+    const onCancel = vi.fn();
+    render(
+      <StartMeetingDialog
+        open
+        micLabel="Studio Mic"
+        initialMic
+        initialComputer
+        initialKeepAudio
+        computerAudioUnavailable={false}
+        showConsent={false}
+        covered={covered}
+        onStart={vi.fn()}
+        onOpenSoundSettings={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+    return { onCancel };
+  }
+
+  it("leaves Escape to the notice while covered", () => {
+    const { onCancel } = renderCovered(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("closes on Escape when nothing covers it", () => {
+    const { onCancel } = renderCovered(false);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});

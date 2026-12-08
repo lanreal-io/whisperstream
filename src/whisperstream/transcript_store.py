@@ -137,7 +137,9 @@ _MEETING_META_FIELDS = ("title", "speakers", "notes", "sections", "profile_id")
 # exact payload they had.
 # ``notes_warning_dismissed`` is True once the person hid the Gemma notes
 # warning for this meeting; a new draft clears it (stored only when True).
-_MEETING_OPTIONAL_META_FIELDS = ("drafted_with", "notes_warning_dismissed")
+# ``auto_cloud_notes_declined`` is True when the person declined the
+# meeting-notes notice at Start: no automatic cloud draft for this meeting.
+_MEETING_OPTIONAL_META_FIELDS = ("drafted_with", "notes_warning_dismissed", "auto_cloud_notes_declined")
 _DRAFTED_WITH_MAX_CHARS = 128
 _UNSET: Any = object()
 _MEETING_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -1230,6 +1232,9 @@ class TranscriptStore:
         dismissed = meta.get("notes_warning_dismissed")
         if dismissed is not None and dismissed is not True:
             raise ValueError("invalid meeting notes_warning_dismissed")
+        declined = meta.get("auto_cloud_notes_declined")
+        if declined is not None and declined is not True:
+            raise ValueError("invalid meeting auto_cloud_notes_declined")
         return meta
 
     @staticmethod
@@ -1420,6 +1425,7 @@ class TranscriptStore:
         profile_id: Any = _UNSET,
         drafted_with: Any = _UNSET,
         notes_warning_dismissed: Any = _UNSET,
+        auto_cloud_notes_declined: Any = _UNSET,
         turns: Any = _UNSET,
         state: Any = _UNSET,
         failure_reason: Any = _UNSET,
@@ -1460,6 +1466,9 @@ class TranscriptStore:
                 # False clears the field; only True is stored.
                 "notes_warning_dismissed": (
                     None if notes_warning_dismissed is False else notes_warning_dismissed
+                ),
+                "auto_cloud_notes_declined": (
+                    None if auto_cloud_notes_declined is False else auto_cloud_notes_declined
                 ),
             }.items()
             if v is not _UNSET

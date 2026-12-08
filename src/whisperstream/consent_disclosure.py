@@ -21,7 +21,11 @@ LINKS = {
 }
 
 
-MEETING_NOTES_DISCLOSURE_VERSION = "meeting-notes-v1"
+MEETING_NOTES_DISCLOSURE_VERSION = "meeting-notes-v2"
+# Earlier notice versions whose records still admit drafting (legal review
+# 2026-12-08: v2 adds the provider-terms line, no new data, recipient or
+# purpose, so v1 holders are not asked again).
+MEETING_NOTES_ACCEPTED_VERSIONS = frozenset({"meeting-notes-v1", MEETING_NOTES_DISCLOSURE_VERSION})
 
 
 def meeting_notes_disclosure_lines(target: ConsentTarget) -> list[str]:
@@ -42,6 +46,9 @@ def meeting_notes_disclosure_lines(target: ConsentTarget) -> list[str]:
         f"Drafting notes sends the full transcript to {label}, including what other people said.",
         "It also sends speaker names and the notes profile's instructions.",
         "Make sure everyone in the meeting is comfortable with this.",
+        "The provider's own terms apply to meetings too, as the connection's privacy notice explains. "
+        "If those terms let the provider use what you send or have people review it, "
+        "don't send personal, sensitive or confidential meetings.",
         "Meeting audio stays on this device.",
         "Allowing this covers the endpoint and model shown. Changing either asks again.",
     ]

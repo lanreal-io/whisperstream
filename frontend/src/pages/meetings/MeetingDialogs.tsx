@@ -35,7 +35,7 @@ const destructivePill: CSSProperties = {
   color: "color-mix(in srgb, var(--color-rose) 70%, #3A1515)",
 };
 
-function Frame({
+export function Frame({
   labelledBy,
   title,
   children,
@@ -43,8 +43,12 @@ function Frame({
   confirmLabel,
   onConfirm,
   onCancel,
+  onEscape,
   busy,
   destructive,
+  equalButtons,
+  width = 440,
+  qa = "meeting-dialog",
 }: {
   labelledBy: string;
   title: ReactNode;
@@ -53,31 +57,40 @@ function Frame({
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Escape and the backdrop. Default: `onCancel`. */
+  onEscape?: () => void;
   busy?: boolean;
   /** Rose confirm for an action that can't be undone. */
   destructive?: boolean;
+  /** Two equal-width answers side by side, for a choice with no safe default. */
+  equalButtons?: boolean;
+  width?: number;
+  qa?: string;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const escape = onEscape ?? onCancel;
   useEffect(() => {
     cancelRef.current?.focus();
+  }, []);
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onCancel();
+        escape();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  }, [escape]);
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center" data-ui-qa-floating="meeting-dialog">
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4 }} className="absolute inset-0" style={backdrop} onClick={onCancel} />
+    <div className="fixed inset-0 z-50 flex items-center justify-center" data-ui-qa-floating={qa}>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4 }} className="absolute inset-0" style={backdrop} onClick={escape} />
       <motion.div
         initial={{ scale: 0.92, opacity: 0, y: 12 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 400, damping: 30, delay: 0.08 }}
-        className="relative w-[440px] rounded-[var(--radius-card)] px-[26px] pt-[26px] pb-[22px]"
-        style={shell}
+        className="relative max-w-[calc(100vw-32px)] max-h-[calc(100vh-32px)] overflow-y-auto rounded-[var(--radius-card)] px-[26px] pt-[26px] pb-[22px]"
+        style={{ ...shell, width }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
@@ -86,15 +99,15 @@ function Frame({
           {title}
         </h2>
         {children}
-        <div className="flex justify-end gap-2 mt-5">
-          <button ref={cancelRef} type="button" onClick={onCancel} className="h-9 px-4 rounded-full whitespace-nowrap text-[13px] font-medium text-slate cursor-pointer" style={glassPill}>
+        <div className={`flex gap-2 mt-5 ${equalButtons ? "" : "justify-end"}`}>
+          <button ref={cancelRef} type="button" onClick={onCancel} className={`h-9 px-4 rounded-full whitespace-nowrap text-[13px] font-medium text-slate cursor-pointer ${equalButtons ? "flex-1" : ""}`} style={glassPill}>
             {cancelLabel}
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className={`h-9 px-4 rounded-full whitespace-nowrap text-[13px] font-medium cursor-pointer disabled:opacity-60 disabled:cursor-default ${destructive ? "" : "text-white"}`}
+            className={`h-9 px-4 rounded-full whitespace-nowrap text-[13px] font-medium cursor-pointer disabled:opacity-60 disabled:cursor-default ${destructive ? "" : "text-white"} ${equalButtons ? "flex-1" : ""}`}
             style={destructive ? destructivePill : gradientPill}
           >
             {confirmLabel}
@@ -262,6 +275,20 @@ export function RedraftConfirmDialog({
   );
 }
 
+/** Where the meeting-notes notice is asked, and each place's own title and
+ *  answers. Only these strings are the dialog's; the body is canonical.
+ *  - `draft`: Draft notes or Redraft without the consent (the fallback).
+ *  - `start`: Start meeting; declining still starts the meeting.
+ *  - `choice`: right after a cloud notes model is chosen; declining keeps the
+ *    choice and records nothing, so Start meeting asks again. */
+export const NOTES_CONSENT_COPY = {
+  draft: { title: (p: string) => `Send this meeting to ${p}?`, accept: "Send and draft", decline: "Cancel" },
+  start: { title: (p: string) => `Let ${p} draft this meeting's notes?`, accept: "Allow and start", decline: "Start without it" },
+  choice: { title: (p: string) => `Let ${p} draft your meeting notes?`, accept: "Allow", decline: "Not now" },
+} as const;
+
+export type NotesConsentVariant = keyof typeof NOTES_CONSENT_COPY;
+
 /** Cloud meeting-notes consent. The body is the backend's canonical notice
  *  (`meeting_notes_disclosure_lines`), rendered verbatim because its hash binds
  *  the consent record: a heading, the recipient, endpoint and model, then the
@@ -270,23 +297,34 @@ export function NotesConsentDialog({
   provider,
   lines,
   busy,
+  variant = "draft",
   onAccept,
   onCancel,
+  onEscape,
 }: {
   provider: string;
   lines: string[];
   busy?: boolean;
+  variant?: NotesConsentVariant;
   onAccept: () => void;
+  /** The decline button: Cancel, Start without it, or Not now. */
   onCancel: () => void;
+  /** Escape and the backdrop. Default: `onCancel`. At Start it goes back to
+   *  the Start dialog without starting. */
+  onEscape?: () => void;
 }) {
   const [heading, recipient, endpoint, model, ...notice] = lines;
+  const copy = NOTES_CONSENT_COPY[variant];
   return (
     <Frame
       labelledBy="notes-consent-heading"
-      title={`Send this meeting to ${provider}?`}
-      confirmLabel="Send and draft"
+      title={copy.title(provider)}
+      cancelLabel={copy.decline}
+      confirmLabel={copy.accept}
       onConfirm={onAccept}
       onCancel={onCancel}
+      onEscape={onEscape}
+      equalButtons={variant !== "draft"}
       busy={busy || lines.length === 0}
     >
       <div data-testid="notes-consent-lines">
@@ -311,165 +349,4 @@ export function NotesConsentDialog({
       </div>
     </Frame>
   );
-}
-
-/** Where each provider hands out API keys (Gemini's has a free tier). */
-const KEY_LINKS: Record<string, { label: string; url: string }> = {
-  gemini: { label: "Get a key from Google AI Studio", url: "https://aistudio.google.com/apikey" },
-};
-
-/**
- * Connect a cloud provider for meeting notes without leaving Meetings, in two
- * steps: the terms first (one summary over the connection and meeting-notes
- * consents, with both canonical notices verbatim beneath it because their
- * hashes bind the two consent records), then the key. The terms come first
- * because checking the key already sends a test request to the provider.
- * Saving sets only the notes model; dictation keeps its provider and model.
- */
-export function ConnectNotesProviderDialog({
-  provider,
-  providerName,
-  modelLabel,
-  keyLink,
-  notice,
-  busy,
-  error,
-  onConnect,
-  onCancel,
-}: {
-  provider: string;
-  /** "Gemini". */
-  providerName: string;
-  /** "Gemini 4 Hydrogen". */
-  modelLabel: string;
-  keyLink?: { label: string; url: string };
-  /** The two canonical notices, or null while they load. */
-  notice: { connection_lines: string[]; notes_lines: string[] } | null;
-  busy?: boolean;
-  /** Field error ("Google didn't accept this key..."). */
-  error?: string | null;
-  onConnect: (apiKey: string) => void;
-  onCancel: () => void;
-}) {
-  const [step, setStep] = useState<"terms" | "key">("terms");
-  const [key, setKey] = useState("");
-  const [full, setFull] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (step !== "key") return;
-    const t = setTimeout(() => inputRef.current?.focus(), 0);
-    return () => clearTimeout(t);
-  }, [step]);
-  const ready = step === "terms" ? !!notice : !!key.trim() && !!notice && !busy;
-  const submit = () => {
-    if (!ready) return;
-    if (step === "terms") setStep("key");
-    else onConnect(key.trim());
-  };
-  return (
-    <Frame
-      labelledBy="connect-notes-provider-heading"
-      title={`Connect ${providerName} for meeting notes`}
-      confirmLabel={step === "terms" ? "Accept and continue" : busy ? "Checking key..." : "Connect and use for notes"}
-      busy={!ready}
-      onConfirm={submit}
-      onCancel={onCancel}
-    >
-      <p className="text-[12.5px] text-steel leading-relaxed">
-        Notes will use {modelLabel}. Dictation keeps its own model.
-      </p>
-      {step === "key" ? (
-        <>
-        <label htmlFor="connect-notes-provider-key" className="block text-[12px] font-medium text-slate mt-4 mb-1.5">
-          {providerName} API key
-        </label>
-        <input
-          id="connect-notes-provider-key"
-          ref={inputRef}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={key}
-          disabled={busy}
-          onChange={(e) => setKey(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          aria-invalid={!!error}
-          aria-describedby={error ? "connect-notes-provider-error" : undefined}
-          placeholder="Paste your key"
-          className="w-full h-10 rounded-full px-4 text-[13px] text-slate placeholder:text-steel/50"
-          style={{
-            background: "var(--surface-control)",
-            border: `1px solid ${error ? "color-mix(in srgb, var(--color-rose) 55%, transparent)" : "var(--border-hairline-steel)"}`,
-          }}
-        />
-        {error ? (
-          <p id="connect-notes-provider-error" role="alert" className="text-[11.5px] mt-1.5 px-1" style={{ color: "var(--color-rose-text)" }}>
-            {error}
-          </p>
-        ) : (
-          keyLink && (
-            <a
-              href={keyLink.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-block text-[11.5px] mt-1.5 px-1 underline underline-offset-2"
-              style={{ color: "color-mix(in srgb, var(--color-frost-deep) 65%, var(--color-slate))" }}
-            >
-              {keyLink.label}
-            </a>
-          )
-        )}
-        </>
-      ) : (
-        <div
-          className="mt-4 rounded-[var(--radius-input)] px-3.5 py-3 text-[12px] leading-relaxed text-steel max-h-[300px] overflow-y-auto"
-          style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
-          data-testid="connect-notes-provider-notice"
-        >
-          <div className="text-[12px] font-medium text-slate mb-1">Before you connect</div>
-          <ul className="space-y-1 list-disc pl-4">
-            <li>Drafting notes sends the full transcript to {providerName}, including what other people said, and speaker names. Make sure everyone in the meeting is comfortable with this.</li>
-            {provider === "gemini" && (
-              <>
-                <li>On Google's free tier, Google may use what you send to improve its products, and people may review it. Don't send personal, sensitive or confidential meetings with a free key.</li>
-                <li>In the EEA, Switzerland and the UK, Google requires a paid plan: a project with billing turned on. Google allows the Gemini API only for professional or business use by adults 18 and over.</li>
-              </>
-            )}
-            <li>This also lets Enhancement use {modelLabel} if you pick it for dictation later.</li>
-            <li>Your key is saved on this device. Meeting audio stays on this device.</li>
-          </ul>
-          <button
-            type="button"
-            aria-expanded={full}
-            onClick={() => setFull((v) => !v)}
-            className="mt-2 text-[11.5px] underline underline-offset-2 cursor-pointer text-slate"
-          >
-            {full ? "Hide the full notices" : "Read the full notices"}
-          </button>
-          {full && notice && (
-            <div className="mt-2 space-y-3">
-              {[notice.notes_lines, notice.connection_lines].map((lines, i) => (
-                <div key={i}>
-                  {lines.map((line, k) => (
-                    <p key={k} className={k === 0 ? "font-medium text-slate" : "mt-1"}>
-                      {line}
-                    </p>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </Frame>
-  );
-}
-
-export function notesProviderKeyLink(provider: string): { label: string; url: string } | undefined {
-  return KEY_LINKS[provider];
 }

@@ -1168,47 +1168,34 @@ def test_api_microphone_switch_needs_acceptance_and_a_recorded_mic(api, harness)
     harness.wait_idle()
 
 
-def test_api_connect_notes_provider_routes(harness, store, monkeypatch):
-    from whisperstream.meetings.notes_service import NotesStartError
+def test_api_start_can_decline_the_automatic_cloud_draft(harness, store, monkeypatch):
     from whisperstream.server.routes import meetings as routes
 
     monkeypatch.setattr(routes, "log_access", lambda *a, **k: None)
-    calls: list[dict] = []
-
-    class FakeNotes:
-        def provider_notice(self, provider, model):
-            if model == "nope":
-                raise NotesStartError("unknown_model", 400)
-            return {"provider": provider, "model": model, "connection_lines": ["Privacy notice"], "notes_lines": ["Meeting notes privacy"]}
-
-        async def connect_provider(self, **kw):
-            calls.append(kw)
-            if kw["api_key"] == "bad":
-                raise NotesStartError("invalid_key", 400)
-            return {"provider": kw["provider"], "model": kw["model"]}
-
-    accepted = {"ok": True}
+    declined: list[str] = []
+    notes = SimpleNamespace(decline_auto_cloud=declined.append, notes_status=lambda record: "none")
     app = FastAPI()
     register_meeting_routes(
         app, controller=lambda: harness.controller, current_store=lambda: store,
-        request_grant=lambda request: object(), acceptance_is_current=lambda grant: accepted["ok"],
+        request_grant=lambda request: object(), acceptance_is_current=lambda grant: True,
         blocked_response=lambda path: JSONResponse(status_code=403, content={"error": "eula"}),
         locked_response=lambda: None, history_availability=lambda: SecurityAvailability.READY,
         diagnostics_locked=lambda: True, note_activity=lambda: None, unavailable_response=lambda a: None,
-        notes=lambda: FakeNotes(), save_config=lambda cfg: None, check_notes_connection=lambda view: None,
+        notes=lambda: notes,
     )
     client = TestClient(app)
-    notice = client.get("/api/meetings/notes-provider-notice", params={"provider": "gemini", "model": "gemini-4-hydrogen"})
-    assert notice.status_code == 200 and notice.json()["notes_lines"] == ["Meeting notes privacy"]
-    assert client.get("/api/meetings/notes-provider-notice", params={"provider": "gemini", "model": "nope"}).json() == {"error": "unknown_model"}
-    body = {"provider": "gemini", "model": "gemini-4-hydrogen", "api_key": "good", "connection_context_token": "t",
-            "connection_dialog_text": "c", "notes_dialog_text": "n"}
-    assert client.post("/api/meetings/notes-provider", json=body).json() == {"provider": "gemini", "model": "gemini-4-hydrogen"}
-    assert calls[-1]["check"] is not None and calls[-1]["save"] is not None
-    bad = client.post("/api/meetings/notes-provider", json={**body, "api_key": "bad"})
-    assert bad.status_code == 400 and bad.json() == {"error": "invalid_key"}
-    accepted["ok"] = False
-    assert client.post("/api/meetings/notes-provider", json=body).status_code == 403
+    # Declining the meeting-notes notice still starts the meeting.
+    started = client.post("/api/meetings/start", json={"auto_cloud_notes": False})
+    assert started.status_code == 200 and started.json()["phase"] == "recording"
+    assert declined == [started.json()["meeting_id"]]
+    client.post("/api/meetings/end")
+    harness.wait_idle()
+    # Accepting, or saying nothing, marks nothing.
+    for body in ({"auto_cloud_notes": True}, {}):
+        client.post("/api/meetings/start", json=body)
+        client.post("/api/meetings/end")
+        harness.wait_idle()
+    assert len(declined) == 1
 
 
 def _stored_audio(store, *, state="ready"):

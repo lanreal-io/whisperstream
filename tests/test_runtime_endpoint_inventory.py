@@ -71,9 +71,9 @@ BROWSER_HANDOFF_MODULES = {
 EXTERNAL_LINK_MODULES = {
     # target=_blank links handed to the WebView/browser integration.
     "components/PrivacyModal.tsx",
-    "pages/Enhancement.tsx",
-    # Meetings' Connect Gemini dialog: the fixed "get a free key" page.
-    "pages/meetings/MeetingDialogs.tsx",
+    # Shared connection fields (Enhancement and Change notes model): the
+    # provider's key page and the OpenAI-compatible API reference.
+    "pages/enhancement/ConnectionControls.tsx",
 }
 LOCAL_DOCUMENT_LINK_MODULES = {
     # Bundled document downloads, not remote browser destinations.

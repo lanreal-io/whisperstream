@@ -2,9 +2,9 @@ import { ProfilesSection } from "./enhancement/ProfilesSection";
 import { benchmarkDownloadSize, useBenchmarkFlow } from "./enhancement/useBenchmarkFlow";
 import { buildBenchmarkVerdictPatch } from "./enhancement/benchmarkVerdictPatch";
 import { useRecipientPermission } from "./enhancement/useRecipientPermission";
-import { useProviderCredential } from "./enhancement/useProviderCredential";
 import { useSavedEnhancementConnection } from "./enhancement/useSavedEnhancementConnection";
-import { isWorkspaceError, useAnthropicWorkspace, WORKSPACE_ERRORS } from "./enhancement/useAnthropicWorkspace";
+import { isWorkspaceError, WORKSPACE_ERRORS } from "./enhancement/useAnthropicWorkspace";
+import { ConnectionControls, customHostFromConfig, inputBase, inputBaseStyle, onInputBlur, onInputFocus, useConnectionControls } from "./enhancement/ConnectionControls";
 import { type AppConfig, saveConfig } from "../lib/api/config";
 import { type AppEvent } from "../lib/socket/events";
 import { type LockStatus } from "../lib/useLockdown";
@@ -13,8 +13,8 @@ import { type AdvancedCapabilityReport } from "../lib/advancedCapabilities";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { type StatusState, mapLlamaStateToStatus, tooltipFor, ariaLabelFor, dotClassFor, labelClassFor, labelFor } from "./enhancement/connectionStatus";
 import { useReducedMotion, motion } from "framer-motion";
-import { PROVIDER_HELP, PROVIDERS, PROVIDER_DISPLAY, isLocalOllamaEndpoint } from "./enhancement/providerMetadata";
-import { type EnhancementModel, getEnhancementModels, checkEnhancement, getLlamaStatus, getEnhancementDiskFree, deleteLocalModel, activateLocalCandidate, startLocalLLMDownload, cancelLocalLLMDownload } from "../lib/api/enhancement";
+import { PROVIDERS, PROVIDER_DISPLAY } from "./enhancement/providerMetadata";
+import { getEnhancementModels, checkEnhancement, getLlamaStatus, getEnhancementDiskFree, deleteLocalModel, activateLocalCandidate, startLocalLLMDownload, cancelLocalLLMDownload } from "../lib/api/enhancement";
 import { consentRequest, enhancementErrorMessage } from "../lib/enhancementConsent";
 import { type LocalModel, formatModelSizeShort, localModelDownloadLabel, localModelCapabilities } from "./enhancement/localModels";
 import { AUTO_BENCHMARK_MODEL_ID, getLocalGpuVerdict, LOCAL_MODEL_BADGE, LOCAL_MODEL_FIRST_PARTY, LOCAL_MODEL_DISPLAY_LABEL, LOCAL_MODEL_DESCRIPTION, LOCAL_MODEL_DESCRIPTION_HOVER } from "../lib/localModels";
@@ -26,12 +26,9 @@ import { type DropdownOption, Dropdown } from "../components/Dropdown";
 import { HoverTooltip } from "../components/HoverTooltip";
 import { ModelIdentityChip, MarginalDot, DownloadMiniIcon } from "./enhancement/Glyphs";
 import { type PromptTesterGate } from "../components/PromptTester";
-import { CloudModelPicker } from "../components/CloudModelPicker";
-import { ApiKeyField } from "./enhancement/ApiKeyField";
 import { ShieldSealGlyph } from "../components/SealPanel";
 import { Toggle } from "../components/Toggle";
 import { ConnectionSection } from "./enhancement/ConnectionSection";
-import { ProviderDropdown } from "./enhancement/ProviderDropdown";
 import { ModelRowActions } from "./enhancement/ModelRowActions";
 import { SecondaryButton } from "../components/SecondaryButton";
 import { AdvancedDisclosure } from "../components/AdvancedDisclosure";
@@ -125,8 +122,6 @@ export function Enhancement({
         ? ollamaCapability
         : cloudCapability;
 
-  const [providerDropdownOpen, setProviderDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
   const [rawStatus, setStatus] = useState<StatusState>({ kind: "idle" });
   const reduceMotion = useReducedMotion();
 
@@ -139,51 +134,31 @@ export function Enhancement({
   const [connectionExpanded, setConnectionExpanded] = useState(false);
 
   // Key storage is per-provider so users can switch providers without
-  // re-entering credentials. ``activeKeyField`` is the dataclass field that
-  // backs the input; ``storedKey`` is its current value (empty for ollama /
-  // local where no key is needed). Under lockdown the key field still resolves
-  // against the STORED provider (not the effective local) so that the stored
-  // API key is preserved and can be restored when lockdown turns off.
-  const activeProvider = config.enhancement_provider || "local";
-  const { storedKey, storedKeyFingerprint, localApiKey, keyDraftPending, handleRemoveKey, handleApiKeyChange, handleApiKeyBlur } = useProviderCredential({
-    config, activeProvider, onConfigChange, onConsentChanged, setStatus,
+  // re-entering credentials. The connection controls' state (key, workspace,
+  // Ollama and Custom drafts, cloud catalog) lives in useConnectionControls;
+  // this page reads the same drafts for its probe, summary and consent checks.
+  // Under lockdown the key field still resolves against the STORED provider
+  // (not the effective local) so that the stored API key is preserved and can
+  // be restored when lockdown turns off.
+  const connection = useConnectionControls({
+    config, onConfigChange, isLockdown, setStatus, onConsentChanged,
   });
+  const { activeProvider, workspace, providerModels } = connection;
+  const { storedKey, localApiKey } = connection.credential;
+  const localOllamaEndpoint = connection.ollamaEndpoint;
+  const localOllamaModel = connection.ollamaModel;
+  const localCustomBaseUrl = connection.customBaseUrl;
   const savedConnection = useSavedEnhancementConnection(config, configSaveRevision);
   const connectionSignature = savedConnection.signature;
-  const workspace = useAnthropicWorkspace({
-    config,
-    credentialContext: JSON.stringify([activeProvider, storedKey, storedKeyFingerprint]),
-    active: activeProvider === "anthropic" && !isLockdown,
-    onConfigChange,
-  });
   const [workspaceFailure, setWorkspaceFailure] = useState<{ signature: string; message: string } | null>(null);
-  const workspaceRef = useRef<HTMLDivElement>(null);
   const currentConnectionSignatureRef = useRef(connectionSignature);
   currentConnectionSignatureRef.current = connectionSignature;
   const lastCheckedConnectionSignatureRef = useRef<string | null>(null);
   const connectionProbeRevisionRef = useRef(0);
 
-  // Model picker state (cloud providers only; Ollama uses its own free-text field).
-  const [providerModels, setProviderModels] = useState<EnhancementModel[]>([]);
-
   // Advanced disclosure open/closed. Houses niche cleanup controls that don't
   // deserve top-of-page real estate. Collapsed by default.
   const [advancedOpen, setAdvancedOpen] = useState(false);
-
-  // Ollama endpoint + model.
-  const [localOllamaEndpoint, setLocalOllamaEndpoint] = useState(
-    config.enhancement_ollama_endpoint || "http://localhost:11434"
-  );
-  const [localOllamaModel, setLocalOllamaModel] = useState(
-    config.enhancement_ollama_model || "llama3.2"
-  );
-  const ollamaDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Custom provider base URL + model (free-text, mirrors the Ollama pattern).
-  const [localCustomBaseUrl, setLocalCustomBaseUrl] = useState(
-    config.enhancement_custom_base_url || ""
-  );
-  const customDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Include uncommitted fields: the old recipient stops being ready as soon
   // as a user types, before the debounced config save reaches the backend.
@@ -196,12 +171,7 @@ export function Enhancement({
   const { hasRecipientConsent, recipientError, setRecipientPermission } = useRecipientPermission({
     recipientKey, isLockdown, activeProvider, configSaveRevision, acknowledgedProviders, setStatus,
   });
-  const draftsPending = keyDraftPending || workspace.pending
-    || (activeProvider === "custom" && localCustomBaseUrl !== (config.enhancement_custom_base_url || ""))
-    || (activeProvider === "ollama" && (
-      localOllamaEndpoint !== (config.enhancement_ollama_endpoint || "http://localhost:11434")
-      || localOllamaModel !== (config.enhancement_ollama_model || "llama3.2")
-    ));
+  const draftsPending = connection.draftsPending;
   const probeSignature = JSON.stringify([
     connectionSignature, recipientKey, localApiKey,
     activeProvider === "anthropic" ? workspace.draft : "", draftsPending,
@@ -216,17 +186,9 @@ export function Enhancement({
     : activeProvider !== "local" && !connectionAdmitted ? { kind: "not-checked" } : rawStatus;
   const workspaceError = workspaceFailure?.signature === probeSignature ? workspaceFailure.message : undefined;
 
-  useEffect(() => () => {
-    if (customDebounceRef.current) clearTimeout(customDebounceRef.current);
-    if (ollamaDebounceRef.current) clearTimeout(ollamaDebounceRef.current);
-  }, []);
-
   const reviewCurrentRecipient = () => {
     // Flush local debounces into the parent draft before it mounts the notice.
-    if (customDebounceRef.current) clearTimeout(customDebounceRef.current);
-    if (ollamaDebounceRef.current) clearTimeout(ollamaDebounceRef.current);
-    if (activeProvider === "custom") onConfigChange({ enhancement_custom_base_url: localCustomBaseUrl });
-    if (activeProvider === "ollama") onConfigChange({ enhancement_ollama_endpoint: localOllamaEndpoint, enhancement_ollama_model: localOllamaModel });
+    connection.flushDrafts();
     onRequestPrivacyModal(activeProvider);
   };
 
@@ -498,18 +460,6 @@ export function Enhancement({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subscribe]);
 
-  // Close dropdown on outside click (same pattern as Audio.tsx).
-  useEffect(() => {
-    if (!providerDropdownOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setProviderDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [providerDropdownOpen]);
-
   // Check once on mount, then only after App confirms that a changed connection
   // signature reached the backend. App renders config optimistically, so probing
   // on those renders can otherwise race the debounced save and ask the backend
@@ -574,12 +524,6 @@ export function Enhancement({
     };
   }, [connectionAdmitted, probeSignature]);
 
-  useEffect(() => {
-    if (workspaceError && workspace.visible) {
-      workspaceRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-    }
-  }, [workspaceError, workspace.visible]);
-
   // Seed the local badge from REST on mount when local provider is active.
   // Early-returns when provider is not local; sets idle when enhancement
   // is disabled. The WS subscription below refines on every supervisor
@@ -626,15 +570,6 @@ export function Enhancement({
       );
     });
   }, [config.enhancement_provider, config.enhancement_enabled, subscribe]);
-
-  useEffect(() => {
-    setLocalOllamaEndpoint(config.enhancement_ollama_endpoint || "http://localhost:11434");
-    setLocalOllamaModel(config.enhancement_ollama_model || "llama3.2");
-  }, [config.enhancement_ollama_endpoint, config.enhancement_ollama_model]);
-
-  useEffect(() => {
-    setLocalCustomBaseUrl(config.enhancement_custom_base_url || "");
-  }, [config.enhancement_custom_base_url, config.enhancement_custom_model]);
 
   const handleEnableToggle = (enabled: boolean) => {
     if (!capabilityForProvider(config.enhancement_provider || "local").enabled) return;
@@ -684,30 +619,6 @@ export function Enhancement({
     }
     onConfigChange({ enhancement_enabled: enabled });
     if (!enabled) setStatus({ kind: "idle" });
-  };
-
-  const handleOllamaEndpointChange = (value: string) => {
-    setLocalOllamaEndpoint(value);
-    if (ollamaDebounceRef.current) clearTimeout(ollamaDebounceRef.current);
-    ollamaDebounceRef.current = setTimeout(() => {
-      onConfigChange({ enhancement_ollama_endpoint: value });
-    }, 1000);
-  };
-
-  const handleOllamaModelChange = (value: string) => {
-    setLocalOllamaModel(value);
-    if (ollamaDebounceRef.current) clearTimeout(ollamaDebounceRef.current);
-    ollamaDebounceRef.current = setTimeout(() => {
-      onConfigChange({ enhancement_ollama_model: value });
-    }, 1000);
-  };
-
-  const handleCustomBaseUrlChange = (value: string) => {
-    setLocalCustomBaseUrl(value);
-    if (customDebounceRef.current) clearTimeout(customDebounceRef.current);
-    customDebounceRef.current = setTimeout(() => {
-      onConfigChange({ enhancement_custom_base_url: value });
-    }, 1000);
   };
 
   // ---- Local model handlers ----
@@ -1073,14 +984,8 @@ export function Enhancement({
   const isOllama = currentProvider === "ollama";
   const isCustom = currentProvider === "custom";
   // Hostname extracted from the custom base URL for host-aware data-handling copy.
-  // Empty string when the field is unset or the URL is unparseable.
-  const customHost = (() => {
-    const raw = (config.enhancement_custom_base_url || "").trim();
-    if (!raw) return "";
-    try { return new URL(raw).hostname; } catch { return ""; }
-  })();
+  const customHost = customHostFromConfig(config);
   const ollamaEndpoint = localOllamaEndpoint.trim();
-  const providerHelp = PROVIDER_HELP[currentProvider];
   const currentProviderLabel =
     PROVIDERS.find((p) => p.value === currentProvider)?.label ?? currentProvider;
 
@@ -1327,17 +1232,7 @@ export function Enhancement({
         || getLocalGpuVerdict(config.enhancement_local_gpu_verdicts, option.value) === "unviable",
     ).length > 1;
 
-  // Which config field holds the model name for the current cloud provider.
-  const modelFieldForProvider: Record<string, keyof AppConfig | undefined> = {
-    gemini: "enhancement_gemini_model",
-    openai: "enhancement_openai_model",
-    anthropic: "enhancement_anthropic_model",
-    custom: "enhancement_custom_model",
-  };
-  const currentModelField = modelFieldForProvider[currentProvider];
-  const currentModelValue = currentModelField
-    ? ((config[currentModelField] as string | undefined) || "")
-    : "";
+  const currentModelValue = connection.currentModelValue;
 
   // ---- Connection block state (issue 1) ----
   // The Connection block resolves to one of three shapes:
@@ -1390,17 +1285,6 @@ export function Enhancement({
     return rawLabel.split(" (")[0];
   })();
 
-  // Curated local catalog rows; CloudModelPicker adds the saved custom IDs.
-  const cloudModelOptions: DropdownOption<string>[] = [
-    ...providerModels.map((m) => ({
-      value: m.id,
-      label: m.label,
-      badges: m.recommended
-        ? [{ label: "Recommended", tone: "frost" as const }]
-        : [],
-    })),
-  ];
-
   // The Connection block renders expanded when the user opened it OR when the
   // active cloud provider is unconfigured (first-run setup card stays open).
   const connectionRenderedExpanded =
@@ -1447,52 +1331,6 @@ export function Enhancement({
     }
   }, [connectionState, connectionExpanded]);
 
-  // Read the local catalog whenever the cloud provider changes.
-  useEffect(() => {
-    if (currentProvider === "local" || isOllama || isCustom) {
-      setProviderModels([]);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await getEnhancementModels(currentProvider as "gemini" | "openai" | "anthropic");
-        if (cancelled) return;
-        setProviderModels(r.bundled);
-      } catch (err) {
-        console.warn(`[Enhancement] provider model fetch failed error_type=${errorType(err)}`);
-        if (!cancelled) {
-          setProviderModels([]);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProvider, isOllama, isCustom]);
-
-  const cloudPicker = (
-    <CloudModelPicker
-      key={currentProvider}
-      value={currentModelValue}
-      catalog={isCustom ? [] : cloudModelOptions}
-      saved={config.enhancement_saved_models?.[currentProvider] ?? []}
-      onChange={(model, saved) => {
-        if (!currentModelField) return;
-        onConfigChange({
-          [currentModelField]: model,
-          enhancement_saved_models: {
-            ...config.enhancement_saved_models,
-            [currentProvider]: saved,
-          },
-        } as Partial<AppConfig>);
-      }}
-    />
-  );
-
-  const inputBase =
-    "w-full h-11 rounded-[var(--radius-input)] px-5 text-[13px] font-body text-slate placeholder:text-steel/40 outline-none transition-all duration-300";
   const thinking = savedConnection.thinking;
   const thinkingLabel = (level: string) => level.charAt(0).toUpperCase() + level.slice(1);
   const thinkingAdjustable = thinking?.kind === "configurable" || thinking?.kind === "mandatory";
@@ -1506,55 +1344,6 @@ export function Enhancement({
       : thinking?.kind === "fixed"
         ? currentProvider === "local" ? "Fixed for this local model." : "Fixed for this model."
         : "Thinking settings are not available for this connection. The provider's default applies.";
-  const inputBaseStyle: React.CSSProperties = {
-    background: "var(--surface-control)",
-    border: "1px solid var(--border-emphasis)",
-    boxShadow: "inset 0 2px 4px rgba(0, 0, 0, 0.02)",
-  };
-  const onInputFocus = (e: React.FocusEvent<HTMLElement>) => {
-    // Option 2: focus is the single global :focus-visible outline only. The
-    // fill/shadow are NOT changed on focus -- that bg lift (0.5 -> 0.85) was the
-    // "dark then lighten" flash on click. outline="" just clears any stale value.
-    e.currentTarget.style.outline = "";
-  };
-  const onInputBlur = (e: React.FocusEvent<HTMLElement>) => {
-    e.currentTarget.style.background = "var(--surface-control)";
-    e.currentTarget.style.boxShadow = "inset 0 2px 4px rgba(0, 0, 0, 0.02)";
-    e.currentTarget.style.borderColor = "var(--border-emphasis)";
-  };
-
-  // The API-key label + field + its "Remove key" action, bundled so removal sits
-  // WITH the field wherever it lands (round 03): cloud puts the key in the top
-  // row, custom in the full-width stack below — the action follows the field
-  // rather than floating at the card bottom. Used by both; rendered for neither
-  // local (no key) nor ollama (no key).
-  const apiKeyBlock = (
-    <div>
-      <div className="text-[11px] text-steel font-medium mb-1">API key</div>
-      <ApiKeyField
-        value={localApiKey}
-        storedKey={storedKey}
-        fingerprint={storedKeyFingerprint}
-        provider={activeProvider}
-        inputBase={inputBase}
-        inputBaseStyle={inputBaseStyle}
-        onChange={(value) => { workspace.reset(); handleApiKeyChange(value); }}
-        onBlur={handleApiKeyBlur}
-        onFocus={onInputFocus}
-        onBlurCapture={onInputBlur}
-      />
-      {localApiKey && (
-        <div className="flex justify-end mt-1.5">
-          <button
-            onClick={() => { workspace.reset(); void handleRemoveKey(); }}
-            className="text-[11px] text-steel/70 hover:text-rose transition-colors cursor-pointer"
-          >
-            Remove key
-          </button>
-        </div>
-      )}
-    </div>
-  );
 
   // ONE helper line under the local model trigger, at most one action, shown
   // only when something needs the user (design.md "Helper line"). Ready or
@@ -1768,271 +1557,66 @@ export function Enhancement({
         customHost={customHost}
         ollamaEndpoint={ollamaEndpoint}
         controls={(
-        <>
-        <div className="grid grid-cols-[150px_1fr] gap-3 items-start">
-          <div>
-            <div className="text-[11px] text-steel font-medium mb-1">Provider</div>
-            <ProviderDropdown
-              ref={dropdownRef}
-              open={providerDropdownOpen}
-              setOpen={setProviderDropdownOpen}
-              currentLabel={currentProviderLabel}
-              currentValue={currentProvider}
-              customHost={customHost}
-              ollamaEndpoint={ollamaEndpoint}
-              onProviderPicked={requestProviderPick}
-              setStatus={setStatus}
-              localModelInstalled={localModelInstalled}
-              localModelManaged={currentLocalModelManaged}
-              currentLocalModelId={currentLocalModelId}
-              onDeleteLocalModel={handleDeleteLocalModel}
-              lockdown={isLockdown}
-              onDownloadLocal={() => {
-                setProviderDropdownOpen(false);
-                requestLocalDownload(currentLocalModel);
-              }}
-              disabledProviders={{
-                ...(managedLocalCapability.enabled
-                  ? {}
-                  : { local: capabilityExplanation(managedLocalCapability) }),
-                ...(cloudCapability.enabled
-                  ? {}
-                  : {
-                      gemini: capabilityExplanation(cloudCapability),
-                      openai: capabilityExplanation(cloudCapability),
-                      anthropic: capabilityExplanation(cloudCapability),
-                      custom: capabilityExplanation(cloudCapability),
-                    }),
-              }}
-              providerExplanations={{
-                ...(ollamaCapability.explained
-                  ? { ollama: capabilityExplanation(ollamaCapability) }
-                  : {}),
-              }}
-            />
-            {/* Subtext slot under the dropdown: Cloud/Ollama show their
-                PROVIDER_HELP link here. Custom's OpenAI-compatible caption is
-                rendered full-width below the grid instead (too long for the
-                150px Provider column). Local shows its helper here only when
-                there is no model picker. */}
-            {providerHelp?.url && providerHelp?.label ? (
-              <p className="text-[11px] leading-relaxed mt-1.5">
-                <a
-                  href={providerHelp.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline"
-                  style={{ color: "var(--color-frost-deep)" }}
-                >
-                  {providerHelp.label} →
-                </a>
-              </p>
-            ) : null}
-            {!showLocalModelSelector && localModelAuxiliary}
-          </div>
-          {/* Right column: the provider's PRIMARY connection field. The 1fr cell
-              is always reserved so the dropdown width never shifts across
-              providers. Cloud's API key here keeps cloud visually unchanged. */}
-          <div>
-            {isCustom && (
-              <div>
-                <div className="text-[11px] text-steel font-medium mb-1">Base URL</div>
-                <input
-                  type="text"
-                  value={localCustomBaseUrl}
-                  onChange={(e) => handleCustomBaseUrlChange(e.target.value)}
-                  onBlur={() => {
-                    if (customDebounceRef.current) clearTimeout(customDebounceRef.current);
-                    onConfigChange({ enhancement_custom_base_url: localCustomBaseUrl });
-                  }}
-                  placeholder="https://openrouter.ai/api/v1"
-                  aria-label="Base URL"
-                  className={inputBase}
-                  style={inputBaseStyle}
-                  onFocus={onInputFocus}
-                  onBlurCapture={onInputBlur}
-                />
-              </div>
-            )}
-            {isOllama && (
-              <div>
-                <div className="text-[11px] text-steel font-medium mb-1">Endpoint</div>
-                <input
-                  type="text"
-                  value={localOllamaEndpoint}
-                  onChange={(e) => handleOllamaEndpointChange(e.target.value)}
-                  onBlur={() => {
-                    if (ollamaDebounceRef.current) clearTimeout(ollamaDebounceRef.current);
-                    onConfigChange({ enhancement_ollama_endpoint: localOllamaEndpoint });
-                  }}
-                  placeholder="http://localhost:11434"
-                  aria-label="Endpoint"
-                  className={inputBase}
-                  style={inputBaseStyle}
-                  onFocus={onInputFocus}
-                  onBlurCapture={onInputBlur}
-                />
-              </div>
-            )}
-            {!isCustom && !isOllama && currentProvider !== "local" && apiKeyBlock}
-            {/* Local: the model picker is the primary field (design.md,
-                Stream-1 Mini), built on the shared `Dropdown`: a one-line
-                trigger, two-line rows in the panel only, and one
-                keyboard-reachable download/delete action per row. With a
-                single choice the cell stays empty and the helper line sits
-                under Provider instead. */}
-            {currentProvider === "local" && showLocalModelSelector && (
-              <div ref={localPickerRef}>
-                <div className="text-[11px] text-steel font-medium mb-1">Model</div>
-                <Dropdown
-                  value={currentLocalModelId}
-                  options={localModelOptions}
-                  onChange={handleLocalModelSelect}
-                  ariaLabel="Local model"
-                  triggerClassName="w-full relative overflow-hidden"
-                  optionActionsFocusable
-                  openRequest={localPickerOpenRequest}
-                  // Two public rows need room for the Gemma and delete hover bubbles,
-                  // so the short list may overflow its panel. Developer candidate
-                  // registries can grow, so they keep internal scrolling.
-                  panelOverflow={localBundledModels.some(model => model.source === "candidate") ? "auto" : "visible"}
-                  renderOptionAction={(opt) => {
-                    const model = localBundledModels.find((m) => m.id === opt.value);
-                    if (
-                      !model
-                      || model.source === "candidate"
-                      || model.downloadable === false
-                    ) return null;
-                    return (
-                      <ModelRowActions
-                        modelId={opt.value}
-                        modelLabel={localModelDownloadLabel(opt.value)}
-                        sizeLabel={formatModelSizeShort(model.disk_mb)}
-                        installed={localModelStateById[opt.value]?.installed ?? false}
-                        downloading={localModelStateById[opt.value]?.downloading ?? false}
-                        onDownload={() => requestLocalDownload(model)}
-                        onDelete={handleDeleteLocalModel}
-                      />
-                    );
-                  }}
-                />
-                {localModelAuxiliary}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {(isCustom || isOllama) && <p className="text-[11px] text-steel leading-relaxed mt-1.5">
-          Use HTTPS for remote servers. HTTP is allowed only for a server on this device.
-        </p>}
-        {isOllama && <p className="text-[11px] text-steel leading-relaxed mt-1.5">
-          {isLocalOllamaEndpoint(localOllamaEndpoint) ? "Server on this device; may use cloud models" : "Processing depends on the server and model"}
-        </p>}
-
-        {/* Custom: the OpenAI-compatible helper spans the FULL width under the
-            Provider + Base URL row, so it fits the longer caption (it was being
-            trimmed in the narrow 150px Provider column). */}
-        {isCustom && (
-          <p className="text-[11px] text-steel leading-relaxed mt-1.5">
-            <a
-              href="https://platform.openai.com/docs/api-reference/chat"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:underline"
-              style={{ color: "var(--color-frost-deep)" }}
-            >
-              OpenAI-compatible Chat Completions
-            </a>
-          </p>
-        )}
-
-        {/* Full-width fields below the grid (round 03). Ollama and Custom shed
-            their old cramped narrow-column stacks: every field beyond the primary
-            one stretches the full content width (matching cloud's Model picker).
-            Cloud is unchanged (its API key stays in the grid; its Model <select>
-            is already the full-width block below). */}
-        {isOllama && (
-          <div className="mt-2">
-            <div className="text-[11px] text-steel font-medium mb-1">Model</div>
-            <input
-              type="text"
-              value={localOllamaModel}
-              onChange={(e) => handleOllamaModelChange(e.target.value)}
-              onBlur={() => {
-                if (ollamaDebounceRef.current) clearTimeout(ollamaDebounceRef.current);
-                onConfigChange({ enhancement_ollama_model: localOllamaModel });
-              }}
-              placeholder="llama3.2"
-              aria-label="Model"
-              className={inputBase}
-              style={inputBaseStyle}
-              onFocus={onInputFocus}
-              onBlurCapture={onInputBlur}
-            />
-          </div>
-        )}
-        {isCustom && (
-          <div className="space-y-2 mt-2">
-            <div>
-              <div className="text-[11px] text-steel font-medium mb-1">Model</div>
-              {cloudPicker}
-            </div>
-            {apiKeyBlock}
-          </div>
-        )}
-
-        {/* Round 03: the per-provider help link now lives under the dropdown (the
-            standardized subtext slot above); "Remove key" is its own action row at
-            the very bottom of the controls (below the Model picker). */}
-
-      {/* Cloud model picker — conditionally rendered for non-Ollama, non-local.
-           Now part of the Connection block's expanded body (issue 1). */}
-      {!isOllama && !isCustom && currentProvider !== "local" && (
-        <div className="mt-3">
-          <div className="text-[11px] text-steel font-medium mb-2">Model</div>
-          {cloudPicker}
-          {/* Privacy note moved to the provider-selector icon tooltip (round 04). */}
-        </div>
-      )}
-
-      {workspace.visible && (
-        <div className="mt-3" ref={workspaceRef}>
-          <label htmlFor="enhancement-workspace" className="block text-[11px] text-steel font-medium mb-1">Workspace ID</label>
-          <input
-            id="enhancement-workspace"
-            type="text"
-            value={workspace.draft}
-            onChange={(event) => workspace.change(event.target.value)}
-            onBlur={() => workspace.flush()}
-            onKeyDown={(event) => { if (event.key === "Enter") workspace.flush(); }}
-            onFocus={onInputFocus}
-            onBlurCapture={onInputBlur}
-            placeholder="Paste Workspace ID"
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={`enhancement-workspace-help${workspaceError ? " enhancement-workspace-error" : ""}`}
-            aria-invalid={workspaceError ? true : undefined}
-            className={inputBase}
-            style={inputBaseStyle}
+          <ConnectionControls
+            config={config}
+            onConfigChange={onConfigChange}
+            connection={connection}
+            setStatus={setStatus}
+            onProviderPicked={requestProviderPick}
+            workspaceError={workspaceError}
+            local={{
+              options: localModelOptions,
+              value: currentLocalModelId,
+              onSelect: handleLocalModelSelect,
+              showSelector: showLocalModelSelector,
+              auxiliary: localModelAuxiliary,
+              openRequest: localPickerOpenRequest,
+              pickerRef: localPickerRef,
+              panelOverflow: localBundledModels.some(model => model.source === "candidate") ? "auto" : "visible",
+              renderOptionAction: (opt) => {
+                const model = localBundledModels.find((m) => m.id === opt.value);
+                if (
+                  !model
+                  || model.source === "candidate"
+                  || model.downloadable === false
+                ) return null;
+                return (
+                  <ModelRowActions
+                    modelId={opt.value}
+                    modelLabel={localModelDownloadLabel(opt.value)}
+                    sizeLabel={formatModelSizeShort(model.disk_mb)}
+                    installed={localModelStateById[opt.value]?.installed ?? false}
+                    downloading={localModelStateById[opt.value]?.downloading ?? false}
+                    onDownload={() => requestLocalDownload(model)}
+                    onDelete={handleDeleteLocalModel}
+                  />
+                );
+              },
+              installed: localModelInstalled,
+              managed: currentLocalModelManaged,
+              currentModelId: currentLocalModelId,
+              onDelete: handleDeleteLocalModel,
+              onDownload: () => requestLocalDownload(currentLocalModel),
+            }}
+            disabledProviders={{
+              ...(managedLocalCapability.enabled
+                ? {}
+                : { local: capabilityExplanation(managedLocalCapability) }),
+              ...(cloudCapability.enabled
+                ? {}
+                : {
+                    gemini: capabilityExplanation(cloudCapability),
+                    openai: capabilityExplanation(cloudCapability),
+                    anthropic: capabilityExplanation(cloudCapability),
+                    custom: capabilityExplanation(cloudCapability),
+                  }),
+            }}
+            providerExplanations={{
+              ...(ollamaCapability.explained
+                ? { ollama: capabilityExplanation(ollamaCapability) }
+                : {}),
+            }}
           />
-          <div className="flex items-start justify-between gap-3 mt-1.5">
-            <p id="enhancement-workspace-help" className="text-[11px] text-steel leading-relaxed">
-              Find it in Anthropic Console. A workspace-scoped API key does not need this field.
-            </p>
-            <button type="button" aria-label="Clear Workspace ID" onClick={workspace.clear}
-              disabled={!workspace.draft && !config.enhancement_anthropic_workspace_id}
-              className="text-[11px] text-steel/70 hover:text-rose transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default shrink-0">
-              Clear
-            </button>
-          </div>
-          {workspaceError && <p id="enhancement-workspace-error" className="text-[11px] text-rose leading-relaxed mt-1.5">{workspaceError}</p>}
-        </div>
-      )}
-
-        {/* "Remove key" is co-located with the API key field (round 03): it lives
-            inside `apiKeyBlock`, directly under the field, for both cloud and
-            custom. No floating bottom row. */}
-        </>
         )}
       />
 

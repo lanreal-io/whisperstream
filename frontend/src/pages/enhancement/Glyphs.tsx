@@ -168,13 +168,15 @@ export function ProviderDataGlyph({
   customHost,
   ollamaEndpoint,
   className = "",
+  purpose = "dictation",
 }: {
   value: string;
   customHost?: string;
   ollamaEndpoint?: string;
   className?: string;
+  purpose?: "dictation" | "notes";
 }) {
-  const tooltip = providerDataTooltip(value, customHost, ollamaEndpoint);
+  const tooltip = providerDataTooltip(value, customHost, ollamaEndpoint, purpose);
   const staysLocal = providerStaysLocal(value, ollamaEndpoint);
   const Icon = staysLocal ? ShieldMiniIcon : CloudMiniIcon;
   return (

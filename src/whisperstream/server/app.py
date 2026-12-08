@@ -5623,8 +5623,6 @@ class WhisperstreamServer:
             diagnostics_locked=self._diagnostics_locked,
             note_activity=lambda: self._lockdown_state.note_activity(),
             unavailable_response=self._history_unavailable_response,
-            save_config=self._save_meeting_notes_connection,
-            check_notes_connection=self._check_meeting_notes_connection,
         )
         # The meeting shortcut starts through the same gates as POST /start.
         self._app._meeting_shortcut_start = lambda: start_meeting_from_shortcut(
@@ -11187,33 +11185,6 @@ class WhisperstreamServer:
         if controller is not None:
             controller.draft_notes_hook = service.auto_draft
         return service
-
-    def _save_meeting_notes_connection(self, cfg) -> None:
-        """Persist a notes provider connection (its key and the notes model),
-        as the consent routes save a config, and tell open windows."""
-        self._app.config_manager.save(cfg)
-        self._app.reload_config(cfg)
-
-    async def _check_meeting_notes_connection(self, view) -> str | None:
-        """Send the connection check over a notes config view with the new key.
-
-        ``None`` when the provider answers; ``invalid_key`` when it rejects the
-        key; ``connection_failed`` otherwise. Nothing is logged but the code.
-        """
-        from ..enhancement_response import KEY_REJECTED, ProviderRefusal
-        from ..llm_enhancer import LLMEnhancer
-
-        enhancer = LLMEnhancer(view, self._logger)
-        try:
-            # The same minimal request as LLMEnhancer.check_connection, which
-            # reports only a message; here the refusal type matters.
-            result = await enhancer._call_provider("Hi", "Reply with OK.", use_vocabulary=False)
-        except ProviderRefusal as exc:
-            return "invalid_key" if exc.refusal == KEY_REJECTED else "connection_failed"
-        except Exception as exc:  # noqa: BLE001 - any failure is a failed check
-            self._logger.info("meeting notes connection check failed error_type=%s", type(exc).__name__)
-            return "connection_failed"
-        return None if isinstance(result, str) and result.strip() else "connection_failed"
 
     def _meeting_notes_cloud_enhancer(self, notes_config):
         """The enhancer a cloud notes draft dispatches through.

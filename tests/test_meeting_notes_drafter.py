@@ -386,6 +386,7 @@ def _cloud_config(**overrides):
         enhancement_gemini_model="gemini-test", enhancement_openai_model="gpt-test",
         enhancement_anthropic_model="claude-test", enhancement_local_endpoint="",
         enhancement_custom_base_url="", enhancement_ollama_endpoint="",
+        enhancement_local_model=values.get("local_model", "gemma4-e2b-instruct"),
         profiles=values["profiles"], meeting_notes_profile_id="meeting", lockdown_mode=values["lockdown"],
     )
     config.effective_provider = lambda: "local" if config.lockdown_mode else config.enhancement_provider
@@ -880,6 +881,7 @@ def _notes_model_config(provider="openai", model="gpt-notes", **overrides):
     config = _cloud_config(**overrides)
     config.meeting_notes_provider = provider
     config.meeting_notes_model = model
+    config.meeting_notes_mode = "model" if provider else "enhancement"
     config.enhancement_gemini_api_key = "k"
     config.enhancement_openai_api_key = "openai-key"
     config.enhancement_anthropic_api_key = ""
@@ -894,7 +896,9 @@ def test_default_notes_model_follows_enhancement_and_lists_keyed_providers(store
     assert (route.kind, route.provider, route.model, route.source) == ("cloud", "gemini", "gemini-test", "enhancement")
     notes_model = env.service.notes_profiles()["notes_model"]
     assert notes_model["provider"] == "" and notes_model["model"] == ""
-    assert notes_model["enhancement"] == {"kind": "cloud", "provider": "gemini", "model": "gemini-test"}
+    assert notes_model["enhancement"] == {"kind": "cloud", "provider": "gemini", "model": "gemini-test",
+                                          "local_model": CUSTOMIZABLE_MODEL_ID, "fine_tuned": False}
+    assert (notes_model["mode"], notes_model["endpoint"], notes_model["options"]["model"]) == ("enhancement", "", None)
     # Cloud choices: providers with a stored key, each with the packaged catalog.
     assert [p["id"] for p in notes_model["providers"]] == ["gemini", "openai"]
     assert notes_model["providers"][0]["models"][0] == {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite"}
@@ -986,7 +990,7 @@ def test_notes_view_uses_only_the_notes_providers_key_and_never_mutates_config()
     config = WhisperstreamConfig(
         enhancement_provider="gemini", enhancement_gemini_api_key="gemini-key",
         enhancement_api_key="gemini-key", meeting_notes_provider="anthropic",
-        meeting_notes_model="claude-sonnet-5",
+        meeting_notes_model="claude-sonnet-5", meeting_notes_mode="model",
     )
     provider, view, source = notes_route_config(config)
     assert (provider, source) == ("anthropic", "notes")
@@ -1487,32 +1491,6 @@ def _connect_config(**overrides):
     return WhisperstreamConfig(**values)
 
 
-class Connect:
-    def __init__(self, env, refusal=None):
-        self.env = env
-        self.refusal = refusal
-        self.checked: list = []
-        self.saved: list = []
-
-    async def check(self, view):
-        self.checked.append(view)
-        return self.refusal
-
-    def save(self, cfg):
-        self.saved.append(cfg)
-        self.env.config = cfg
-
-    def run(self, notice, *, key="AIza-good", **changes):
-        body = dict(
-            provider="gemini", model=HYDROGEN, api_key=key,
-            connection_context_token=notice["connection_context_token"],
-            connection_dialog_text=notice["connection_dialog_text"],
-            notes_dialog_text=notice["notes_dialog_text"],
-        )
-        body.update(changes)
-        return asyncio.run(self.env.service.connect_provider(**body, check=self.check, save=self.save))
-
-
 @pytest.fixture()
 def legal(monkeypatch):
     monkeypatch.setattr("whisperstream.consent_disclosure.legal_resource_identity", lambda: LEGAL)
@@ -1528,73 +1506,6 @@ def test_notes_model_offers_the_recommended_model_without_a_key(store, loop):
     assert locked["recommended"] is None
 
 
-def test_connect_saves_the_key_and_both_consents_and_only_the_notes_model(store, loop, data_dir, legal):
-    from whisperstream import byok_consent
-    from whisperstream.meetings.notes_service import notes_route_config
-
-    env = Env(store, loop, _connect_config())
-    notice = env.service.provider_notice("gemini", HYDROGEN)
-    assert notice["connection_lines"][0] == "Privacy notice" and notice["notes_lines"][0] == "Meeting notes privacy"
-    assert notice["notes_dialog_text"] == "\n".join(notice["notes_lines"])
-    connect = Connect(env)
-    assert connect.run(notice) == {"provider": "gemini", "model": HYDROGEN}
-    # The key was checked on the notes view, with that provider and model.
-    view = connect.checked[0]
-    assert (view.enhancement_provider, view.enhancement_gemini_model, view.active_api_key()) == ("gemini", HYDROGEN, "AIza-good")
-    saved = connect.saved[-1]
-    assert saved.enhancement_gemini_api_key == "AIza-good"
-    assert (saved.meeting_notes_provider, saved.meeting_notes_model) == ("gemini", HYDROGEN)
-    # Dictation keeps its provider, model and key.
-    assert (saved.enhancement_provider, saved.enhancement_anthropic_model, saved.enhancement_api_key) == (
-        "anthropic", "claude-sonnet-5", "anthropic-key")
-    # Both consents name the exact recipient and model a draft uses, each
-    # bound to the text the dialog showed.
-    _, notes_view, _ = notes_route_config(saved)
-    target = consent_target(notes_view, provider="gemini")
-    assert target.model == HYDROGEN
-    assert byok_consent.has_target_consent(target) and byok_consent.has_meeting_notes_consent(target)
-    records = byok_consent.list_records()
-    assert records[-2]["dialog_content_hash"] == byok_consent.hash_dialog_content(notice["connection_dialog_text"])
-    assert records[-1]["dialog_content_hash"] == byok_consent.hash_dialog_content(notice["notes_dialog_text"])
-    assert env.service.route().usable  # the first draft needs no second prompt
-
-
-def test_connect_with_a_rejected_key_saves_nothing(store, loop, data_dir, legal):
-    from whisperstream import byok_consent
-
-    env = Env(store, loop, _connect_config())
-    notice = env.service.provider_notice("gemini", HYDROGEN)
-    connect = Connect(env, refusal="invalid_key")
-    with pytest.raises(NotesStartError) as exc:
-        connect.run(notice, key="AIza-bad")
-    assert (exc.value.code, exc.value.status) == ("invalid_key", 400)
-    assert connect.saved == [] and env.config.enhancement_gemini_api_key == ""
-    assert not any(r.get("purpose") for r in byok_consent.list_records())
-    with pytest.raises(NotesStartError) as exc:
-        connect.run(notice, key="  ")
-    assert exc.value.code == "invalid_key"
-
-
-def test_connect_refuses_lockdown_a_changed_notice_and_unknown_models(store, loop, data_dir, legal):
-    env = Env(store, loop, _connect_config())
-    notice = env.service.provider_notice("gemini", HYDROGEN)
-    connect = Connect(env)
-    with pytest.raises(NotesStartError) as exc:
-        connect.run(notice, notes_dialog_text="something else")
-    assert exc.value.code == "consent_changed"
-    with pytest.raises(NotesStartError) as exc:
-        env.service.provider_notice("gemini", "not-a-model")
-    assert exc.value.code == "unknown_model"
-    env.config = _connect_config(lockdown_mode=True)
-    with pytest.raises(NotesStartError) as exc:
-        env.service.provider_notice("gemini", HYDROGEN)
-    assert (exc.value.code, exc.value.status) == ("lockdown_active", 423)
-    with pytest.raises(NotesStartError) as exc:
-        connect.run(notice)
-    assert exc.value.code == "lockdown_active"
-    assert connect.saved == [] and connect.checked == []
-
-
 def test_new_draft_clears_the_notes_warning_dismissal(store):
     mid = store.create_meeting(title="Sync")
     store.update_meeting(mid, notes_warning_dismissed=True)
@@ -1604,3 +1515,225 @@ def test_new_draft_clears_the_notes_warning_dismissal(store):
         drafted_with={"provider": "local", "model": "gemma4-e2b-instruct"},
     )
     assert "notes_warning_dismissed" not in store.get_meeting(mid)
+
+
+# --------------------------------------------------------------------------- #
+# Notes setting: mode, every Enhancement target, Start-meeting decline
+# --------------------------------------------------------------------------- #
+
+
+def _real_config(**overrides):
+    """A real config with Enhancement on Gemini, connected, and the bundled profiles."""
+    values = dict(
+        enhancement_enabled=True, enhancement_provider="gemini",
+        enhancement_gemini_api_key="gemini-key", enhancement_api_key="gemini-key",
+    )
+    values.update(overrides)
+    return WhisperstreamConfig(**values)
+
+
+def test_notes_off_has_no_route_and_refuses_manual_and_automatic_drafts(store, loop):
+    config = _notes_model_config()
+    config.meeting_notes_mode = "off"
+    config.meeting_auto_draft_notes = True
+    env = Env(store, loop, config)
+    route = env.service.route()
+    assert (route.kind, route.usable, route.reason) == ("off", False, "notes_off")
+    meeting_id = _ready_meeting(store)
+    with pytest.raises(NotesStartError) as exc:
+        env.service.start(meeting_id)
+    assert (exc.value.status, exc.value.body()) == (409, {"error": "notes_off"})
+    env.service.auto_draft(meeting_id)
+    assert not env.service.is_drafting(meeting_id) and env.cloud_calls == env.local_acquired == 0
+    notes_model = env.service.notes_profiles()["notes_model"]
+    assert notes_model["mode"] == "off"
+    # The stored model is kept for when the person turns notes back on.
+    assert (notes_model["provider"], notes_model["model"]) == ("openai", "gpt-notes")
+    # Lockdown never turns drafting back on.
+    config.lockdown_mode = True
+    assert env.service.route().reason == "notes_off"
+
+
+def test_same_as_enhancement_keeps_the_stored_notes_model(store, loop):
+    config = _notes_model_config()
+    config.meeting_notes_mode = "enhancement"
+    env = Env(store, loop, config)
+    route = env.service.route()
+    assert (route.provider, route.model, route.source) == ("gemini", "gemini-test", "enhancement")
+    notes_model = env.service.notes_profiles()["notes_model"]
+    assert (notes_model["mode"], notes_model["provider"], notes_model["model"]) == ("enhancement", "openai", "gpt-notes")
+    # The first option reports what choosing it would do, without changing anything.
+    assert notes_model["options"]["model"] == {
+        "kind": "cloud", "provider": "openai", "model": "gpt-notes", "usable": False,
+        "endpoint": "https://api.openai.com/v1", "reason": "notes_model_unavailable"}
+    assert notes_model["options"]["enhancement"]["provider"] == "gemini"
+    assert config.meeting_notes_mode == "enhancement"
+
+
+def test_following_a_fine_tuned_local_enhancement_cannot_draft(store, loop, monkeypatch):
+    for local_model in ("stream-1-mini", "stream-1"):
+        env = Env(store, loop, _local_config(local_model=local_model))
+        route = env.service.route()
+        assert (route.kind, route.model, route.usable, route.reason, route.source) == (
+            "local", local_model, False, "enhancement_cannot_draft", "enhancement")
+        meeting_id = _ready_meeting(store)
+        with pytest.raises(NotesStartError) as exc:
+            env.service.start(meeting_id)
+        assert exc.value.code == "enhancement_cannot_draft"
+        assert env.local_acquired == 0  # no Gemma borrow
+        notes_model = env.service.notes_profiles()["notes_model"]
+        assert notes_model["enhancement"] == {"kind": "local", "provider": "local", "model": local_model,
+                                              "local_model": local_model, "fine_tuned": True}
+        assert notes_model["options"]["enhancement"]["reason"] == "enhancement_cannot_draft"
+
+    # Enhancement on the Customizable model drafts with it.
+    gemma = Env(store, loop, _local_config())
+    assert (gemma.service.route().usable, gemma.service.route().model) == (True, CUSTOMIZABLE_MODEL_ID)
+    assert gemma.service.notes_profiles()["notes_model"]["enhancement"]["fine_tuned"] is False
+    # Choosing Local for notes still drafts with Gemma while dictation stays on Stream-1 Mini.
+    own = _local_config(local_model="stream-1-mini")
+    own.meeting_notes_provider, own.meeting_notes_model, own.meeting_notes_mode = "local", "", "model"
+    assert Env(store, loop, own).service.route().usable
+    # Lockdown drafts with Gemma whatever Enhancement's local model is.
+    locked = Env(store, loop, _local_config(local_model="stream-1-mini", lockdown=True))
+    assert (locked.service.route().usable, locked.service.route().model) == (True, CUSTOMIZABLE_MODEL_ID)
+    assert locked.service.notes_profiles()["notes_model"]["enhancement"]["fine_tuned"] is False
+
+
+def test_ollama_notes_model_uses_its_own_endpoint_and_exact_consent(store, loop, data_dir):
+    from whisperstream import byok_consent
+    from whisperstream.meetings.notes_service import notes_route_config, notes_target
+
+    config = _real_config(
+        meeting_notes_mode="model", meeting_notes_provider="ollama", meeting_notes_model="qwen3",
+        meeting_notes_endpoint="http://127.0.0.1:11500",
+    )
+    config.validate()
+    env = Env(store, loop, config)
+    provider, view, source = notes_route_config(config)
+    assert (provider, source) == ("ollama", "notes")
+    assert (view.enhancement_ollama_endpoint, view.enhancement_ollama_model) == ("http://127.0.0.1:11500", "qwen3")
+    # Enhancement's saved Ollama endpoint and model are untouched.
+    assert (config.enhancement_ollama_endpoint, config.enhancement_ollama_model) == ("http://localhost:11434", "llama3.2")
+    target = notes_target(config)
+    assert (target.provider, target.endpoint, target.model) == ("ollama", "http://127.0.0.1:11500", "qwen3")
+    route = env.service.route()
+    assert (route.kind, route.usable, route.reason) == ("cloud", False, "notes_model_unavailable")
+    # Consent for Enhancement's Ollama endpoint does not cover the notes endpoint.
+    byok_consent.record_consent("ollama", "body", target=consent_target(config, provider="ollama"), legal_identity=LEGAL)
+    assert not env.service.route().usable
+    byok_consent.record_consent("ollama", "body", target=target, legal_identity=LEGAL)
+    route = env.service.route()
+    assert route.usable and route.target == target  # no key needed for Ollama
+    assert env.service.notes_profiles()["notes_model"]["endpoint"] == "http://127.0.0.1:11500"
+
+    # Without its own endpoint, notes use Enhancement's saved one.
+    config.meeting_notes_endpoint = ""
+    assert notes_target(config).endpoint == "http://localhost:11434"
+
+
+def test_custom_notes_model_shares_the_custom_key_slot(store, loop, data_dir):
+    from whisperstream import byok_consent
+    from whisperstream.meetings.notes_service import notes_route_config, notes_target
+
+    config = _real_config(
+        enhancement_custom_base_url="https://enh.example.com/v1", enhancement_custom_model="enh-model",
+        meeting_notes_mode="model", meeting_notes_provider="custom", meeting_notes_model="notes-model",
+    )
+    env = Env(store, loop, config)
+    target = notes_target(config)
+    assert (target.endpoint, target.model) == ("https://enh.example.com/v1", "notes-model")
+    byok_consent.record_consent("custom", "body", target=target, legal_identity=LEGAL)
+    assert env.service.route().reason == "notes_model_unavailable"  # no custom key yet
+    config.enhancement_custom_api_key = "custom-key"
+    assert env.service.route().usable
+    _, view, _ = notes_route_config(config)
+    assert view.active_api_key() == "custom-key" and view.enhancement_custom_model == "notes-model"
+    # Its own base URL is a different target needing its own consent.
+    config.meeting_notes_endpoint = "https://notes.example.com/v1"
+    assert notes_target(config).endpoint == "https://notes.example.com/v1"
+    assert env.service.route().reason == "notes_model_unavailable"
+    assert config.enhancement_custom_model == "enh-model"
+
+
+def test_notes_model_reports_the_meeting_notes_notice_for_start(store, loop, data_dir, legal):
+    from whisperstream import byok_consent
+    from whisperstream.consent_disclosure import meeting_notes_disclosure_lines
+
+    config = _notes_model_config(provider="", model="")
+    target = consent_target(config)
+    env = Env(store, loop, config)
+    # Unusable routes ask nothing at Start; draft time reports them.
+    assert env.service.notes_profiles()["notes_model"]["meeting_consent"] is None
+    byok_consent.record_consent("gemini", "body", target=target, legal_identity=LEGAL)
+    consent = env.service.notes_profiles()["notes_model"]["meeting_consent"]
+    assert consent == {"provider": "gemini", "model": "gemini-test", "endpoint": target.endpoint,
+                       "lines": meeting_notes_disclosure_lines(target)}
+    env.service.record_consent("gemini", "gemini-test")
+    assert env.service.notes_profiles()["notes_model"]["meeting_consent"] is None
+    # Local notes never ask.
+    assert Env(store, loop, _local_config()).service.notes_profiles()["notes_model"]["meeting_consent"] is None
+
+
+def test_meeting_notes_notice_v2_names_provider_terms_and_accepts_v1_records(data_dir):
+    from whisperstream import byok_consent
+    from whisperstream.consent_disclosure import MEETING_NOTES_DISCLOSURE_VERSION, meeting_notes_disclosure_lines
+
+    target = consent_target(_cloud_config())
+    lines = meeting_notes_disclosure_lines(target)
+    comfortable = lines.index("Make sure everyone in the meeting is comfortable with this.")
+    assert lines[comfortable + 1] == (
+        "The provider's own terms apply to meetings too, as the connection's privacy notice explains. "
+        "If those terms let the provider use what you send or have people review it, "
+        "don't send personal, sensitive or confidential meetings."
+    )
+    assert MEETING_NOTES_DISCLOSURE_VERSION == "meeting-notes-v2"
+    record = byok_consent.record_meeting_notes_consent(target, legal_identity=LEGAL)
+    assert record["disclosure_version"] == "meeting-notes-v2"
+    # A v1 record (accepted before the line was added) still admits drafting.
+    records = byok_consent.list_records()
+    records[-1]["disclosure_version"] = "meeting-notes-v1"
+    byok_consent._write_raw(records)
+    assert byok_consent.has_meeting_notes_consent(target)
+    records[-1]["disclosure_version"] = "meeting-notes-v0"
+    byok_consent._write_raw(records)
+    assert not byok_consent.has_meeting_notes_consent(target)
+
+
+def test_declining_at_start_skips_only_the_automatic_cloud_draft(store, loop, data_dir, legal):
+    from whisperstream import byok_consent
+
+    config = _notes_model_config(provider="", model="")
+    target = consent_target(config)
+    byok_consent.record_consent("gemini", "body", target=target, legal_identity=LEGAL)
+    byok_consent.record_meeting_notes_consent(target, legal_identity=LEGAL)
+    env = Env(store, loop, config)
+    declined = _ready_meeting(store)
+    env.service.decline_auto_cloud(declined)
+    assert store.get_meeting(declined)["auto_cloud_notes_declined"] is True
+    env.service.auto_draft(declined)
+    assert not env.service.is_drafting(declined) and env.cloud_calls == 0
+    # The stored mark survives a restart (a new service over the same store).
+    assert Env(store, loop, config).service._auto_cloud_declined(declined)
+    # Another meeting drafts automatically.
+    other = _ready_meeting(store)
+    env.service.auto_draft(other)
+    env.wait(other)
+    assert store.get_meeting(other)["sections"] and "auto_cloud_notes_declined" not in store.get_meeting(other)
+    # Draft notes on the declined meeting still runs through the consent check.
+    env.service.start(declined)
+    env.wait(declined)
+    assert store.get_meeting(declined)["sections"]
+
+
+def test_declining_at_start_leaves_local_automatic_drafts(store, loop, monkeypatch):
+    async def fake_complete(self, system, user, *, max_tokens, schema=None, hint=None):
+        return answer_for(system)
+
+    monkeypatch.setattr(nd.LocalLlamaTransport, "complete", fake_complete)
+    env = Env(store, loop, _local_config())
+    meeting_id = _ready_meeting(store)
+    env.service.decline_auto_cloud(meeting_id)
+    env.service.auto_draft(meeting_id)
+    env.wait(meeting_id)
+    assert env.local_acquired == 1

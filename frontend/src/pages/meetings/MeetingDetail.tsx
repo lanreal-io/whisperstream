@@ -60,15 +60,7 @@ import {
 } from "./meetingFormat";
 import { failureText } from "./MeetingsList";
 import { NoSpeechCard, NotesView, type NotesBannerContent, type NotesProblem } from "./NotesView";
-import {
-  choiceLabel,
-  notesModelChoice,
-  notesModelPatch,
-  suggestionDismissId,
-  useConnectNotesProvider,
-  useNotesModelChooser,
-  type NotesModelChoice,
-} from "./notesModel";
+import { currentChoiceView, notesMode, suggestionDismissId, useNotesModelFlow } from "./notesModel";
 import { BackLink } from "./ProcessingView";
 import { SpeakerCard, SpeakerFilterPill, SpeakerRow } from "./SpeakerRename";
 import { TranscriptTurns } from "./TranscriptTurns";
@@ -115,6 +107,8 @@ function notesProblemFor(error: string | undefined): NotesProblem {
     case "needs_customizable_model":
     case "enhancement_unavailable":
     case "notes_model_unavailable":
+    case "notes_off":
+    case "enhancement_cannot_draft":
     case "provider_quota":
     case "provider_model_unavailable":
     case "provider_key_rejected":
@@ -247,21 +241,28 @@ export function MeetingDetail({
     !!onCommitConfig &&
     !suggestionHidden &&
     !(config.dismissed_offer_ids ?? []).includes(suggestionDismissId(suggestion));
-  const applyNotesModel = async (choice: NotesModelChoice) => {
-    if (!onCommitConfig) return;
-    await onCommitConfig(notesModelPatch(choice));
-    setSuggestionHidden(true);
-    const label = suggestion && suggestion.model === choice.model ? suggestion.label : choiceLabel(notesModel, choice);
-    onToast({ message: `Notes model set to ${label}` });
-    void loadProfiles();
-  };
-  const { choose: chooseNotesModel, consentModal: notesModelConsent } = useNotesModelChooser(applyNotesModel);
-  const connectProvider = useConnectNotesProvider(applyNotesModel);
+  // Notes model changes from the suggestion, the Gemma banner and the Drafted
+  // by chip: only the notes fields change, with their consents (notesModel.tsx).
+  const notesFlow = useNotesModelFlow({
+    config,
+    info: notesModel,
+    commit: (patch) => onCommitConfig?.(patch),
+    onInfo: (res) => {
+      setProfiles(res.profiles);
+      setNotesModel(res.notes_model ?? null);
+    },
+    onApplied: () => {
+      setSuggestionHidden(true);
+      void loadProfiles();
+    },
+  });
   const acceptSuggestion = async () => {
     if (!suggestion) return;
     setSuggestionBusy(true);
     try {
-      await chooseNotesModel({ provider: suggestion.provider, model: suggestion.model });
+      if (await notesFlow.useTarget({ provider: suggestion.provider, model: suggestion.model })) {
+        onToast({ message: `Notes model set to ${suggestion.label}` });
+      }
     } catch (err) {
       console.error(`[Meetings] notes model change failed error_type=${errorType(err)}`);
       onToast({ message: "Couldn't change the notes model. Try again." });
@@ -274,23 +275,43 @@ export function MeetingDetail({
   // recommended notes model, connecting it in place when there is no key.
   const [gemmaWarningHidden, setGemmaWarningHidden] = useState(false);
   const recommended = notesModel && !notesModel.lockdown ? notesModel.recommended : null;
-  const recommendedConnected = !!recommended && !!notesModel?.providers.some((p) => p.id === recommended.provider);
   const showGemmaWarning =
     record.drafted_with?.provider === "local" && !record.notes_warning_dismissed && !gemmaWarningHidden;
   const applyRecommended = async () => {
     if (!recommended) return;
-    if (!recommendedConnected) {
-      connectProvider.open(recommended);
-      return;
-    }
     setSuggestionBusy(true);
     try {
-      await chooseNotesModel({ provider: recommended.provider, model: recommended.model });
+      // Without a key this opens Change notes model on it, key field ready.
+      if (await notesFlow.useTarget({ provider: recommended.provider, model: recommended.model })) {
+        onToast({ message: `Notes model set to ${recommended.label}` });
+      }
     } catch (err) {
       console.error(`[Meetings] notes model change failed error_type=${errorType(err)}`);
       onToast({ message: "Couldn't change the notes model. Try again." });
     } finally {
       setSuggestionBusy(false);
+    }
+  };
+  // The latest render's notes choice, for the toast after a change saves.
+  const currentChoiceViewRef = useRef("");
+  currentChoiceViewRef.current = currentChoiceView(config, notesModel).name;
+  const notesChanged = (ok: boolean) => {
+    if (ok) onToast({ message: `Notes model set to ${currentChoiceViewRef.current}` });
+  };
+  const selectNotesMode = async (mode: "model" | "enhancement" | "off") => {
+    try {
+      notesChanged(await notesFlow.select(mode));
+    } catch (err) {
+      console.error(`[Meetings] notes model change failed error_type=${errorType(err)}`);
+      onToast({ message: "Couldn't change the notes model. Try again." });
+    }
+  };
+  const changeNotesModel = async () => {
+    try {
+      notesChanged(await notesFlow.openDialog());
+    } catch (err) {
+      console.error(`[Meetings] notes model change failed error_type=${errorType(err)}`);
+      onToast({ message: "Couldn't change the notes model. Try again." });
     }
   };
   const dismissGemmaWarning = () => {
@@ -306,7 +327,11 @@ export function MeetingDetail({
         label:
           recommended &&
           !suggestionHidden &&
-          !(config.meeting_notes_provider === recommended.provider && config.meeting_notes_model === recommended.model)
+          !(
+            notesMode(config, notesModel) === "model" &&
+            config.meeting_notes_provider === recommended.provider &&
+            config.meeting_notes_model === recommended.model
+          )
             ? recommended.label
             : undefined,
         busy: suggestionBusy,
@@ -376,6 +401,8 @@ export function MeetingDetail({
         case "needs_customizable_model":
         case "enhancement_unavailable":
         case "notes_model_unavailable":
+        case "notes_off":
+        case "enhancement_cannot_draft":
         case "insufficient_memory":
         case "no_transcript":
           setProblem(outcome.kind);
@@ -585,9 +612,12 @@ export function MeetingDetail({
     const style = config.profiles?.find((p) => p.id === selectedProfileId)?.prompt;
     try {
       await navigator.clipboard.writeText(aiNotesPrompt(record, names, style));
-      onToast({ message: "Prompt copied. Paste it into any AI chat." });
+      // Your notes' editor opens with what to do next.
+      return true;
     } catch (err) {
       console.error(`[Meetings] copy prompt failed error_type=${errorType(err)}`);
+      onToast({ message: "Couldn't copy the prompt. Try again." });
+      return false;
     }
   };
   const copyTurn = async (index: number) => {
@@ -647,7 +677,7 @@ export function MeetingDetail({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <PrimaryButton onClick={() => void copyNotes()} disabled={!drafted} className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[12px]">
+            <PrimaryButton onClick={() => void copyNotes()} disabled={!drafted && !record.notes.trim()} className="inline-flex items-center gap-1.5 h-7 px-2.5 text-[12px]">
               <CopyGlyph size={13} />
               Copy notes
             </PrimaryButton>
@@ -713,18 +743,19 @@ export function MeetingDetail({
           notesModel={
             onCommitConfig
               ? {
+                  config,
                   info: notesModel,
-                  choice: notesModelChoice(config),
-                  onSelect: (choice) => void chooseNotesModel(choice),
-                  onConnectProvider: connectProvider.open,
+                  onSelect: (mode) => void selectNotesMode(mode),
+                  onChangeModel: () => void changeNotesModel(),
                 }
               : undefined
           }
+          draftingOff={notesMode(config, notesModel) === "off"}
           onOpenSettings={onOpenSettings}
           suggestion={notesBanner}
           onUseSuggestion={() => void (notesBanner?.kind === "gemma" ? applyRecommended() : acceptSuggestion())}
           onDismissSuggestion={notesBanner?.kind === "gemma" ? dismissGemmaWarning : dismissSuggestion}
-          onCopyPrompt={noSpeech || !record.turns.length ? undefined : () => void copyAiPrompt()}
+          onCopyPrompt={noSpeech || !record.turns.length ? undefined : copyAiPrompt}
         />
       ) : noSpeech ? (
         <NoSpeechCard onOpenSettings={onOpenSettings} />
@@ -878,8 +909,7 @@ export function MeetingDetail({
         />
       )}
 
-      {notesModelConsent}
-      {connectProvider.dialog}
+      {notesFlow.elements}
       {consent && (
         <NotesConsentDialog
           provider={providerLabel(consent.provider)}

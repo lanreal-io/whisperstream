@@ -55,17 +55,20 @@ interface PrivacyModalProps {
   ollamaEndpoint?: string;
   customBaseUrl?: string;
   model?: string;
+  /** "notes": the target is the meeting notes model (its saved endpoint). */
+  source?: "notes";
   onConfirm: (context: BYOKConsentContext) => void | Promise<void>;
   onCancel: () => void;
 }
 
 /** The backend owns both the rendered text and evidence identity. No local
  * fallback may enable consent when that context cannot be loaded. */
-export function PrivacyModal({ provider, ollamaEndpoint, customBaseUrl, model, onConfirm, onCancel }: PrivacyModalProps) {
+export function PrivacyModal({ provider, ollamaEndpoint, customBaseUrl, model, source, onConfirm, onCancel }: PrivacyModalProps) {
   const request = useMemo(() => ({ provider, model,
     ...(provider === "custom" ? { endpoint: customBaseUrl } : {}),
     ...(provider === "ollama" ? { endpoint: ollamaEndpoint } : {}),
-  }), [provider, model, customBaseUrl, ollamaEndpoint]);
+    ...(source ? { source } : {}),
+  }), [provider, model, customBaseUrl, ollamaEndpoint, source]);
   const requestKey = JSON.stringify(request);
   const [loaded, setLoaded] = useState<{ key: string; context: BYOKConsentContext } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

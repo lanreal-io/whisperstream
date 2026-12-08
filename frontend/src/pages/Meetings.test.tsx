@@ -21,6 +21,7 @@ vi.mock("../lib/api/meetings", async (loadOriginal) => {
     renameSpeaker: vi.fn(),
     speakerSuggestions: vi.fn(),
     getNotesProfiles: vi.fn(),
+    recordNotesConsent: vi.fn(),
     deleteMeeting: vi.fn(),
   };
 });
@@ -172,6 +173,8 @@ describe("Meetings list", () => {
     renderMeetings(IDLE);
     expect(await screen.findByText("Set up meetings")).toBeTruthy();
     expect(screen.queryByText("No meetings yet")).toBeNull();
+    // Done or Skip is the only way forward; Start meeting would read as Done.
+    expect(screen.queryByRole("button", { name: /Start meeting/ })).toBeNull();
   });
 
   it("searches titles and notes through the API", async () => {
@@ -244,8 +247,67 @@ describe("Start meeting dialog", () => {
     expect(within(dialog).getByText("Jabra Evolve2 65")).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText("Meeting name"), { target: { value: "Pricing review" } });
     fireEvent.click(within(dialog).getByRole("button", { name: /Start recording/ }));
-    await waitFor(() => expect(mocked.startMeeting).toHaveBeenCalledWith("Pricing review"));
+    await waitFor(() => expect(mocked.startMeeting).toHaveBeenCalledWith("Pricing review", {}));
     expect(onConfigChange).toHaveBeenCalledWith({ meeting_consent_shown: true });
+  });
+
+  describe("meeting-notes notice at Start", () => {
+    const LINES = ["Meeting notes privacy", "Google Gemini", "Model: gemini-4-hydrogen", "Drafting notes sends the full transcript to Google Gemini, including what other people said."];
+
+    async function openNotice() {
+      mocked.startMeeting.mockResolvedValue({ ...RECORDING });
+      mocked.getMeeting.mockResolvedValue(liveRecord());
+      mocked.recordNotesConsent.mockResolvedValue(undefined);
+      mocked.getNotesProfiles.mockResolvedValue({
+        profiles: [{ id: "meeting", name: "Meeting notes", kind: "cloud", provider: "gemini", model: "gemini-4-hydrogen", usable: true }],
+        default_id: "meeting",
+        notes_model: {
+          provider: "gemini",
+          model: "gemini-4-hydrogen",
+          enhancement: { kind: "cloud", provider: "gemini", model: "gemini-3.5-flash-lite" },
+          local_ready: true,
+          lockdown: false,
+          providers: [],
+          suggestion: null,
+          meeting_consent: { provider: "gemini", model: "gemini-4-hydrogen", lines: LINES },
+        },
+      });
+      renderMeetings(IDLE, { config: { ...CONFIG, meeting_consent_shown: true } as AppConfig });
+      await screen.findByText("Onboarding flow review");
+      fireEvent.click(screen.getByRole("button", { name: /Start meeting/ }));
+      const start = await screen.findByRole("dialog", { name: "Start a meeting" });
+      fireEvent.click(within(start).getByRole("button", { name: /Start recording/ }));
+      return screen.findByRole("dialog", { name: "Let Gemini draft this meeting's notes?" });
+    }
+
+    it("asks before a meeting whose automatic notes would go to a cloud model without consent", async () => {
+      const notice = await openNotice();
+      expect(within(notice).getByText("Drafting notes sends the full transcript to Google Gemini, including what other people said.")).toBeTruthy();
+      expect(mocked.startMeeting).not.toHaveBeenCalled();
+    });
+
+    it("records consent then starts on Allow and start", async () => {
+      const notice = await openNotice();
+      fireEvent.click(within(notice).getByRole("button", { name: "Allow and start" }));
+      await waitFor(() => expect(mocked.startMeeting).toHaveBeenCalledWith("", {}));
+      expect(mocked.recordNotesConsent).toHaveBeenCalledWith("gemini", "gemini-4-hydrogen");
+    });
+
+    it("starts without automatic cloud notes and records nothing on Start without it", async () => {
+      const notice = await openNotice();
+      fireEvent.click(within(notice).getByRole("button", { name: "Start without it" }));
+      await waitFor(() => expect(mocked.startMeeting).toHaveBeenCalledWith("", { autoCloudNotes: false }));
+      expect(mocked.recordNotesConsent).not.toHaveBeenCalled();
+    });
+
+    it("goes back to the Start dialog on Escape", async () => {
+      await openNotice();
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Let Gemini draft this meeting's notes?" })).toBeNull());
+      expect(screen.getByRole("dialog", { name: "Start a meeting" })).toBeTruthy();
+      expect(mocked.startMeeting).not.toHaveBeenCalled();
+      expect(mocked.recordNotesConsent).not.toHaveBeenCalled();
+    });
   });
 
   it("hides the consent reminder after the first meeting", async () => {
