@@ -415,7 +415,16 @@ describe("Notes model menu and connect in place", () => {
     const dialog = await screen.findByRole("dialog", { name: "Connect Gemini for meeting notes" });
     expect(dialog).toHaveTextContent("Notes will use Gemini 4 Hydrogen. Dictation keeps its own model.");
     expect(dialog).toHaveTextContent("On Google's free tier");
-    expect(screen.getByRole("link", { name: "Get a free key from Google AI Studio" })).toBeTruthy();
+    expect(dialog).toHaveTextContent("Make sure everyone in the meeting is comfortable with this.");
+    expect(dialog).toHaveTextContent("Don't send personal, sensitive or confidential meetings with a free key.");
+    expect(dialog).toHaveTextContent("a project with billing turned on");
+    expect(dialog).toHaveTextContent("adults 18 and over");
+    expect(dialog).toHaveTextContent("This also lets Enhancement use Gemini 4 Hydrogen if you pick it for dictation later.");
+    // Terms come first: no key field until they are accepted.
+    expect(screen.queryByLabelText("Gemini API key")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Accept and continue" }));
+    expect(dialog).not.toHaveTextContent("On Google's free tier");
+    expect(screen.getByRole("link", { name: "Get a key from Google AI Studio" })).toBeTruthy();
     const connect = screen.getByRole("button", { name: "Connect and use for notes" }) as HTMLButtonElement;
     expect(connect.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Gemini API key"), { target: { value: "bad" } });
