@@ -70,6 +70,12 @@ OUT_STAGED = ROOT / "src-tauri" / "resources" / "THIRD_PARTY_LICENSES.txt"
 OUT_REPORT = ROOT / "docs" / "dependency-licenses.md"
 
 PYTHON_LICENSE_TARGETS = ("3.12", "3.14")
+# Pinned so a full regeneration reproduces the committed bundles. pip-licenses
+# 6.x changed its license-field and license-file output; bump this only in a PR
+# that regenerates and reviews all three outputs.
+PIP_LICENSES_VERSION = "5.5.5"
+# license-checker is unmaintained, but pin it so npx never resolves a new major.
+LICENSE_CHECKER_VERSION = "25.0.1"
 PARAKEET_CARD_URL = "https://huggingface.co/api/models/nvidia/parakeet-tdt-0.6b-v3"
 PARAKEET_ATTRIBUTION = "nvidia/parakeet-tdt-0.6b-v3 (HuggingFace)"
 CCBY_URL = "https://creativecommons.org/licenses/by/4.0/legalcode.txt"
@@ -311,7 +317,7 @@ def _section1_python(txt: TxtBuilder, rows: Rows, work: Path) -> tuple[str, str]
             [
                 "uv", "run", "--locked", "--isolated",
                 "--python", python_target,
-                "--no-dev", "--with", "pip-licenses", "pip-licenses",
+                "--no-dev", "--with", f"pip-licenses=={PIP_LICENSES_VERSION}", "pip-licenses",
                 "--format=json",
                 "--with-urls",
                 "--with-license-file",
@@ -706,7 +712,7 @@ def _section3_npm(txt: TxtBuilder, rows: Rows) -> None:
     info("Running license-checker (production only) in frontend/...")
     lc = _run_capture(
         [
-            "npx", "--yes", "license-checker",
+            "npx", "--yes", f"license-checker@{LICENSE_CHECKER_VERSION}",
             "--production",
             "--json",
             "--excludePrivatePackages",
