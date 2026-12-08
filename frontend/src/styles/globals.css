@@ -103,6 +103,7 @@
    --nav-active-border   | Selected sidebar tab edge              | n/a                                                 | rgba(255,255,255,0.80)                              | rgba(127,178,222,0.28)
    --nav-active-glow     | Selected sidebar tab bloom             | n/a                                                 | 0 0 24px rgba(127,178,222,0.40)                     | none
    --rim-scale           | Multiplier on caught-light top edges   | n/a                                                 | 1                                                   | 0.08
+   --mark-chatgpt        | OpenAI ChatGPT mark (brand: black/white only) | #000000                                     | #000000                                             | #FFFFFF
    --backdrop-strong     | Dialog backdrop, 40px-blur (family A/B)| rgba(242,247,249,0.75)                              | rgba(242,247,249,0.75)                              | rgba(8,13,20,0.78)
    --backdrop-soft       | Dialog backdrop, 8px-blur (family C)   | rgba(242,247,249,0.70)                              | rgba(242,247,249,0.70)                              | rgba(8,13,20,0.72)
    --halo-gold           | Dialog-icon halo center (caution)      | color-mix(gold 10%)                                 | color-mix(gold 10%)                                 | color-mix(gold 20%)
@@ -282,6 +283,7 @@
   --nav-active-glow: 0 0 24px rgba(127, 178, 222, 0.4);
   /* Multiplier on every caught-light top edge (`inset 0 1px 0`). */
   --rim-scale: 1;
+  --mark-chatgpt: #000000; /* OpenAI allows the mark only in black or white */
 
   /* Dialog backdrops (frosted-canvas scrim; blur handled at the callsite).
      -strong = 40px-blur family A/B, -soft = 8px-blur family C. Kept distinct. */
@@ -405,6 +407,7 @@
   --nav-active-glow: 0 0 24px rgba(127, 178, 222, 0.4);
   /* Multiplier on every caught-light top edge (`inset 0 1px 0`). */
   --rim-scale: 1;
+  --mark-chatgpt: #000000; /* OpenAI allows the mark only in black or white */
 
   --backdrop-strong: rgba(242, 247, 249, 0.75);
   --backdrop-soft: rgba(242, 247, 249, 0.7);
@@ -523,6 +526,7 @@
   /* Light's caught-light rims (0.6-1 white) become 5-8% here; at full strength
      they read as bright rings around every pill. */
   --rim-scale: 0.08;
+  --mark-chatgpt: #FFFFFF; /* OpenAI allows the mark only in black or white */
 
   /* Near-solid glacial-night backdrop (light frosted scrim -> dark), following
      PR #241's overlay recipe. -strong (40px blur) reads a touch more opaque than

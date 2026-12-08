@@ -2,11 +2,21 @@
    Copy is locked in (Owner revision). The
    ID is persisted in config.dismissed_offer_ids alongside spotlight offers. */
 
+import type { AppConfig } from "./api/config";
+import {
+  COHERE2_FROM_PARAKEET_OFFER_ID,
+  COHERE2_FROM_T1_OFFER_ID,
+  OFFERS,
+  offerForPlatform,
+  pickOffer,
+  type SpotlightOffer,
+} from "./spotlightOffers";
+
 export const WHATS_NEW_ID = "whats-new-2-0";
 
 export const WHATS_NEW_LABEL = "What's new in Whisperstream 2.0";
 
-export type WhatsNewHero = "cohere" | "boost" | "stream1" | "meetings";
+export type WhatsNewHero = "cohere" | "boost" | "stream1" | "meetings" | "chatgpt";
 
 export interface WhatsNewStep {
   /** Feature name for the polite step announcement. */
@@ -17,6 +27,10 @@ export interface WhatsNewStep {
   body: string;
   /** Platform wording for the body; falls back to `body`. */
   bodyFor?: (platform: "mac" | "windows" | undefined) => string;
+  /** Paragraphs with an optional emphasized lead, shown instead of `body`
+   *  (the Cohere step reuses its spotlight offer's paragraphs). */
+  paragraphs?: readonly { lead?: string; text: string }[];
+  paragraphsFor?: (platform: "mac" | "windows" | undefined) => readonly { lead?: string; text: string }[] | undefined;
   /** The single bullet hint line under the body. Optional for later tours. */
   hint?: string;
   hero: WhatsNewHero;
@@ -156,4 +170,109 @@ export function stream1TourHoldsSpotlight(
 ): boolean {
   if (dismissedOfferIds.includes(STREAM_1_TOUR_ID)) return false;
   return stream1Available !== false;
+}
+
+/* ---------------------------------------------------------------------------
+   What's new in 2.2: ChatGPT sign-in, then the Cohere Transcribe 2 offer as
+   the final step. Same shell. The ChatGPT step goes to everyone except under
+   Lockdown (it is a cloud feature). The Cohere step is the existing spotlight
+   offer for this user, unchanged, so only users that offer targets see it;
+   resolving the tour also resolves that offer. No steps means no tour.
+--------------------------------------------------------------------------- */
+
+export const WHATS_NEW_2_2_ID = "whats-new-2-2";
+
+export const WHATS_NEW_2_2_LABEL = "What's new in Whisperstream 2.2";
+
+const COHERE2_OFFER_IDS: readonly string[] = [COHERE2_FROM_T1_OFFER_ID, COHERE2_FROM_PARAKEET_OFFER_ID];
+
+export const CHATGPT_STEP: WhatsNewStep = {
+  feature: "Sign in with ChatGPT",
+  eyebrow: "New in Enhancement",
+  headline: "Sign in with ChatGPT",
+  body: "You can now use your ChatGPT plan to clean up dictation and draft meeting notes. No API key needed. It's especially useful if this PC isn't powerful enough to run a local cleanup model.",
+  paragraphsFor: (platform) => [
+    { text: "You can now use your ChatGPT plan to clean up dictation and draft meeting notes. No API key needed." },
+    {
+      text: `It's especially useful if this ${platform === "mac" ? "Mac" : "PC"} isn't powerful enough to run a local cleanup model.`,
+    },
+  ],
+  hint: "Open Enhancement, choose OpenAI, then select Continue with ChatGPT.",
+  hero: "chatgpt",
+};
+
+export interface WhatsNew22Input {
+  config: AppConfig;
+  lockdown: boolean;
+  platform?: "mac" | "windows";
+}
+
+export interface WhatsNew22Tour {
+  steps: WhatsNewStep[];
+  /** The Cohere offer shown as the final step, platform wording resolved. */
+  cohereOffer: SpotlightOffer | null;
+}
+
+/** The Cohere 2 offer this user would get as a spotlight, if any. Reuses the
+ *  offer registry's own targeting, Lockdown opt-in and dismissal check. */
+function cohereOfferFor({ config, lockdown, platform }: WhatsNew22Input): SpotlightOffer | null {
+  const offer = pickOffer(
+    OFFERS.filter((o) => COHERE2_OFFER_IDS.includes(o.id)),
+    { config, hardware: { capable: true }, lockdown, platform },
+    config.dismissed_offer_ids ?? [],
+  );
+  return offer ? offerForPlatform(offer, platform) : null;
+}
+
+export function whatsNew22Tour(input: WhatsNew22Input): WhatsNew22Tour {
+  const steps: WhatsNewStep[] = [];
+  if (!input.lockdown) steps.push(CHATGPT_STEP);
+  const cohereOffer = cohereOfferFor(input);
+  if (cohereOffer) {
+    steps.push({
+      feature: "Cohere Transcribe 2",
+      eyebrow: cohereOffer.eyebrow,
+      headline: cohereOffer.headline,
+      body: cohereOffer.body,
+      paragraphs: cohereOffer.paragraphs,
+      hero: "cohere",
+    });
+  }
+  return { steps, cohereOffer };
+}
+
+export interface WhatsNew22GateInput {
+  overlaysClear: boolean;
+  dismissedOfferIds: readonly string[];
+  /** The 2.0 or Stream-1 tour appeared in this app session. The 2.2 tour's
+   *  own appearance must not count, or it would close itself as it opens. */
+  earlierTourShownThisSession: boolean;
+  /** The backend lists Stream-1 as available. Undefined while unknown. */
+  stream1Available: boolean | undefined;
+  /** The tour would have at least one step. */
+  hasSteps: boolean;
+}
+
+/** The 2.2 tour follows the earlier tours: the 2.0 tour resolved, the
+ *  Stream-1 tour no longer due, and neither shown this launch. */
+export function whatsNew22TourGate({
+  overlaysClear,
+  dismissedOfferIds,
+  earlierTourShownThisSession,
+  stream1Available,
+  hasSteps,
+}: WhatsNew22GateInput): boolean {
+  return (
+    overlaysClear &&
+    hasSteps &&
+    dismissedOfferIds.includes(WHATS_NEW_ID) &&
+    !stream1TourHoldsSpotlight(dismissedOfferIds, stream1Available) &&
+    !dismissedOfferIds.includes(WHATS_NEW_2_2_ID) &&
+    !earlierTourShownThisSession
+  );
+}
+
+/** Spotlight offers wait while the 2.2 tour is still due. */
+export function whatsNew22HoldsSpotlight(dismissedOfferIds: readonly string[], hasSteps: boolean): boolean {
+  return hasSteps && !dismissedOfferIds.includes(WHATS_NEW_2_2_ID);
 }

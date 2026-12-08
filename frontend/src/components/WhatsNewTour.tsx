@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { WHATS_NEW_LABEL, WHATS_NEW_STEPS } from "../lib/whatsNew";
 import type { WhatsNewHero, WhatsNewStep } from "../lib/whatsNew";
+import { ChatGptHero } from "./spotlight/heroes/ChatGptHero";
 import { CohereTranscribeHero } from "./spotlight/heroes/CohereTranscribeHero";
 import { DictionaryBoostHero } from "./spotlight/heroes/DictionaryBoostHero";
 import { MeetingNotesHero } from "./spotlight/heroes/MeetingNotesHero";
@@ -23,7 +24,9 @@ import { Stream1Hero } from "./spotlight/heroes/Stream1Hero";
    and final step: a primary action, an optional secondary pill and an
    optional inline text link after the body, with no Back. Escape and the
    backdrop stay inert as in 2.0. With no overrides the 2.0 tour renders
-   exactly as before.
+   exactly as before. The 2.2 tour's final step can carry a whole spotlight
+   offer: lead-in paragraphs, a "Maybe later" text action on the left and two
+   choices, in the 500px card FeatureSpotlight uses for two choices.
 --------------------------------------------------------------------------- */
 
 const dialogShellStyle = {
@@ -56,6 +59,7 @@ const HEROES: Record<WhatsNewHero, () => ReactNode> = {
   boost: () => <DictionaryBoostHero />,
   stream1: () => <Stream1Hero />,
   meetings: () => <MeetingNotesHero />,
+  chatgpt: () => <ChatGptHero />,
 };
 
 /** Breathing frost bloom behind the hero (FeatureSpotlight's). Static under reduced motion. */
@@ -118,6 +122,8 @@ export interface WhatsNewTourFinalActions {
   secondary?: { label: string; onClick: () => void };
   /** Optional inline text link at the end of the final step's body. */
   bodyLink?: { label: string; ariaLabel?: string; onClick: () => void };
+  /** Optional quiet text action on the far left (e.g. "Maybe later"). */
+  dismiss?: { label: string; onClick: () => void };
 }
 
 export interface WhatsNewTourProps {
@@ -135,6 +141,9 @@ export interface WhatsNewTourProps {
   finalActions?: WhatsNewTourFinalActions;
   /** 1-based starting step, for QA states. Clamped to the step range. */
   initialStep?: number;
+  /** The 500px two-choice card width, kept for every step so the card does
+   *  not jump when the final step's three actions appear. */
+  wide?: boolean;
 }
 
 export function WhatsNewTour({
@@ -144,6 +153,7 @@ export function WhatsNewTour({
   steps = WHATS_NEW_STEPS,
   platform,
   finalActions,
+  wide = false,
 }: WhatsNewTourProps) {
   const total = steps.length;
   const [index, setIndex] = useState(() => Math.min(Math.max(Math.round(initialStep) - 1, 0), total - 1));
@@ -156,6 +166,7 @@ export function WhatsNewTour({
   const reduce = useReducedMotion() ?? false;
   const step = steps[index];
   const body = step.bodyFor ? step.bodyFor(platform) : step.body;
+  const paragraphs = step.paragraphsFor ? step.paragraphsFor(platform) : step.paragraphs;
   const last = index === total - 1;
 
   const go = (delta: 1 | -1) => {
@@ -220,6 +231,24 @@ export function WhatsNewTour({
     return () => observer.disconnect();
   }, []);
 
+  // Inline text link at the end of the final step's body (after the last
+  // paragraph when the step has paragraphs).
+  const link = last ? finalActions?.bodyLink : undefined;
+  const bodyLink = link ? (
+    <>
+      {" "}
+      <button
+        type="button"
+        onClick={link.onClick}
+        aria-label={link.ariaLabel}
+        className="cursor-pointer whitespace-nowrap underline underline-offset-2 transition-colors"
+        style={{ color: "var(--color-frost-deep)" }}
+      >
+        {link.label}
+      </button>
+    </>
+  ) : null;
+
   const slide = reduce
     ? {
         initial: { opacity: 0 },
@@ -249,7 +278,7 @@ export function WhatsNewTour({
         initial={reduce ? { opacity: 0 } : { scale: 0.92, opacity: 0, y: 12 }}
         animate={reduce ? { opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 400, damping: 30, delay: 0.08 }}
-        className="relative w-[460px] max-w-[calc(100vw-40px)] overflow-hidden rounded-[var(--radius-card)]"
+        className={`relative ${wide ? "w-[500px]" : "w-[460px]"} max-w-[calc(100vw-40px)] overflow-hidden rounded-[var(--radius-card)]`}
         style={dialogShellStyle}
         role="dialog"
         aria-modal="true"
@@ -311,23 +340,28 @@ export function WhatsNewTour({
                   >
                     {step.headline}
                   </h2>
-                  <p id="whats-new-body" className="m-0 max-w-[40ch] text-[13.5px] leading-relaxed text-steel">
-                    {body}
-                    {last && finalActions?.bodyLink && (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          onClick={finalActions.bodyLink.onClick}
-                          aria-label={finalActions.bodyLink.ariaLabel}
-                          className="cursor-pointer whitespace-nowrap underline underline-offset-2 transition-colors"
-                          style={{ color: "var(--color-frost-deep)" }}
-                        >
-                          {finalActions.bodyLink.label}
-                        </button>
-                      </>
-                    )}
-                  </p>
+                  {paragraphs ? (
+                    <div id="whats-new-body">
+                      {paragraphs.map((paragraph, i) => {
+                        const lastParagraph = i === paragraphs.length - 1;
+                        return (
+                          <p
+                            key={i}
+                            className={`${lastParagraph ? "m-0" : "mb-2.5 mt-0"} max-w-[52ch] text-[13.5px] leading-relaxed text-steel`}
+                          >
+                            {paragraph.lead && <span className="font-medium text-slate">{paragraph.lead} </span>}
+                            {paragraph.text}
+                            {lastParagraph && bodyLink}
+                          </p>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p id="whats-new-body" className="m-0 max-w-[40ch] text-[13.5px] leading-relaxed text-steel">
+                      {body}
+                      {bodyLink}
+                    </p>
+                  )}
                   {step.hint && (
                     <p className="mb-0 mt-2.5 flex items-center gap-[7px] text-[12.5px] text-slate">
                       <span aria-hidden="true" className="h-[5px] w-[5px] flex-none rounded-full bg-frost-deep" />
@@ -341,6 +375,15 @@ export function WhatsNewTour({
 
           {/* primary pill LAST in DOM -> right side; row right-aligned (app convention) */}
           <div className="mt-[22px] flex items-center justify-end gap-2.5">
+            {last && finalActions?.dismiss && (
+              <button
+                type="button"
+                onClick={finalActions.dismiss.onClick}
+                className="mr-auto cursor-pointer rounded-lg px-1 py-2 text-[13px] font-medium text-steel transition-colors duration-200 hover:text-slate"
+              >
+                {finalActions.dismiss.label}
+              </button>
+            )}
             {index > 0 && !(last && finalActions) && (
               <button
                 type="button"
