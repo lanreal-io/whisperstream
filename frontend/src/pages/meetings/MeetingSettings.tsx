@@ -361,7 +361,7 @@ export function MeetingSettings({
         </SettingsGroup>
 
         <SettingsGroup title="Shortcut" id="meeting-settings-shortcut">
-          <Section inline last index={8} title="Start or end a meeting" description="Optional. The same shortcut as in Controls.">
+          <Section inline last index={8} title="Start meeting" description="Start or end a meeting">
             <ShortcutCapture
               value={config.meeting_shortcut ?? ""}
               onChange={(keys) => onConfigChange({ meeting_shortcut: keys })}

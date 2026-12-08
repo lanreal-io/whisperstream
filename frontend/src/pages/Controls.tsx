@@ -157,7 +157,7 @@ export function Controls({
         </div>
       )}
 
-      {/* Start or end a meeting: the same `meeting_shortcut` as Meeting
+      {/* Start meeting: the same `meeting_shortcut` as Meeting
           settings' Shortcut row. Optional and unset by default. */}
       {meetingsAvailable && (
         <>
@@ -166,8 +166,8 @@ export function Controls({
             inline
             last
             index={6}
-            title="Start or End a Meeting"
-            description="Optional. Starts a meeting with your Meeting settings, or ends the one that's recording. Also in Meeting settings."
+            title="Start meeting"
+            description="Start or end a meeting"
           >
             <ShortcutCapture
               value={config.meeting_shortcut ?? ""}
