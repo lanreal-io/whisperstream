@@ -19,6 +19,9 @@ class BYOKConsentContextBody(BaseModel):
     # compares with the target notes drafting uses. The record is the same
     # connection consent either way.
     source: Literal["enhancement", "notes"] = "enhancement"
+    # OpenAI only: the connection method the notice is for. Omitted means the
+    # saved method. A plan connection has its own notice and consent.
+    auth: Literal["api_key", "chatgpt"] | None = None
 
 
 class BYOKConsentBody(BYOKConsentContextBody):
@@ -69,6 +72,8 @@ def register_consent_mutation_routes(
                 endpoint = saved.meeting_notes_endpoint
         if endpoint is not None and field:
             setattr(cfg, field, endpoint)
+        if provider == "openai" and body.auth is not None:
+            cfg.enhancement_openai_auth = body.auth
         target = consent_target(cfg, provider=provider)
         context = consent_context(target)
         if body.source == "notes":

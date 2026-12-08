@@ -2,7 +2,8 @@ import { useState, type CSSProperties } from "react";
 import type { AppConfig } from "../../lib/api/config";
 import type { NotesModelInfo } from "../../lib/api/meetings";
 import { errorType } from "../../lib/logCapture";
-import { ConnectionControls, MODEL_FIELD_FOR_PROVIDER, useConnectionControls } from "../enhancement/ConnectionControls";
+import { ConnectionControls, MODEL_FIELD_FOR_PROVIDER, openAiAuthOf, useConnectionControls } from "../enhancement/ConnectionControls";
+import { useChatGptSession } from "../enhancement/useChatGptSession";
 import { getStoredKeyForProvider, PROVIDER_KEY_FIELD, type ProviderValue } from "../enhancement/providerMetadata";
 import { Frame } from "./MeetingDialogs";
 import type { NotesTarget } from "./notesModel";
@@ -60,6 +61,9 @@ export function NotesModelDialog({
   const merge = (patch: Partial<AppConfig>) => setDraft((d) => ({ ...d, ...patch }));
   const connection = useConnectionControls({ config: draft, onConfigChange: merge });
   const provider = connection.currentProvider;
+  // The app's one ChatGPT sign-in; notes share it with Enhancement.
+  const chatgpt = useChatGptSession();
+  const usesPlan = provider === "openai" && openAiAuthOf(draft) === "chatgpt";
 
   const target = (): NotesTarget => {
     if (provider === "local") return { provider: "local", model: "" };
@@ -77,7 +81,8 @@ export function NotesModelDialog({
     provider === "local" ||
     (provider === "ollama" && !!next.model && !!next.endpoint) ||
     (provider === "custom" && !!next.model && !!next.endpoint) ||
-    (!!PROVIDER_KEY_FIELD[provider] && !!typedKey && !!next.model);
+    (usesPlan && chatgpt.status.state === "signed_in" && !!next.model) ||
+    (!usesPlan && !!PROVIDER_KEY_FIELD[provider] && !!typedKey && !!next.model);
 
   const save = async () => {
     if (!ready || saving) return;
@@ -91,7 +96,11 @@ export function NotesModelDialog({
       }
       const extra: Partial<AppConfig> = {};
       const keyField = PROVIDER_KEY_FIELD[provider];
-      const keyChanged = !!keyField && !!typedKey && typedKey !== getStoredKeyForProvider(config, provider);
+      const keyChanged = !usesPlan && !!keyField && !!typedKey && typedKey !== getStoredKeyForProvider(config, provider);
+      // The OpenAI auth choice is shared with Enhancement, like its key slot.
+      if (provider === "openai" && openAiAuthOf(draft) !== openAiAuthOf(config)) {
+        extra.enhancement_openai_auth = openAiAuthOf(draft);
+      }
       if (keyField && keyChanged) (extra as Record<string, unknown>)[keyField] = typedKey;
       if (provider === "anthropic") {
         const workspace = connection.workspace.draft;
@@ -140,6 +149,7 @@ export function NotesModelDialog({
           onConfigChange={merge}
           mode="notes"
           connection={connection}
+          chatgpt={chatgpt}
           onProviderPicked={(picked: ProviderValue) => {
             const patch: Partial<AppConfig> = { enhancement_provider: picked };
             if (picked === "gemini" && info?.recommended?.provider === "gemini") {

@@ -73,6 +73,8 @@ def validate_manifest(
         validated: list[dict[str, Any]] = []
         if sum(isinstance(row, dict) and row.get("notes_recommended") is True for row in rows) > 1:
             raise ManifestValidationError("each provider catalog has at most one notes recommendation")
+        if sum(isinstance(row, dict) and row.get("plan_recommended") is True for row in rows) > 1:
+            raise ManifestValidationError("each provider catalog has at most one plan recommendation")
         for row in rows:
             validated_row = _validate_row(row)
             model_key = validated_row["id"].casefold()
@@ -89,7 +91,7 @@ def validate_manifest(
 
 
 def _validate_row(row: Any) -> dict[str, Any]:
-    allowed = {"id", "label", "recommended", "notes_recommended", "minimum_app_version"}
+    allowed = {"id", "label", "recommended", "notes_recommended", "plan_recommended", "minimum_app_version"}
     if not isinstance(row, dict) or not {"id", "label"} <= set(row) or not set(row) <= allowed:
         raise ManifestValidationError("model row keys are invalid")
     model_id = row["id"]
@@ -106,6 +108,9 @@ def _validate_row(row: Any) -> dict[str, Any]:
     notes_recommended = row.get("notes_recommended", False)
     if not isinstance(notes_recommended, bool):
         raise ManifestValidationError("notes_recommended must be boolean")
+    plan_recommended = row.get("plan_recommended", False)
+    if not isinstance(plan_recommended, bool):
+        raise ManifestValidationError("plan_recommended must be boolean")
     minimum = row.get("minimum_app_version")
     if minimum is not None:
         _parse_version(minimum, field="minimum version")
@@ -115,6 +120,8 @@ def _validate_row(row: Any) -> dict[str, Any]:
         cleaned["recommended"] = True
     if notes_recommended:
         cleaned["notes_recommended"] = True
+    if plan_recommended:
+        cleaned["plan_recommended"] = True
     if minimum is not None:
         cleaned["minimum_app_version"] = minimum
     return cleaned

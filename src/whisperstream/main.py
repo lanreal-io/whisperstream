@@ -726,6 +726,20 @@ class WhisperstreamApp:
             llama_server_provider=lambda: self.llama_server,
             local_runtime_provider=self._resolve_local_llm_runtime,
             simulated_tps_provider=lambda: self._simulated_tps_provider(),
+            chatgpt_session_provider=lambda: getattr(self, "openai_session", None),
+        )
+
+        # Sign in with ChatGPT session for the OpenAI provider. The server
+        # replaces the listener with its WebSocket broadcast once it wraps
+        # this app; the indirection keeps the manager independent of it.
+        from .openai_chatgpt_session import ChatGptSessionManager
+        from .openai_chatgpt_store import ChatGptSessionStore
+        self._openai_session_listener: Callable[[dict], None] = lambda _status: None
+        self.openai_session = ChatGptSessionManager(
+            ChatGptSessionStore(
+                get_app_dir(), secret_store=self.config_manager.protected_secret_store,
+            ),
+            on_change=lambda status: self._openai_session_listener(status),
         )
 
         self.license_manager = LicenseManager(logger=self.logger)
@@ -2506,6 +2520,9 @@ class WhisperstreamApp:
         with cleanup_lock:
             if getattr(self, "_cleanup_complete", False):
                 return
+            openai_session = getattr(self, "openai_session", None)
+            if openai_session is not None:
+                openai_session.close()
             recording_lock = getattr(self, "_lock", None)
             if recording_lock is None:
                 recording_lock = threading.Lock()
@@ -5720,6 +5737,7 @@ class WhisperstreamApp:
             llama_server_provider=lambda: self.llama_server,
             local_runtime_provider=self._resolve_local_llm_runtime,
             simulated_tps_provider=lambda: self._simulated_tps_provider(),
+            chatgpt_session_provider=lambda: getattr(self, "openai_session", None),
         )
 
         # Reconcile ordinary production residency with the effective config.

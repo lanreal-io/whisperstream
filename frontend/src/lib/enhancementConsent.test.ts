@@ -28,7 +28,9 @@ describe("recipient consent API", () => {
     catch (error) { expect(enhancementErrorMessage(error)).toBe("Connection settings changed. Review the updated privacy notice."); }
   });
   it("binds named providers to their configured model", () => {
-    expect(consentRequest({ enhancement_provider: "openai", enhancement_openai_model: "selected-model" } as AppConfig)).toEqual({ provider: "openai", model: "selected-model" });
+    expect(consentRequest({ enhancement_provider: "openai", enhancement_openai_model: "selected-model" } as AppConfig)).toEqual({ provider: "openai", model: "selected-model", auth: "api_key" });
+    expect(consentRequest({ enhancement_provider: "openai", enhancement_openai_model: "selected-model", enhancement_openai_auth: "chatgpt" } as AppConfig))
+      .toEqual({ provider: "openai", model: "selected-model", auth: "chatgpt" });
   });
   it("keys named-provider permission by recipient only, Ollama and Custom by model too", () => {
     expect(permissionRequest({ provider: "openai", model: "a" })).toEqual({ provider: "openai" });

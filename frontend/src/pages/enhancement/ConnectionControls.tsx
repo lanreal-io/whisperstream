@@ -10,6 +10,12 @@ import { type StatusState } from "./connectionStatus";
 import { useProviderCredential } from "./useProviderCredential";
 import { useAnthropicWorkspace } from "./useAnthropicWorkspace";
 import { type ProviderValue, PROVIDER_HELP, PROVIDERS, isLocalOllamaEndpoint } from "./providerMetadata";
+import { getChatGptModels, type ChatGptModel } from "../../lib/api/openaiSignIn";
+import type { ChatGptSession } from "./useChatGptSession";
+import {
+  ChatGptAlert, ChatGptPlanField, ChatGptSignIn, ConnectWithTrack,
+  type OpenAiAuth,
+} from "./ChatGptConnect";
 
 /**
  * Enhancement's connection controls: Provider dropdown, the provider's primary
@@ -307,6 +313,16 @@ export interface ConnectionControlsProps {
   providerExplanations?: Record<string, string>;
   /** Workspace error for the current credential, shown under the field. */
   workspaceError?: string;
+  /** The app's Sign in with ChatGPT session. Present: OpenAI offers Connect
+   *  with ChatGPT plan / API key. Omitted: OpenAI shows only the key field. */
+  chatgpt?: ChatGptSession;
+  /** Sign out was clicked; the caller confirms. Default: sign out at once. */
+  onRequestSignOut?: () => void;
+}
+
+/** The OpenAI auth choice a config holds. */
+export function openAiAuthOf(config: AppConfig): OpenAiAuth {
+  return config.enhancement_openai_auth === "chatgpt" ? "chatgpt" : "api_key";
 }
 
 export function ConnectionControls(props: ConnectionControlsProps) {
@@ -338,6 +354,8 @@ function ConnectionControlsView({
   disabledProviders,
   providerExplanations,
   workspaceError,
+  chatgpt,
+  onRequestSignOut,
 }: ConnectionControlsProps & { connection: ConnectionControlsState }) {
   const notes = mode === "notes";
   const {
@@ -376,6 +394,31 @@ function ConnectionControlsView({
     }
   }, [workspaceError, workspace.visible]);
 
+  // Sign in with ChatGPT: OpenAI only, and only when the caller passes the session.
+  const openAiAuth = openAiAuthOf(config);
+  const usesPlan = !!chatgpt && currentProvider === "openai" && openAiAuth === "chatgpt";
+  const planState = chatgpt?.status.state ?? "signed_out";
+  const hasAccount = usesPlan && (planState === "signed_in" || planState === "expired");
+  const planSignedIn = usesPlan && planState === "signed_in";
+  const [accountModels, setAccountModels] = useState<ChatGptModel[]>([]);
+  useEffect(() => {
+    if (!planSignedIn) { setAccountModels([]); return; }
+    let cancelled = false;
+    getChatGptModels()
+      .then((models) => { if (!cancelled) setAccountModels(models); })
+      .catch(() => { if (!cancelled) setAccountModels([]); });
+    return () => { cancelled = true; };
+  }, [planSignedIn]);
+
+  // Connecting on the plan keeps only models the account offers: a stale
+  // choice (an API-key model, an old default) moves to the plan's pick.
+  useEffect(() => {
+    if (!planSignedIn || !accountModels.length || !providerModels.length || !currentModelField) return;
+    if (accountModels.some((m) => m.id === currentModelValue)) return;
+    const plan = accountModels.find((m) => providerModels.find((p) => p.id === m.id)?.plan_recommended);
+    onConfigChange({ [currentModelField]: (plan ?? accountModels[0]).id } as Partial<AppConfig>);
+  }, [planSignedIn, accountModels, providerModels, currentModelValue]);
+
   const pickProvider = onProviderPicked
     ?? ((provider: ProviderValue) => onConfigChange({ enhancement_provider: provider }));
 
@@ -392,11 +435,18 @@ function ConnectionControlsView({
 
   // Curated catalog rows; CloudModelPicker adds the saved custom IDs. Notes
   // mode marks the catalog's notes model instead of the dictation pick.
+  const catalogRows: EnhancementModel[] = planSignedIn && accountModels.length
+    ? accountModels.map((row) => ({
+        ...(providerModels.find((m) => m.id === row.id) ?? {}),
+        id: row.id,
+        label: providerModels.find((m) => m.id === row.id)?.label ?? row.label,
+      }) as EnhancementModel)
+    : providerModels;
   const cloudModelOptions: DropdownOption<string>[] = [
-    ...providerModels.map((m) => ({
+    ...catalogRows.map((m) => ({
       value: m.id,
       label: m.label,
-      badges: (notes ? (m as EnhancementModel & { notes_recommended?: boolean }).notes_recommended : m.recommended)
+      badges: (planSignedIn ? m.plan_recommended : notes ? m.notes_recommended : m.recommended)
         ? [{ label: "Recommended", tone: "frost" as const }]
         : [],
     })),
@@ -487,7 +537,7 @@ function ConnectionControlsView({
               rendered full-width below the grid instead (too long for the
               150px Provider column). Local shows its helper here only when
               there is no model picker. */}
-          {providerHelp?.url && providerHelp?.label ? (
+          {!usesPlan && providerHelp?.url && providerHelp?.label ? (
             <p className="text-[11px] leading-relaxed mt-1.5">
               <a
                 href={providerHelp.url}
@@ -540,7 +590,31 @@ function ConnectionControlsView({
               />
             </div>
           )}
-          {!isCustom && !isOllama && currentProvider !== "local" && apiKeyBlock}
+          {chatgpt && currentProvider === "openai" && !planSignedIn && (
+            <ConnectWithTrack
+              value={openAiAuth}
+              onChange={(value) => onConfigChange({ enhancement_openai_auth: value })}
+            />
+          )}
+          {planSignedIn && (
+            <ChatGptPlanField
+              status={chatgpt.status}
+              onSignOut={onRequestSignOut ?? (() => { void chatgpt.signOut(); })}
+            />
+          )}
+          {usesPlan && !hasAccount && (
+            <ChatGptSignIn
+              status={chatgpt.status}
+              busy={chatgpt.busy}
+              onSignIn={() => { void chatgpt.signIn(); }}
+              onReopen={() => { void chatgpt.reopen(); }}
+              onCancel={() => { void chatgpt.cancel(); }}
+              caption={notes ? "Uses your Plus or Pro plan. Enhancement can use this sign-in too." : undefined}
+            />
+          )}
+          {!usesPlan && !isCustom && !isOllama && currentProvider !== "local" && (
+            chatgpt && currentProvider === "openai" ? <div className="mt-3">{apiKeyBlock}</div> : apiKeyBlock
+          )}
           {/* Local: the model picker is the primary field (design.md,
               Stream-1 Mini), built on the shared `Dropdown`: a one-line
               trigger, two-line rows in the panel only, and one
@@ -630,12 +704,36 @@ function ConnectionControlsView({
         </div>
       )}
 
+      {usesPlan && (
+        <ChatGptAlert
+          status={chatgpt.status}
+          busy={chatgpt.busy}
+          onSignIn={() => { void chatgpt.signIn(); }}
+          onUseApiKey={() => onConfigChange({ enhancement_openai_auth: "api_key" })}
+        />
+      )}
+
       {/* Cloud model picker for non-Ollama, non-local providers. */}
       {!isOllama && !isCustom && currentProvider !== "local" && (
         <div className="mt-3">
           <div className="text-[11px] text-steel font-medium mb-2">Model</div>
-          {cloudPicker}
+          {usesPlan && !hasAccount ? (
+            <div
+              aria-disabled="true"
+              className={`${inputBase} flex items-center text-steel/70 opacity-60 cursor-default`}
+              style={inputBaseStyle}
+            >
+              Sign in to see your models
+            </div>
+          ) : cloudPicker}
         </div>
+      )}
+
+      {chatgpt && isLockdown && activeProvider === "openai" && openAiAuth === "chatgpt"
+        && chatgpt.status.state === "signed_in" && (
+        <p className="text-[11px] text-steel leading-relaxed mt-1.5">
+          Your ChatGPT sign-in is kept. It's used again when Lockdown Mode is off.
+        </p>
       )}
 
       {workspace.visible && (

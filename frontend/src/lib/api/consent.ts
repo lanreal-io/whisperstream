@@ -28,6 +28,8 @@ export interface BYOKConsentRequest {
   model?: string;
   /** "notes": the target is the meeting notes model, not Enhancement's. */
   source?: "notes";
+  /** OpenAI only: the connection method; a ChatGPT plan has its own notice. */
+  auth?: "api_key" | "chatgpt";
 }
 
 
@@ -43,6 +45,8 @@ export interface BYOKConsentContext {
   lines: string[];
   links: { label: string; url: string }[];
   legal_identity: Record<string, string>;
+  /** Set for a ChatGPT plan connection. */
+  auth?: "chatgpt";
 }
 
 
@@ -61,7 +65,8 @@ export async function recordBYOKConsent(context: BYOKConsentContext, source?: "n
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider: context.provider, endpoint: context.endpoint,
       model: context.model, context_token: context.context_token,
-      dialog_body_text: context.dialog_body_text, ...(source ? { source } : {}) }),
+      dialog_body_text: context.dialog_body_text, ...(source ? { source } : {}),
+      ...(context.provider === "openai" ? { auth: context.auth ?? "api_key" } : {}) }),
   });
 }
 

@@ -55,6 +55,7 @@ from .websocket import DictationStateCache, WebSocketDelivery, _is_content_ws_ev
 from .stats import UsageStats
 from .routes.enhancement import register_enhancement_execution_routes, register_enhancement_catalog_routes
 from .routes.consent import register_consent_status_route, register_consent_mutation_routes
+from .routes.openai_signin import register_openai_signin_routes
 from .routes.config import register_config_routes
 from .config_payload import _config_payload, _coerce_enhancement_under_lockdown
 from .routes.transcripts import register_transcript_list_route, register_transcript_record_routes
@@ -1036,6 +1037,9 @@ class WhisperstreamServer:
     def _begin_lockdown_entry(self) -> None:
         """Revoke content-bearing features before Lockdown entry work."""
         self._imports.cancel()
+        openai_session = getattr(self._app, "openai_session", None)
+        if openai_session is not None:
+            openai_session.cancel()
         self._revoke_bakeoffs("lockdown_locked")
         self._safe_diagnostics.emit(
             "lockdown_transition",
@@ -4540,6 +4544,18 @@ class WhisperstreamServer:
             reload_config=lambda cfg: self._app.reload_config(cfg),
         )
 
+        if getattr(self._app, "openai_session", None) is not None:
+            self._app._openai_session_listener = lambda status: self.broadcast(
+                {"type": "enhancement.openai_session", **status}
+            )
+            register_openai_signin_routes(
+                api, current_session=lambda: self._app.openai_session,
+                current_config=lambda: self._app.config,
+                save_config=lambda cfg: self._app.config_manager.save(cfg),
+                reload_config=lambda cfg: self._app.reload_config(cfg),
+                locked=self._diagnostics_locked,
+            )
+
         @api.post("/api/review")
         async def post_review(body: ReviewBody, request: Request):
             grant = self._request_acceptance_grant(request)
@@ -5373,7 +5389,11 @@ class WhisperstreamServer:
                         status_code=409,
                         content={"error": "enhancement_consent_required"},
                     )
-                if provider not in {"local", "ollama"} and not cfg.active_api_key():
+                if provider == "openai" and getattr(cfg, "enhancement_openai_auth", "api_key") == "chatgpt":
+                    has_credential = app.llm_enhancer.credential_available() is True
+                else:
+                    has_credential = bool(cfg.active_api_key())
+                if provider not in {"local", "ollama"} and not has_credential:
                     return JSONResponse(
                         status_code=409,
                         content={"error": "enhancement_not_configured"},
@@ -11187,12 +11207,17 @@ class WhisperstreamServer:
             cloud_enhancer=self._meeting_notes_cloud_enhancer,
             cloud_catalog=self._meeting_notes_catalog,
             logger=self._logger,
+            chatgpt_signed_in=self._openai_signed_in,
         )
         self._app.meeting_notes = service
         controller = getattr(self._app, "meeting_controller", None)
         if controller is not None:
             controller.draft_notes_hook = service.auto_draft
         return service
+
+    def _openai_signed_in(self) -> bool:
+        session = getattr(self._app, "openai_session", None)
+        return bool(session is not None and session.is_signed_in() is True)
 
     def _meeting_notes_cloud_enhancer(self, notes_config):
         """The enhancer a cloud notes draft dispatches through.
@@ -11205,7 +11230,10 @@ class WhisperstreamServer:
             return self._app.llm_enhancer
         from ..llm_enhancer import LLMEnhancer
 
-        return LLMEnhancer(notes_config, self._logger)
+        return LLMEnhancer(
+            notes_config, self._logger,
+            chatgpt_session_provider=lambda: getattr(self._app, "openai_session", None),
+        )
 
     @staticmethod
     def _meeting_notes_catalog():

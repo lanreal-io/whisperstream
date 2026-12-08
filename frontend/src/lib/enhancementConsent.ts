@@ -9,6 +9,7 @@ export function consentRequest(config: AppConfig, provider = config.enhancement_
     ...(provider === "custom" ? { endpoint: config.enhancement_custom_base_url } : {}),
     ...(provider === "ollama" ? { endpoint: config.enhancement_ollama_endpoint } : {}),
     ...(typeof model === "string" ? { model } : {}),
+    ...(provider === "openai" ? { auth: config.enhancement_openai_auth === "chatgpt" ? "chatgpt" as const : "api_key" as const } : {}),
   };
 }
 
@@ -31,6 +32,7 @@ export function consentConfigPatch(context: BYOKConsentContext): Partial<AppConf
     [`enhancement_${context.provider}_model`]: context.model,
     ...(context.provider === "custom" ? { enhancement_custom_base_url: context.endpoint } : {}),
     ...(context.provider === "ollama" ? { enhancement_ollama_endpoint: context.endpoint } : {}),
+    ...(context.provider === "openai" ? { enhancement_openai_auth: context.auth ?? "api_key" } : {}),
   };
 }
 

@@ -528,6 +528,10 @@ class WhisperstreamConfig:
     enhancement_openai_api_key: str = ""
     enhancement_anthropic_api_key: str = ""
     enhancement_anthropic_workspace_id: str = ""
+    # How the OpenAI provider authenticates: "api_key" (the key slot above) or
+    # "chatgpt" (Sign in with ChatGPT plan usage; the session lives in
+    # openai_chatgpt_store, never in this file).
+    enhancement_openai_auth: str = "api_key"
     enhancement_thinking_levels: Dict[str, str] = field(default_factory=dict)
     # Custom OpenAI-compatible provider fields (base URL + model + key).
     enhancement_custom_base_url: str = ""
@@ -1335,6 +1339,11 @@ class WhisperstreamConfig:
         from .enhancement_thinking import normalize_thinking_levels, normalize_workspace_id
         self.enhancement_thinking_levels = normalize_thinking_levels(self.enhancement_thinking_levels)
         self.enhancement_anthropic_workspace_id = normalize_workspace_id(self.enhancement_anthropic_workspace_id)
+        if self.enhancement_openai_auth not in ("api_key", "chatgpt"):
+            raise ValueError(
+                "enhancement_openai_auth must be 'api_key' or 'chatgpt', "
+                f"got {self.enhancement_openai_auth!r}"
+            )
         if self.stt_model_selection_mode not in ("automatic", "manual"):
             raise ValueError(
                 "stt_model_selection_mode must be 'automatic' or 'manual', "

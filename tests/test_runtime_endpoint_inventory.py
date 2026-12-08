@@ -29,6 +29,11 @@ FIXED_SERVICE_CLIENTS = {
 OPTIONAL_ENHANCEMENT_CLIENTS = {
     "llm_enhancer.py",
     "configured_enhancement_provider.py",
+    # OpenAI through a ChatGPT plan: sign-in/refresh at auth.openai.com,
+    # Responses and account models at api.openai.com. Lockdown refuses all.
+    "openai_chatgpt_session.py",
+    "openai_chatgpt_responses.py",
+    "server/routes/openai_signin.py",
 }
 LOOPBACK_CLIENTS = {
     "gpu_benchmark.py",
@@ -55,6 +60,7 @@ OPTIONAL_PROVIDER_HOSTS = {
     "generativelanguage.googleapis.com",
     "api.openai.com",
     "api.anthropic.com",
+    "auth.openai.com",
 }
 
 BROWSER_HANDOFF_MODULES = {
@@ -71,6 +77,9 @@ BROWSER_HANDOFF_MODULES = {
     # it sends no user data, so it is allowed under Lockdown (owner decision
     # 2026-12-07).
     "App.tsx",
+    # Sign in with ChatGPT: the authorize page and Manage usage, each opened
+    # only after a fresh Lockdown check.
+    "pages/enhancement/useChatGptSession.ts",
 }
 EXTERNAL_LINK_MODULES = {
     # target=_blank links handed to the WebView/browser integration.
@@ -156,6 +165,8 @@ def test_optional_provider_hosts_are_confined_to_enhancement_clients() -> None:
     hosts: set[str] = set()
     for relative in OPTIONAL_ENHANCEMENT_CLIENTS:
         hosts |= _literal_url_hosts(PYTHON_ROOT / relative)
+    # The ChatGPT sign-in's redirect URI is its own loopback callback listener.
+    hosts -= {"127.0.0.1"}
     assert hosts == OPTIONAL_PROVIDER_HOSTS
 
 

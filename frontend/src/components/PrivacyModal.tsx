@@ -127,7 +127,7 @@ export function PrivacyModal({ provider, ollamaEndpoint, customBaseUrl, model, s
     } finally { setSaving(false); }
   };
 
-  const headings = new Set(["What is sent", "Before using Gemini", "Saved keys", "Your choice"]);
+  const headings = new Set(["What is sent", "Before using Gemini", "Your ChatGPT plan", "Saved keys", "Saved sign-in", "Your choice"]);
   const linkLines = new Set(context?.links.map((link) => `${link.label}: ${link.url}`));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

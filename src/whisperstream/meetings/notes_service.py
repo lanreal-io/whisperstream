@@ -201,7 +201,9 @@ class MeetingNotesService:
         release_local: Callable[[Any], Any] | None = None,
         check_local: Callable[[], str | None] | None = None,
         logger: logging.Logger | None = None,
+        chatgpt_signed_in: Callable[[], bool] | None = None,
     ) -> None:
+        self._chatgpt_signed_in = chatgpt_signed_in or (lambda: False)
         self._store = store
         self._config = config
         self._controller = controller
@@ -256,10 +258,12 @@ class MeetingNotesService:
             reason = "notes_model_unavailable" if source == "notes" else "enhancement_unavailable"
             return NotesRoute("cloud", provider, "", False, reason, source=source)
         enabled = bool(getattr(config, "enhancement_enabled", False))
-        connected = (
-            (provider == "ollama" or bool(_api_key_for(config, provider)))
-            and has_target_consent(target)
-        )
+        if provider == "openai" and getattr(config, "enhancement_openai_auth", "api_key") == "chatgpt":
+            # The shared Sign in with ChatGPT session is OpenAI's credential.
+            credential = bool(self._chatgpt_signed_in())
+        else:
+            credential = provider == "ollama" or bool(_api_key_for(config, provider))
+        connected = credential and has_target_consent(target)
         usable = enabled and connected
         reason = None
         if not usable:
@@ -346,7 +350,12 @@ class MeetingNotesService:
                 row = notes_recommended_row(catalog, provider)
                 if recommended is None and row is not None:
                     recommended = {"provider": provider, "model": row["id"], "label": row["label"]}
-                if not _api_key_for(config, provider):
+                signed_in = (
+                    provider == "openai"
+                    and getattr(config, "enhancement_openai_auth", "api_key") == "chatgpt"
+                    and bool(self._chatgpt_signed_in())
+                )
+                if not signed_in and not _api_key_for(config, provider):
                     continue
                 models = []
                 for row in catalog.get(provider) or []:
