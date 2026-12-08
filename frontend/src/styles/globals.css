@@ -129,6 +129,7 @@
    --frost-mesh-1        | Mesh blob tint 1                       | rgba(163,198,232,0.20)                              | rgba(127,178,222,0.24)                              | rgba(127,178,222,0.14)
    --frost-mesh-2        | Mesh blob tint 2                       | rgba(150,195,232,0.15)                              | rgba(150,195,232,0.18)                              | rgba(150,195,232,0.10)
    --frost-mesh-3        | Mesh blob tint 3                       | rgba(163,198,232,0.12)                              | rgba(127,178,222,0.15)                              | rgba(127,178,222,0.08)
+   --frost-mesh-4        | Top-left mesh blob (Dark only)         | n/a                                                 | transparent                                         | rgba(127,178,222,0.10)
    --frost-muted         | Dimmed decorative blue (waveform)      | #7EAED4                                             | #5B7FA5                                             | #7FA3C9
    --hud-expand-border   | HUD expand/collapse pill edge          | n/a                                                 | rgba(85,144,196,0.45)                               | rgba(255,255,255,0.16)
    --hud-expand-icon     | HUD expand/collapse pill glyph         | n/a                                                 | #3A6E9E                                             | #A6B9CC
@@ -234,10 +235,18 @@
 
   /* Glacier depth model: kept inset top light + a full-perimeter specular ring
      (inset 0 0 0 1px) + soft blue drop shadows layered underneath. */
-  --shadow-glass: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 0 0 1px rgba(255, 255, 255, 0.38), 0 20px 44px -12px rgba(85, 144, 196, 0.35), 0 2px 8px rgba(85, 144, 196, 0.12);
-  --shadow-glass-sm: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 8px 20px -8px rgba(85, 144, 196, 0.22);
-  --shadow-frost-glow: 0 0 24px rgba(127, 178, 222, 0.4);
-  --shadow-pearl: 0 0 12px rgba(255, 255, 255, 0.65), 0 2px 10px rgba(85, 144, 196, 0.3);
+  --elevation-glass: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 0 0 1px rgba(255, 255, 255, 0.38), 0 20px 44px -12px rgba(85, 144, 196, 0.35), 0 2px 8px rgba(85, 144, 196, 0.12);
+  --elevation-glass-sm: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 8px 20px -8px rgba(85, 144, 196, 0.22);
+  --elevation-frost-glow: 0 0 24px rgba(127, 178, 222, 0.4);
+  --elevation-pearl: 0 0 12px rgba(255, 255, 255, 0.65), 0 2px 10px rgba(85, 144, 196, 0.3);
+  /* Shadow utilities read per-theme --elevation-* at runtime. Tailwind v4
+     inlines a literal shadow value into its utility at build time, so a
+     [data-theme] override of --shadow-* alone never reached `shadow-glass`
+     and friends (Dark showed Light's white rim and blue drop). */
+  --shadow-glass: var(--elevation-glass);
+  --shadow-glass-sm: var(--elevation-glass-sm);
+  --shadow-frost-glow: var(--elevation-frost-glow);
+  --shadow-pearl: var(--elevation-pearl);
 
   /* Accent fill: the AA-passing, text-bearing filled-control gradient. */
   --accent-fill: linear-gradient(135deg, #4A7BA8, #2F5E86);
@@ -305,6 +314,7 @@
   --frost-mesh-1: rgba(127, 178, 222, 0.24);
   --frost-mesh-2: rgba(150, 195, 232, 0.18);
   --frost-mesh-3: rgba(127, 178, 222, 0.15);
+  --frost-mesh-4: transparent;
   --frost-muted: #5B7FA5;
 
   /* HUD expand/collapse pill (glance card, console, Live Preview). Light reads
@@ -360,10 +370,10 @@
   --color-amber-deep: #B8962F;
   --color-amber-light: #F3E5AB;
 
-  --shadow-glass: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 0 0 1px rgba(255, 255, 255, 0.38), 0 20px 44px -12px rgba(85, 144, 196, 0.35), 0 2px 8px rgba(85, 144, 196, 0.12);
-  --shadow-glass-sm: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 8px 20px -8px rgba(85, 144, 196, 0.22);
-  --shadow-frost-glow: 0 0 24px rgba(127, 178, 222, 0.4);
-  --shadow-pearl: 0 0 12px rgba(255, 255, 255, 0.65), 0 2px 10px rgba(85, 144, 196, 0.3);
+  --elevation-glass: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 0 0 1px rgba(255, 255, 255, 0.38), 0 20px 44px -12px rgba(85, 144, 196, 0.35), 0 2px 8px rgba(85, 144, 196, 0.12);
+  --elevation-glass-sm: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 8px 20px -8px rgba(85, 144, 196, 0.22);
+  --elevation-frost-glow: 0 0 24px rgba(127, 178, 222, 0.4);
+  --elevation-pearl: 0 0 12px rgba(255, 255, 255, 0.65), 0 2px 10px rgba(85, 144, 196, 0.3);
 
   --accent-fill: linear-gradient(135deg, #4A7BA8, #2F5E86);
 
@@ -419,6 +429,7 @@
   --frost-mesh-1: rgba(127, 178, 222, 0.24);
   --frost-mesh-2: rgba(150, 195, 232, 0.18);
   --frost-mesh-3: rgba(127, 178, 222, 0.15);
+  --frost-mesh-4: transparent;
   --frost-muted: #5B7FA5;
 
   /* HUD expand/collapse pill (glance card, console, Live Preview). Light reads
@@ -474,10 +485,10 @@
   --color-amber-deep: #C9A83E;
   --color-amber-light: #F3E5AB;
 
-  --shadow-glass: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 20px 44px -12px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.26);
-  --shadow-glass-sm: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 20px -8px rgba(0, 0, 0, 0.36);
-  --shadow-frost-glow: 0 0 18px rgba(127, 178, 222, 0.18);
-  --shadow-pearl: 0 0 12px rgba(127, 178, 222, 0.2), 0 2px 10px rgba(0, 0, 0, 0.4);
+  --elevation-glass: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 20px 44px -12px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.26);
+  --elevation-glass-sm: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 20px -8px rgba(0, 0, 0, 0.36);
+  --elevation-frost-glow: 0 0 18px rgba(127, 178, 222, 0.18);
+  --elevation-pearl: 0 0 12px rgba(127, 178, 222, 0.2), 0 2px 10px rgba(0, 0, 0, 0.4);
 
   /* Kept verbatim: still AA, and it now reads as lit ice against the night. */
   --accent-fill: linear-gradient(135deg, #4A7BA8, #2F5E86);
@@ -541,6 +552,9 @@
   --frost-mesh-1: rgba(127, 178, 222, 0.14);
   --frost-mesh-2: rgba(150, 195, 232, 0.1);
   --frost-mesh-3: rgba(127, 178, 222, 0.08);
+  /* The other blobs miss the window's top-left at the mesh's 200% size, so
+     the translucent card read near-black there. Light needs no fill. */
+  --frost-mesh-4: rgba(127, 178, 222, 0.1);
   --frost-muted: #7FA3C9;
 
   --hud-expand-border: rgba(255, 255, 255, 0.16);

@@ -136,6 +136,7 @@ const pageTransition = {
 };
 
 const meshGradient = `
+  radial-gradient(ellipse at 30% 15%, var(--frost-mesh-4) 0%, transparent 40%),
   radial-gradient(ellipse at 20% 50%, var(--frost-mesh-1) 0%, transparent 50%),
   radial-gradient(ellipse at 80% 20%, var(--frost-mesh-2) 0%, transparent 45%),
   radial-gradient(ellipse at 45% 80%, var(--frost-mesh-3) 0%, transparent 50%),
