@@ -315,14 +315,15 @@ export function NotesConsentDialog({
 
 /** Where each provider hands out API keys (Gemini's has a free tier). */
 const KEY_LINKS: Record<string, { label: string; url: string }> = {
-  gemini: { label: "Get a free key from Google AI Studio", url: "https://aistudio.google.com/apikey" },
+  gemini: { label: "Get a key from Google AI Studio", url: "https://aistudio.google.com/apikey" },
 };
 
 /**
- * Prototype (owner review, then legal sign-off): connect a cloud provider for
- * meeting notes without leaving Meetings. One notice covers the connection
- * and the meeting-notes consent; the full canonical notices are shown
- * verbatim beneath it because their hashes bind the two consent records.
+ * Connect a cloud provider for meeting notes without leaving Meetings, in two
+ * steps: the terms first (one summary over the connection and meeting-notes
+ * consents, with both canonical notices verbatim beneath it because their
+ * hashes bind the two consent records), then the key. The terms come first
+ * because checking the key already sends a test request to the provider.
  * Saving sets only the notes model; dictation keeps its provider and model.
  */
 export function ConnectNotesProviderDialog({
@@ -350,23 +351,26 @@ export function ConnectNotesProviderDialog({
   onConnect: (apiKey: string) => void;
   onCancel: () => void;
 }) {
+  const [step, setStep] = useState<"terms" | "key">("terms");
   const [key, setKey] = useState("");
   const [full, setFull] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    // After Frame's own mount focus on Cancel.
+    if (step !== "key") return;
     const t = setTimeout(() => inputRef.current?.focus(), 0);
     return () => clearTimeout(t);
-  }, []);
-  const ready = !!key.trim() && !!notice && !busy;
+  }, [step]);
+  const ready = step === "terms" ? !!notice : !!key.trim() && !!notice && !busy;
   const submit = () => {
-    if (ready) onConnect(key.trim());
+    if (!ready) return;
+    if (step === "terms") setStep("key");
+    else onConnect(key.trim());
   };
   return (
     <Frame
       labelledBy="connect-notes-provider-heading"
       title={`Connect ${providerName} for meeting notes`}
-      confirmLabel={busy ? "Checking key..." : "Connect and use for notes"}
+      confirmLabel={step === "terms" ? "Accept and continue" : busy ? "Checking key..." : "Connect and use for notes"}
       busy={!ready}
       onConfirm={submit}
       onCancel={onCancel}
@@ -374,85 +378,94 @@ export function ConnectNotesProviderDialog({
       <p className="text-[12.5px] text-steel leading-relaxed">
         Notes will use {modelLabel}. Dictation keeps its own model.
       </p>
-      <label htmlFor="connect-notes-provider-key" className="block text-[12px] font-medium text-slate mt-4 mb-1.5">
-        {providerName} API key
-      </label>
-      <input
-        id="connect-notes-provider-key"
-        ref={inputRef}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        value={key}
-        disabled={busy}
-        onChange={(e) => setKey(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            submit();
-          }
-        }}
-        aria-invalid={!!error}
-        aria-describedby={error ? "connect-notes-provider-error" : undefined}
-        placeholder="Paste your key"
-        className="w-full h-10 rounded-full px-4 text-[13px] text-slate placeholder:text-steel/50"
-        style={{
-          background: "var(--surface-control)",
-          border: `1px solid ${error ? "color-mix(in srgb, var(--color-rose) 55%, transparent)" : "var(--border-hairline-steel)"}`,
-        }}
-      />
-      {error ? (
-        <p id="connect-notes-provider-error" role="alert" className="text-[11.5px] mt-1.5 px-1" style={{ color: "var(--color-rose-text)" }}>
-          {error}
-        </p>
-      ) : (
-        keyLink && (
-          <a
-            href={keyLink.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-block text-[11.5px] mt-1.5 px-1 underline underline-offset-2"
-            style={{ color: "color-mix(in srgb, var(--color-frost-deep) 65%, var(--color-slate))" }}
-          >
-            {keyLink.label}
-          </a>
-        )
-      )}
-      <div
-        className="mt-4 rounded-[var(--radius-input)] px-3.5 py-3 text-[12px] leading-relaxed text-steel max-h-[190px] overflow-y-auto"
-        style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
-        data-testid="connect-notes-provider-notice"
-      >
-        <div className="text-[12px] font-medium text-slate mb-1">Before you connect</div>
-        <ul className="space-y-1 list-disc pl-4">
-          <li>Drafting notes sends the full transcript to {providerName}, including what other people said, and speaker names.</li>
-          {provider === "gemini" && (
-            <li>On Google's free tier, Google may use what you send to improve its products, and people may review it.</li>
-          )}
-          <li>Your key is saved on this device. Meeting audio stays on this device.</li>
-        </ul>
-        <button
-          type="button"
-          aria-expanded={full}
-          onClick={() => setFull((v) => !v)}
-          className="mt-2 text-[11.5px] underline underline-offset-2 cursor-pointer text-slate"
-        >
-          {full ? "Hide the full notices" : "Read the full notices"}
-        </button>
-        {full && notice && (
-          <div className="mt-2 space-y-3">
-            {[notice.notes_lines, notice.connection_lines].map((lines, i) => (
-              <div key={i}>
-                {lines.map((line, k) => (
-                  <p key={k} className={k === 0 ? "font-medium text-slate" : "mt-1"}>
-                    {line}
-                  </p>
-                ))}
-              </div>
-            ))}
-          </div>
+      {step === "key" ? (
+        <>
+        <label htmlFor="connect-notes-provider-key" className="block text-[12px] font-medium text-slate mt-4 mb-1.5">
+          {providerName} API key
+        </label>
+        <input
+          id="connect-notes-provider-key"
+          ref={inputRef}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={key}
+          disabled={busy}
+          onChange={(e) => setKey(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          aria-invalid={!!error}
+          aria-describedby={error ? "connect-notes-provider-error" : undefined}
+          placeholder="Paste your key"
+          className="w-full h-10 rounded-full px-4 text-[13px] text-slate placeholder:text-steel/50"
+          style={{
+            background: "var(--surface-control)",
+            border: `1px solid ${error ? "color-mix(in srgb, var(--color-rose) 55%, transparent)" : "var(--border-hairline-steel)"}`,
+          }}
+        />
+        {error ? (
+          <p id="connect-notes-provider-error" role="alert" className="text-[11.5px] mt-1.5 px-1" style={{ color: "var(--color-rose-text)" }}>
+            {error}
+          </p>
+        ) : (
+          keyLink && (
+            <a
+              href={keyLink.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block text-[11.5px] mt-1.5 px-1 underline underline-offset-2"
+              style={{ color: "color-mix(in srgb, var(--color-frost-deep) 65%, var(--color-slate))" }}
+            >
+              {keyLink.label}
+            </a>
+          )
         )}
-      </div>
+        </>
+      ) : (
+        <div
+          className="mt-4 rounded-[var(--radius-input)] px-3.5 py-3 text-[12px] leading-relaxed text-steel max-h-[300px] overflow-y-auto"
+          style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
+          data-testid="connect-notes-provider-notice"
+        >
+          <div className="text-[12px] font-medium text-slate mb-1">Before you connect</div>
+          <ul className="space-y-1 list-disc pl-4">
+            <li>Drafting notes sends the full transcript to {providerName}, including what other people said, and speaker names. Make sure everyone in the meeting is comfortable with this.</li>
+            {provider === "gemini" && (
+              <>
+                <li>On Google's free tier, Google may use what you send to improve its products, and people may review it. Don't send personal, sensitive or confidential meetings with a free key.</li>
+                <li>In the EEA, Switzerland and the UK, Google requires a paid plan: a project with billing turned on. Google allows the Gemini API only for professional or business use by adults 18 and over.</li>
+              </>
+            )}
+            <li>This also lets Enhancement use {modelLabel} if you pick it for dictation later.</li>
+            <li>Your key is saved on this device. Meeting audio stays on this device.</li>
+          </ul>
+          <button
+            type="button"
+            aria-expanded={full}
+            onClick={() => setFull((v) => !v)}
+            className="mt-2 text-[11.5px] underline underline-offset-2 cursor-pointer text-slate"
+          >
+            {full ? "Hide the full notices" : "Read the full notices"}
+          </button>
+          {full && notice && (
+            <div className="mt-2 space-y-3">
+              {[notice.notes_lines, notice.connection_lines].map((lines, i) => (
+                <div key={i}>
+                  {lines.map((line, k) => (
+                    <p key={k} className={k === 0 ? "font-medium text-slate" : "mt-1"}>
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </Frame>
   );
 }
