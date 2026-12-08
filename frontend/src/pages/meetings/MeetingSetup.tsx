@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Badge } from "../../components/Badge";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import type { AppConfig } from "../../lib/api/config";
@@ -10,18 +9,9 @@ import { errorType } from "../../lib/logCapture";
 import { subscribeToDownloadEvents } from "../../lib/socket/downloads";
 import type { AppEvent } from "../../lib/socket/events";
 import { InfoGlyph, PeopleGlyph } from "./icons";
-import { WhereBadge } from "./NotesProfileMenu";
-import {
-  CUSTOMIZABLE_LABEL,
-  enhancementCurrent,
-  notesModelChoice,
-  notesModelPatch,
-  useConnectNotesProvider,
-  useNotesModelChooser,
-  type NotesModelChoice,
-} from "./notesModel";
+import { NotesModelOptions, notesTarget, targetConnected, useNotesModelFlow, type NotesMode } from "./notesModel";
 import { audioRetentionPatch, audioRetentionValue, UNTIL_PROCESSED } from "./MeetingSettings";
-import { Banner, frostInk, tileSurface } from "./ui";
+import { frostInk, tileSurface } from "./ui";
 
 // First visit to Meetings: the notes model and how long to keep meeting audio,
 // in place of the empty state until Done or Skip. Writes only what the person
@@ -39,13 +29,17 @@ const AUDIO_CHOICES: { value: string; label: string }[] = [
 
 type GemmaState = "ready" | "missing" | "unchecked" | "downloading" | "checking" | "slow" | "error";
 
-/** Notes go through Gemma: Lockdown, the Customizable model, or Same as
- *  Enhancement when Enhancement runs on this device (Stream-1 Mini borrows
- *  Gemma for notes). Ollama and custom endpoints are not Gemma. */
-export function notesUseGemma(info: NotesModelInfo | null, choice: NotesModelChoice): boolean {
-  if (info?.lockdown) return true;
-  if (choice.provider === "local") return true;
-  return !choice.provider && info?.enhancement.kind === "local";
+/** What setup preselects. A stored Model or Don't draft notes stays; else
+ *  the notes model when its provider is already connected and none was saved;
+ *  else Same as Enhancement, unless Enhancement can't draft notes (then
+ *  nothing, so Done never saves an unpicked model). */
+export function setupPreselection(config: AppConfig, info: NotesModelInfo | null): NotesMode | null {
+  if (!info) return null;
+  const stored = config.meeting_notes_mode ?? info.mode;
+  if (info.lockdown) return stored === "off" ? "off" : "model";
+  if (stored === "model" || stored === "off") return stored;
+  if (!config.meeting_notes_provider && targetConnected(config, info, notesTarget(config, info).provider)) return "model";
+  return info.enhancement.fine_tuned ? null : "enhancement";
 }
 
 function formatGb(mb: number): string {
@@ -63,9 +57,8 @@ export interface MeetingSetupProps {
 
 export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, initialGemma }: MeetingSetupProps) {
   const [info, setInfo] = useState<NotesModelInfo | null>(initialInfo ?? null);
-  const rec = info && !info.lockdown ? info.recommended : null;
-  const recConnected = !!rec && !!info?.providers.some((p) => p.id === rec.provider);
-  const [choice, setChoice] = useState<NotesModelChoice | null>(null);
+  /** The person's pick; undefined until they pick (the preselection shows). */
+  const [choice, setChoice] = useState<NotesMode | null | undefined>(undefined);
   const [audio, setAudio] = useState(() => audioRetentionValue(config));
   const [gemma, setGemma] = useState<GemmaState>(initialGemma ?? "ready");
   const [gemmaMb, setGemmaMb] = useState<number | null>(null);
@@ -73,10 +66,9 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Hydrogen is preselected only when Gemini is already connected; otherwise
-  // the current setting stays selected, so Done never writes an unpicked model.
-  const selected: NotesModelChoice =
-    choice ?? (recConnected && rec ? { provider: rec.provider, model: rec.model } : notesModelChoice(config));
+  const selected = choice === undefined ? setupPreselection(config, info) : choice;
+  const target = notesTarget(config, info);
+  const gemmaShown = !!info && (info.lockdown || target.provider === "local");
 
   useEffect(() => {
     if (initialInfo !== undefined) return;
@@ -165,7 +157,6 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
     }
   };
 
-  const connect = useConnectNotesProvider((connected) => setChoice(connected));
   const finish = async (patch: Partial<AppConfig>) => {
     setSaving(true);
     setError(null);
@@ -177,20 +168,56 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
       setSaving(false);
     }
   };
-  // A cloud model needs its connection permission first (the same notice
-  // Meeting settings shows); Cancel keeps the panel open with nothing saved.
-  const chooser = useNotesModelChooser((final) =>
-    finish({ ...(info?.lockdown ? {} : notesModelPatch(final)), ...audioRetentionPatch(audio) }),
-  );
+  const flow = useNotesModelFlow({ config, info, commit: onCommitConfig, onInfo: (res) => setInfo(res.notes_model ?? null) });
 
-  const gemmaOn = notesUseGemma(info, selected);
-  const isSelected = (c: NotesModelChoice) =>
-    selected.provider === c.provider && (!c.provider || c.provider === "local" || selected.model === c.model);
+  // Done saves the notes choice first, with the connection permission a
+  // remote model needs (Cancel keeps the panel open, nothing saved) and then
+  // the meeting-notes notice; either answer finishes setup.
+  const done = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      if (selected && info) {
+        const stored = config.meeting_notes_mode ?? info.mode;
+        let applied = true;
+        if (info.lockdown) {
+          if (selected === "off" && stored !== "off") applied = await flow.apply("off", null);
+          else if (selected !== "off" && stored === "off") {
+            applied = await flow.apply(config.meeting_notes_provider ? "model" : "enhancement", null);
+          }
+        } else {
+          applied = await flow.apply(selected, selected === "model" ? target : null);
+        }
+        if (!applied) {
+          setSaving(false);
+          return;
+        }
+      }
+      await finish(audioRetentionPatch(audio));
+    } catch (err) {
+      console.error(`[Meetings] setup save failed error_type=${errorType(err)}`);
+      setError("Couldn't save these settings. Try again.");
+      setSaving(false);
+    }
+  };
+
+  // Option 1 without its key opens the picker with the key field ready; Use
+  // for notes saves that model and key, and Done selects it.
+  const pick = (mode: NotesMode) => {
+    if (mode === "model" && info && !info.lockdown && !targetConnected(config, info, target.provider)) {
+      void changeModel();
+      return;
+    }
+    setChoice(mode);
+  };
+  const changeModel = async () => {
+    if (await flow.openDialog(target, { selectOnSave: false })) setChoice("model");
+  };
+
   const sizeLabel = gemmaMb ? formatGb(gemmaMb) : null;
 
   const gemmaAfter = (): ReactNode => {
-    if (!info) return null;
-    if (!info.lockdown && selected.provider !== "local") return null;
+    if (!gemmaShown) return null;
     switch (gemma) {
       case "missing":
       case "unchecked":
@@ -240,9 +267,6 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
     }
   };
 
-  const gemmaNote =
-    gemma === "missing" ? `Runs on this device.${sizeLabel ? ` Needs a ${sizeLabel} download.` : ""}` : "Runs on this device.";
-
   return (
     <section className="px-[22px] pt-[18px] pb-4" style={tileSurface} aria-labelledby="meeting-setup-title" data-testid="meeting-setup">
       <div className="flex gap-3 items-start">
@@ -261,57 +285,15 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
       </div>
 
       <Group id="meeting-setup-notes" title="Notes model" description="Drafts the summary, decisions and action items. Dictation keeps its own model.">
-        <div className="mt-2.5 flex flex-col gap-1.5" role="radiogroup" aria-labelledby="meeting-setup-notes">
-          {info?.lockdown ? (
-            <Option
-              name={CUSTOMIZABLE_LABEL}
-              note="Lockdown keeps notes on this device."
-              tags={<WhereBadge profile={{ kind: "local" }} />}
-              checked
-              isStatic
-              after={gemmaAfter()}
-            />
-          ) : (
-            <>
-              {rec && (
-                <Option
-                  name={rec.label}
-                  note={recConnected ? "Sends the transcript to Google to write notes." : "Add a Gemini API key to use it."}
-                  tags={
-                    <>
-                      <Badge label="Recommended" tone="frost" size="sm" />
-                      <WhereBadge profile={{ kind: "cloud" }} />
-                    </>
-                  }
-                  checked={isSelected({ provider: rec.provider, model: rec.model })}
-                  onSelect={() => (recConnected ? setChoice({ provider: rec.provider, model: rec.model }) : connect.open(rec))}
-                />
-              )}
-              <Option
-                name={CUSTOMIZABLE_LABEL}
-                note={gemmaNote}
-                tags={<WhereBadge profile={{ kind: "local" }} />}
-                checked={isSelected({ provider: "local", model: "" })}
-                onSelect={() => setChoice({ provider: "local", model: "" })}
-                after={gemmaAfter()}
-              />
-              <Option
-                name="Same as Enhancement"
-                note={info ? `Uses ${enhancementCurrent(info)} now.` : undefined}
-                tags={info ? <WhereBadge profile={{ kind: info.enhancement.kind === "cloud" ? "cloud" : "local" }} /> : null}
-                checked={isSelected({ provider: "", model: "" })}
-                onSelect={() => setChoice({ provider: "", model: "" })}
-              />
-            </>
-          )}
-        </div>
-        {gemmaOn && info && (
-          <div className="mt-2">
-            <Banner tone="warn">
-              <b>Gemma isn't reliable for meeting notes yet.</b> Check its notes against the transcript.
-            </Banner>
-          </div>
-        )}
+        <NotesModelOptions
+          config={config}
+          info={info}
+          selected={selected}
+          onSelect={pick}
+          onChangeModel={() => void changeModel()}
+          labelledBy="meeting-setup-notes"
+          modelAfter={gemmaAfter()}
+        />
       </Group>
 
       <Group id="meeting-setup-audio" title="Keep meeting audio" description="Used for playback and fixing speakers. Transcripts and notes stay until you delete them.">
@@ -358,14 +340,13 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
         </button>
         <PrimaryButton
           disabled={saving || info === null}
-          onClick={() => void chooser.choose(selected)}
+          onClick={() => void done()}
           className="h-8 px-4 text-[12.5px]"
         >
           Done
         </PrimaryButton>
       </div>
-      {chooser.consentModal}
-      {connect.dialog}
+      {flow.elements}
     </section>
   );
 }
@@ -378,64 +359,6 @@ function Group({ id, title, description, children }: { id: string; title: string
       </div>
       <p className="text-[12px] text-steel leading-[1.55] mt-0.5">{description}</p>
       {children}
-    </div>
-  );
-}
-
-function Option({
-  name,
-  note,
-  tags,
-  checked,
-  isStatic,
-  onSelect,
-  after,
-}: {
-  name: string;
-  note?: string;
-  tags?: ReactNode;
-  checked: boolean;
-  isStatic?: boolean;
-  onSelect?: () => void;
-  after?: ReactNode;
-}) {
-  const selectedStyle = checked && !isStatic;
-  return (
-    <div>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={checked}
-        aria-disabled={isStatic || undefined}
-        onClick={isStatic ? undefined : onSelect}
-        className={`w-full flex items-center gap-[11px] text-left px-3 py-2 rounded-[14px] transition-colors duration-150 ${
-          isStatic ? "cursor-default" : "cursor-pointer"
-        } ${selectedStyle ? "" : "bg-[var(--surface-control)] hover:bg-[var(--surface-hover)] [[data-theme=dark]_&]:bg-[var(--surface-row)] [[data-theme=dark]_&]:hover:bg-[var(--surface-row-hover)]"}`}
-        style={{
-          border: `1px solid ${selectedStyle ? "color-mix(in srgb, var(--color-frost) 55%, transparent)" : "var(--border-hairline-steel)"}`,
-          ...(selectedStyle ? { background: "color-mix(in srgb, var(--color-frost) 14%, transparent)" } : {}),
-        }}
-      >
-        {!isStatic && (
-          <span
-            aria-hidden="true"
-            className="w-4 h-4 rounded-full shrink-0 flex items-center justify-center"
-            style={
-              checked
-                ? { background: "var(--accent-fill)" }
-                : { border: "1.5px solid color-mix(in srgb, var(--color-steel) 55%, transparent)" }
-            }
-          >
-            {checked && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-          </span>
-        )}
-        <span className="flex-1 min-w-0">
-          <span className="block text-[13px] text-slate">{name}</span>
-          {note && <span className="block text-[11.5px] text-steel mt-px">{note}</span>}
-        </span>
-        {tags && <span className="flex gap-[5px] items-center shrink-0">{tags}</span>}
-      </button>
-      {after}
     </div>
   );
 }

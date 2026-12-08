@@ -264,10 +264,20 @@ CLAUDE_REPLY_HINT_RETIRE_AFTER = 3
 
 # Mirrors meetings.diarizer_registry.SELECTIONS (kept here so config never imports meetings).
 MEETING_DIARIZER_CHOICES: tuple[str, ...] = ("auto", "nemotron3")
-# Meeting notes model: "" follows the Enhancement selection; "local" drafts
-# with the Customizable model; a named cloud provider uses meeting_notes_model.
-MEETING_NOTES_CLOUD_PROVIDERS: tuple[str, ...] = ("gemini", "openai", "anthropic")
-MEETING_NOTES_PROVIDER_CHOICES: tuple[str, ...] = ("", "local", *MEETING_NOTES_CLOUD_PROVIDERS)
+# Meeting notes model: "" is not chosen yet (follows the Enhancement
+# selection); "local" drafts with the Customizable model; any other
+# Enhancement provider uses meeting_notes_model under Enhancement's id rules.
+MEETING_NOTES_MODEL_PROVIDERS: tuple[str, ...] = ("gemini", "openai", "anthropic", "ollama", "custom")
+MEETING_NOTES_PROVIDER_CHOICES: tuple[str, ...] = ("", "local", *MEETING_NOTES_MODEL_PROVIDERS)
+# Providers whose endpoint the notes model may set for itself
+# (meeting_notes_endpoint; "" uses Enhancement's saved one).
+MEETING_NOTES_ENDPOINT_FIELDS: Dict[str, str] = {
+    "ollama": "enhancement_ollama_endpoint",
+    "custom": "enhancement_custom_base_url",
+}
+# Which notes choice is selected: the notes' own model, Same as Enhancement,
+# or Don't draft notes.
+MEETING_NOTES_MODES: tuple[str, ...] = ("model", "enhancement", "off")
 
 
 def _meeting_notes_model_id_ok(value: Any) -> bool:
@@ -470,11 +480,18 @@ class WhisperstreamConfig:
     meeting_audio_retention_days: int = 0
     meeting_auto_draft_notes: bool = False
     meeting_notes_profile_id: str = "meeting"
-    # Notes model, separate from dictation. "" (the default) follows the
-    # Enhancement selection; "local" or a cloud provider plus model overrides it
-    # for notes only. Lockdown still forces local. Never seeded or migrated.
+    # Notes model, separate from dictation. The provider/model pair is the
+    # notes' own model ("" = not chosen yet; "local" = the Customizable model;
+    # otherwise any Enhancement provider plus its model id). The endpoint is
+    # the notes' own Ollama endpoint or custom base URL ("" = Enhancement's).
+    # mode selects the notes' own model ("model"), Same as Enhancement
+    # ("enhancement", the pair stays stored) or Don't draft notes ("off").
+    # Lockdown still forces local. Never seeded or migrated; a config saved
+    # before the mode existed loads it from whether a notes model was chosen.
     meeting_notes_provider: str = ""
     meeting_notes_model: str = ""
+    meeting_notes_endpoint: str = ""
+    meeting_notes_mode: str = "enhancement"
     # Speaker-pass engine: "auto" or "nemotron3". No UI; development override.
     # Unknown values (including the removed "sherpa") normalize to "auto".
     meeting_diarizer: str = "auto"
@@ -882,12 +899,28 @@ class WhisperstreamConfig:
         _notes_model = merged.get("meeting_notes_model", "")
         _notes_model = _notes_model.strip() if isinstance(_notes_model, str) else ""
         if _notes_provider not in MEETING_NOTES_PROVIDER_CHOICES or (
-            _notes_provider in MEETING_NOTES_CLOUD_PROVIDERS and not _meeting_notes_model_id_ok(_notes_model)
+            _notes_provider in MEETING_NOTES_MODEL_PROVIDERS and not _meeting_notes_model_id_ok(_notes_model)
         ):
             # Unusable values fall back to following Enhancement.
             _notes_provider = ""
         merged["meeting_notes_provider"] = _notes_provider
-        merged["meeting_notes_model"] = _notes_model if _notes_provider in MEETING_NOTES_CLOUD_PROVIDERS else ""
+        merged["meeting_notes_model"] = _notes_model if _notes_provider in MEETING_NOTES_MODEL_PROVIDERS else ""
+        _notes_endpoint = merged.get("meeting_notes_endpoint", "")
+        _notes_endpoint = _notes_endpoint.strip() if isinstance(_notes_endpoint, str) else ""
+        # Only Ollama and custom notes models carry an endpoint. validate()
+        # refuses an unsafe one, as for Enhancement's own endpoints; load
+        # recovery clears it so notes fall back to Enhancement's endpoint.
+        merged["meeting_notes_endpoint"] = (
+            _notes_endpoint if _notes_provider in MEETING_NOTES_ENDPOINT_FIELDS else ""
+        )
+        # Configs saved before the mode keep their meaning: an unset notes
+        # model followed Enhancement, a chosen one was the notes model. An
+        # unknown value falls back to the same rule.
+        _notes_mode = merged.get("meeting_notes_mode")
+        _notes_mode = _notes_mode.strip().lower() if isinstance(_notes_mode, str) else ""
+        if _notes_mode not in MEETING_NOTES_MODES:
+            _notes_mode = "enhancement" if _notes_provider == "" else "model"
+        merged["meeting_notes_mode"] = _notes_mode
 
         content = merged.get("agent_speech_content", "summary")
         merged["agent_speech_content"] = content if content in ("summary", "short", "full") else "summary"
@@ -1429,11 +1462,20 @@ class WhisperstreamConfig:
             raise ValueError("meeting_notes_profile_id must be a non-empty string")
         if self.meeting_notes_provider not in MEETING_NOTES_PROVIDER_CHOICES:
             raise ValueError(f"meeting_notes_provider must be one of {MEETING_NOTES_PROVIDER_CHOICES}")
-        if self.meeting_notes_provider in MEETING_NOTES_CLOUD_PROVIDERS:
+        if self.meeting_notes_provider in MEETING_NOTES_MODEL_PROVIDERS:
             if not _meeting_notes_model_id_ok(self.meeting_notes_model):
-                raise ValueError("meeting_notes_model must name the cloud model for notes")
+                raise ValueError("meeting_notes_model must name the model for notes")
         elif self.meeting_notes_model != "":
-            raise ValueError("meeting_notes_model is only set with a cloud meeting_notes_provider")
+            raise ValueError("meeting_notes_model is only set with a model meeting_notes_provider")
+        if not isinstance(self.meeting_notes_endpoint, str):
+            raise ValueError("meeting_notes_endpoint must be a string")
+        if self.meeting_notes_endpoint.strip():
+            if self.meeting_notes_provider not in MEETING_NOTES_ENDPOINT_FIELDS:
+                raise ValueError("meeting_notes_endpoint is only set with an Ollama or custom notes model")
+            from .enhancement_security import normalize_endpoint
+            normalize_endpoint(self.meeting_notes_endpoint)
+        if self.meeting_notes_mode not in MEETING_NOTES_MODES:
+            raise ValueError(f"meeting_notes_mode must be one of {MEETING_NOTES_MODES}")
         if self.meeting_diarizer not in MEETING_DIARIZER_CHOICES:
             raise ValueError(f"meeting_diarizer must be one of {MEETING_DIARIZER_CHOICES}")
 
@@ -2267,6 +2309,14 @@ class ConfigManager:
                 config.enhancement_enabled = False
                 setattr(config, endpoint_field, "")
                 logger.warning("enhancement endpoint recovery action=disable_and_clear_invalid_override")
+        if config.meeting_notes_endpoint:
+            try:
+                normalize_endpoint(config.meeting_notes_endpoint)
+            except EnhancementAdmissionError:
+                # Notes fall back to Enhancement's saved endpoint; the notes
+                # route's own consent check still gates any request.
+                config.meeting_notes_endpoint = ""
+                logger.warning("meeting notes endpoint recovery action=clear_invalid_override")
         try:
             config.validate()
         except Exception as exc:

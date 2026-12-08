@@ -86,11 +86,15 @@ function endpointHost(endpoint?: string): string {
   }
 }
 
+/** What the provider row tells people about where text goes. `purpose`
+ *  "notes" is the meeting notes picker (Change notes model). */
 export function providerDataTooltip(
   value: string,
   customHost?: string,
   ollamaEndpoint?: string,
+  purpose: "dictation" | "notes" = "dictation",
 ): string {
+  if (purpose === "notes") return notesDataTooltip(value, customHost, ollamaEndpoint);
   if (value === "local") return "Cleanup runs on this computer.";
   if (value === "ollama") {
     if (isLocalOllamaEndpoint(ollamaEndpoint)) {
@@ -107,6 +111,21 @@ export function providerDataTooltip(
       : "Your dictation is sent to the endpoint you set for cleanup, then comes back.";
   const name = PROVIDER_DISPLAY[value] ?? value;
   return `Your dictation is sent to ${name} for cleanup, then comes back.`;
+}
+
+function notesDataTooltip(value: string, customHost?: string, ollamaEndpoint?: string): string {
+  if (value === "local") return "Notes are drafted on this computer.";
+  if (value === "ollama") {
+    if (isLocalOllamaEndpoint(ollamaEndpoint)) return "Server on this device; may use cloud models";
+    const host = endpointHost(ollamaEndpoint);
+    return host ? `Meeting transcripts are sent to ${host} to draft notes.` : "Meeting transcripts are sent to the configured endpoint to draft notes.";
+  }
+  if (value === "custom")
+    return customHost
+      ? `Meeting transcripts are sent to ${customHost} to draft notes.`
+      : "Meeting transcripts are sent to the endpoint you set to draft notes.";
+  const name = PROVIDER_DISPLAY[value] ?? value;
+  return `Meeting transcripts are sent to ${name} to draft notes.`;
 }
 
 /** True when the provider keeps data on the user's device (Shield icon); false

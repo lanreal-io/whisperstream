@@ -51,6 +51,9 @@ _MAX_NAME_CHARS = 200
 
 class StartBody(BaseModel):
     title: Optional[str] = None
+    # False when the person declined the meeting-notes notice at Start: the
+    # meeting still starts and gets no automatic cloud draft.
+    auto_cloud_notes: Optional[bool] = None
 
 
 class PatchBody(BaseModel):
@@ -88,16 +91,6 @@ class DraftNotesBody(BaseModel):
 class NotesConsentBody(BaseModel):
     provider: str
     model: str
-
-
-class NotesProviderBody(BaseModel):
-    # The API key is a secret: never logged.
-    provider: str
-    model: str
-    api_key: str
-    connection_context_token: str
-    connection_dialog_text: str
-    notes_dialog_text: str
 
 
 class MicrophoneBody(BaseModel):
@@ -138,8 +131,6 @@ def register_meeting_routes(
     diagnostics_locked: Callable[[], bool], note_activity: Callable[[], None],
     unavailable_response: Callable,
     notes: Callable[[], MeetingNotesService | None] = lambda: None,
-    save_config: Callable[[Any], None] | None = None,
-    check_notes_connection: Callable[[Any], Any] | None = None,
 ) -> Callable[[Any], str | None]:
     """Register the routes; return the shortcut's gated start (see below)."""
 
@@ -231,6 +222,9 @@ def register_meeting_routes(
         except MeetingControllerError as exc:
             return _error(exc)
         touched("save", state.get("meeting_id"))
+        service = notes()
+        if body is not None and body.auto_cloud_notes is False and service is not None and state.get("meeting_id"):
+            await asyncio.to_thread(service.decline_auto_cloud, state["meeting_id"])
         return state
 
     @api.post("/api/meetings/end")
@@ -330,45 +324,6 @@ def register_meeting_routes(
             return await asyncio.to_thread(require_notes().notes_profiles)
         except MeetingControllerError as exc:
             return _error(exc)
-
-    @api.get("/api/meetings/notes-provider-notice")
-    async def notes_provider_notice(provider: str, model: str, request: Request):
-        """Both notices the Connect dialog shows verbatim (content-free)."""
-        grant = request_grant(request)
-        if not acceptance_is_current(grant):
-            return blocked_response(request.url.path)
-        try:
-            return await asyncio.to_thread(require_notes().provider_notice, provider, model)
-        except MeetingControllerError as exc:
-            return _error(exc)
-        except NotesStartError as exc:
-            return JSONResponse(status_code=exc.status, content=exc.body())
-
-    @api.post("/api/meetings/notes-provider")
-    async def connect_notes_provider(body: NotesProviderBody, request: Request):
-        """Connect a cloud provider for meeting notes in place: check and save
-        its key, record the connection and meeting-notes consents, set only the
-        notes model. Lockdown refuses. The key is never logged or returned."""
-        grant = request_grant(request)
-        if not acceptance_is_current(grant):
-            return blocked_response(request.url.path)
-        if save_config is None or check_notes_connection is None:
-            return JSONResponse(status_code=503, content={"error": "unavailable"})
-        try:
-            result = await require_notes().connect_provider(
-                provider=body.provider, model=body.model, api_key=body.api_key,
-                connection_context_token=body.connection_context_token,
-                connection_dialog_text=body.connection_dialog_text,
-                notes_dialog_text=body.notes_dialog_text,
-                check=check_notes_connection, save=save_config,
-            )
-        except MeetingControllerError as exc:
-            return _error(exc)
-        except NotesStartError as exc:
-            return JSONResponse(status_code=exc.status, content=exc.body())
-        if not acceptance_is_current(grant):
-            return blocked_response(request.url.path)
-        return result
 
     @api.post("/api/meetings/notes-consent")
     async def notes_consent(body: NotesConsentBody, request: Request):

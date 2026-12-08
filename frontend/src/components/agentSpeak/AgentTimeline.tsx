@@ -2,7 +2,7 @@ import { createContext } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import type { AgentConversation, AgentName } from "../../lib/socket/agentEvents";
 import { agentProviderLabel } from "../../lib/sessionName";
-import { MarkdownText } from "../../pages/hud/components/MarkdownText";
+import { MarkdownText } from "../MarkdownText";
 import { ReplySentGlyph } from "../../pages/hud/components/ReplyRail";
 import { AgentMark } from "../../pages/hud/components/AgentIdentity";
 

@@ -168,7 +168,7 @@ def has_meeting_notes_consent(target: ConsentTarget) -> bool:
     this record on top of the connection's own consent (``has_target_consent``).
     A later provider revocation or Remove key clears it with the connection.
     """
-    from .consent_disclosure import MEETING_NOTES_DISCLOSURE_VERSION
+    from .consent_disclosure import MEETING_NOTES_ACCEPTED_VERSIONS
     for record in reversed(list_records()):
         if record.get("provider") != target.provider:
             continue
@@ -177,7 +177,7 @@ def has_meeting_notes_consent(target: ConsentTarget) -> bool:
         if (
             record.get("purpose") == MEETING_NOTES_PURPOSE
             and record.get("recipient_identity") == target.identity
-            and record.get("disclosure_version") == MEETING_NOTES_DISCLOSURE_VERSION
+            and record.get("disclosure_version") in MEETING_NOTES_ACCEPTED_VERSIONS
             and record.get("dialog_content_hash")
         ):
             return True

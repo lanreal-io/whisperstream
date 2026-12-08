@@ -784,7 +784,8 @@ input::-webkit-caps-lock-indicator {
 @media (max-width: 700px) { .agents-settings section > .flex { flex-wrap: wrap; } }
 
 /* ============================================================================
-   HUD agent Markdown (pages/hud/components/MarkdownText.tsx)
+   Element-only Markdown (components/MarkdownText.tsx): HUD agent text, and
+   Meetings' Your notes with the .notes-markdown modifier below.
    ----------------------------------------------------------------------------
    Element-only rendering of agent text in the HUD console, summary and pill.
    Size and line height come from the component; these rules only space blocks
@@ -846,6 +847,18 @@ input::-webkit-caps-lock-indicator {
   border: 0;
   background: var(--divider);
 }
+
+/* Meetings' Your notes: the drafted notes' reading type (13px/1.65, app font
+   from the component) with heading breaks, so pasted notes read as one
+   document with the draft above them. */
+.hud-markdown.notes-markdown > * + * { margin-top: 6px; }
+.hud-markdown.notes-markdown > .hud-md-heading { margin-top: 14px; }
+.hud-markdown.notes-markdown > .hud-md-heading:first-child { margin-top: 0; }
+.hud-markdown.notes-markdown > .hud-md-heading + * { margin-top: 4px; }
+.hud-markdown.notes-markdown ul,
+.hud-markdown.notes-markdown ol { padding-left: 20px; }
+.hud-markdown.notes-markdown li { margin: 2px 0; }
+.hud-markdown.notes-markdown li::marker { color: color-mix(in srgb, var(--color-steel) 70%, transparent); }
 
 /* HUD reply rail field (pages/hud/components/ReplyRail.tsx). The field is the
    focus target: the textarea keeps no outline of its own and the field draws

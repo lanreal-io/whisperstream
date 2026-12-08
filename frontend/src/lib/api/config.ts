@@ -31,11 +31,16 @@ export interface AppConfig {
   meeting_audio_retention_days?: number;
   meeting_auto_draft_notes?: boolean;
   meeting_notes_profile_id?: string;
-  /** Notes model, separate from dictation: "" follows Enhancement, "local"
-   *  drafts with the Customizable model, or a cloud provider id with
-   *  `meeting_notes_model`. Lockdown still drafts locally. */
+  /** Which notes option is chosen: "model" drafts with the notes model
+   *  below, "enhancement" follows Enhancement, "off" drafts nothing. */
+  meeting_notes_mode?: "model" | "enhancement" | "off";
+  /** Notes model, separate from dictation: "local" drafts with the
+   *  Customizable model, or a provider id with `meeting_notes_model`.
+   *  Lockdown still drafts locally. */
   meeting_notes_provider?: string;
   meeting_notes_model?: string;
+  /** Ollama/custom only; "" uses Enhancement's endpoint. */
+  meeting_notes_endpoint?: string;
   /** True once the first-meeting consent reminder was shown. */
   meeting_consent_shown?: boolean;
   /** True once the first-visit Meetings setup was finished or skipped. */

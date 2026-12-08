@@ -26,6 +26,8 @@ export interface BYOKConsentRequest {
   provider: string;
   endpoint?: string;
   model?: string;
+  /** "notes": the target is the meeting notes model, not Enhancement's. */
+  source?: "notes";
 }
 
 
@@ -53,13 +55,13 @@ export async function getBYOKConsentContext(request: BYOKConsentRequest): Promis
 }
 
 
-export async function recordBYOKConsent(context: BYOKConsentContext): Promise<BYOKConsentRecord> {
+export async function recordBYOKConsent(context: BYOKConsentContext, source?: "notes"): Promise<BYOKConsentRecord> {
   return fetchJSON(`${BASE}/api/byok-consent`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider: context.provider, endpoint: context.endpoint,
       model: context.model, context_token: context.context_token,
-      dialog_body_text: context.dialog_body_text }),
+      dialog_body_text: context.dialog_body_text, ...(source ? { source } : {}) }),
   });
 }
 

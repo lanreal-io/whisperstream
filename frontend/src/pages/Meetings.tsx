@@ -9,6 +9,7 @@ import {
   getMeeting,
   getNotesProfiles,
   MeetingApiError,
+  recordNotesConsent,
   startMeeting,
   type MeetingRecord,
   type NotesProfile,
@@ -25,6 +26,8 @@ import { MeetingDetail, type MeetingDetailProps } from "./meetings/MeetingDetail
 import { MeetingSettings } from "./meetings/MeetingSettings";
 import { MeetingSetup } from "./meetings/MeetingSetup";
 import { MeetingsList } from "./meetings/MeetingsList";
+import { NotesConsentDialog } from "./meetings/MeetingDialogs";
+import { providerShortName } from "./meetings/notesModel";
 import { meetingTitle } from "./meetings/meetingFormat";
 import { ProcessingView } from "./meetings/ProcessingView";
 import { StartMeetingDialog, type StartMeetingChoice } from "./meetings/StartMeetingDialog";
@@ -109,6 +112,13 @@ export function Meetings({
   const [startOpen, setStartOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  /** The meeting-notes notice at Start, over the Start dialog. */
+  const [startNotice, setStartNotice] = useState<{
+    choice: StartMeetingChoice;
+    provider: string;
+    model: string;
+    lines: string[];
+  } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [recordingTitle, setRecordingTitle] = useState("");
 
@@ -148,6 +158,10 @@ export function Meetings({
   const keyMissing = !lockdownOn && (recoveryStatus?.key_missing === true || recoveryStatus?.key_mismatch === true);
   const needsSetup = !lockdownOn && !keyMissing && !historyPolicyOff && recoveryStatus?.needs_setup === true;
 
+  // Start: save the capture choices, then, when notes would go to a cloud
+  // model without the meeting-notes consent, ask first (after the one-time
+  // recording reminder in the Start dialog). Declining still starts the
+  // meeting, with no automatic draft for it.
   const handleStart = async (choice: StartMeetingChoice, computerUnavailable: boolean) => {
     setStarting(true);
     setStartError(null);
@@ -164,13 +178,47 @@ export function Meetings({
         if (!choice.keepAudio) patch.meeting_audio_retention_days = 0;
       }
       if (Object.keys(patch).length) await onCommitConfig(patch);
-      const next = await startMeeting(choice.title);
-      if (!config.meeting_consent_shown) onConfigChange({ meeting_consent_shown: true });
-      setStartOpen(false);
-      setRecordingTitle(choice.title || meetingTitle({ title: "" }));
-      if (next.meeting_id) setView({ view: "meeting", id: next.meeting_id });
+      let needed: { provider: string; model: string; lines: string[] } | null = null;
+      try {
+        needed = (await getNotesProfiles()).notes_model?.meeting_consent ?? null;
+      } catch (err) {
+        // Drafting still asks at draft time; the meeting itself can start.
+        console.warn(`[Meetings] start notes check failed error_type=${errorType(err)}`);
+      }
+      if (needed) {
+        setStartNotice({ choice, provider: needed.provider, model: needed.model, lines: needed.lines });
+        setStarting(false);
+        return;
+      }
+      await beginMeeting(choice);
     } catch (err) {
       console.error(`[Meetings] start failed error_type=${errorType(err)}`);
+      setStartError(startErrorText(err));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const beginMeeting = async (choice: StartMeetingChoice, opts: { autoCloudNotes?: boolean } = {}) => {
+    const next = await startMeeting(choice.title, opts);
+    if (!config.meeting_consent_shown) onConfigChange({ meeting_consent_shown: true });
+    setStartOpen(false);
+    setRecordingTitle(choice.title || meetingTitle({ title: "" }));
+    if (next.meeting_id) setView({ view: "meeting", id: next.meeting_id });
+  };
+
+  const answerStartNotice = async (allow: boolean) => {
+    if (!startNotice) return;
+    const { choice, provider, model } = startNotice;
+    setStarting(true);
+    setStartError(null);
+    try {
+      if (allow) await recordNotesConsent(provider, model);
+      setStartNotice(null);
+      await beginMeeting(choice, allow ? {} : { autoCloudNotes: false });
+    } catch (err) {
+      console.error(`[Meetings] start failed error_type=${errorType(err)}`);
+      setStartNotice(null);
       setStartError(startErrorText(err));
     } finally {
       setStarting(false);
@@ -213,6 +261,7 @@ export function Meetings({
         <MeetingSettings
           config={config}
           onConfigChange={onConfigChange}
+          onCommitConfig={onCommitConfig}
           onBack={goList}
           onNavigate={onNavigate}
           send={send}
@@ -251,6 +300,7 @@ export function Meetings({
           subscribe={subscribe}
           onStart={() => {
             setStartError(null);
+            setStartNotice(null);
             setStartOpen(true);
           }}
           onOpen={(id) => setView({ view: "meeting", id })}
@@ -316,8 +366,24 @@ export function Meetings({
         onOpenSoundSettings={() =>
           void (computerPermissionBlocked ? openComputerAudioSettings() : openSoundSettings())
         }
-        onCancel={() => setStartOpen(false)}
+        onCancel={() => {
+          setStartOpen(false);
+          setStartNotice(null);
+        }}
+        covered={startNotice !== null}
       />
+      {startNotice && startOpen && !gated && (
+        <NotesConsentDialog
+          variant="start"
+          provider={providerShortName(startNotice.provider)}
+          lines={startNotice.lines}
+          busy={starting}
+          onAccept={() => void answerStartNotice(true)}
+          onCancel={() => void answerStartNotice(false)}
+          // Escape backs out to the Start dialog without starting.
+          onEscape={() => setStartNotice(null)}
+        />
+      )}
 
       <AnimatePresence>
         {needsSetup && !isLocked && (
@@ -418,7 +484,8 @@ function MeetingRoute({ id, meeting, elapsed, config, editor, onCommitConfig, su
   const processing =
     !live && (busyByState || (record !== null && (record.state === "processing" || record.state === "recovering" || record.state === "recording")));
 
-  const autoDraft = (config.meeting_auto_draft_notes ?? false) && config.enhancement_enabled;
+  const autoDraft =
+    (config.meeting_auto_draft_notes ?? false) && config.enhancement_enabled && config.meeting_notes_mode !== "off";
   useEffect(() => {
     if (!processing || !autoDraft) return;
     let cancelled = false;

@@ -86,6 +86,8 @@ export interface EnhancementModel {
   id: string;
   label: string;
   recommended?: boolean;
+  /** The catalog's model for meeting notes (cloud providers). */
+  notes_recommended?: boolean;
   /** Local GGUF catalog metadata (only present for provider="local"). */
   disk_mb?: number;
   ram_mb?: number;

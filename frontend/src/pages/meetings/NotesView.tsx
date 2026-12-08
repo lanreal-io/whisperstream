@@ -3,9 +3,12 @@ import { AnchoredPopover } from "../../components/AnchoredPopover";
 import { HoverTooltip } from "../../components/HoverTooltip";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
+import { CopyGlyph } from "../../components/CopyGlyph";
+import { MarkdownText } from "../../components/MarkdownText";
+import type { AppConfig } from "../../lib/api/config";
 import type { MeetingRecord, NoteItem, NotesModelInfo, NotesProfile, NotesSection, NotesSectionId } from "../../lib/api/meetings";
-import { NotesModelPicker, type NotesModelChoice } from "./notesModel";
-import { CheckGlyph, ChevronGlyph, LinkGlyph, MicGlyph, PlusGlyph, SparkleGlyph, WarnGlyph } from "./icons";
+import { fineTunedLabel, NotesModelPicker, type NotesMode } from "./notesModel";
+import { CheckGlyph, ChevronGlyph, InfoGlyph, LinkGlyph, MicGlyph, NoteGlyph, PlusGlyph, SparkleGlyph, WarnGlyph } from "./icons";
 import { NotesProfileMenu, profileWhere } from "./NotesProfileMenu";
 import { CHANGED_LABEL, SECTION_ORDER, SECTION_TITLES, hasDraftedNotes } from "./meetingClipboard";
 import { formatClock, noteSpeakerNames, providerLabel, renderNoteText, resolveSpeakerId, spkFill, spkInk, spkVar, storeNoteText } from "./meetingFormat";
@@ -21,6 +24,8 @@ export type NotesProblem =
   | "needs_customizable_model"
   | "enhancement_unavailable"
   | "notes_model_unavailable"
+  | "notes_off"
+  | "enhancement_cannot_draft"
   | "insufficient_memory"
   | "no_transcript"
   | "provider_quota"
@@ -51,11 +56,14 @@ interface NotesViewProps {
   onEditStyle?: (profileId: string) => void;
   /** The notes model beside the profile in the Drafted by bar. */
   notesModel?: {
+    config: AppConfig;
     info: NotesModelInfo | null;
-    choice: NotesModelChoice;
-    onSelect: (choice: NotesModelChoice) => void;
-    onConnectProvider: (target: { provider: string; model: string; label: string }) => void;
+    onSelect: (mode: NotesMode) => void;
+    onChangeModel: () => void;
   };
+  /** Don't draft notes is chosen: no Draft notes card or Redraft; Your notes
+   *  stands alone with a line pointing to Meeting settings. */
+  draftingOff?: boolean;
   onOpenSettings: () => void;
   /** One banner above drafted notes: the Gemma reliability warning (with the
    *  recommended model when one can be offered), or a better notes model to
@@ -63,9 +71,10 @@ interface NotesViewProps {
   suggestion?: NotesBannerContent | null;
   onUseSuggestion?: () => void;
   onDismissSuggestion?: () => void;
-  /** Copies a self-contained notes prompt with the transcript for another AI.
-   *  Absent when there is no transcript to copy. */
-  onCopyPrompt?: () => void;
+  /** Copies a self-contained notes prompt with the transcript for another AI;
+   *  resolves false when it couldn't. Absent when there is no transcript. The
+   *  Your notes editor then opens, ready for the reply. */
+  onCopyPrompt?: () => Promise<boolean>;
 }
 
 /** Quiet frost text button for "Copy a prompt" in the Notes card and bar. */
@@ -83,6 +92,7 @@ const ORDER: NotesSectionId[] = SECTION_ORDER;
 const BLOCKED_TIP: Record<string, string> = {
   needs_customizable_model: "Stream-1 Mini can't draft notes. Download the Customizable model, or use a cloud model.",
   enhancement_unavailable: "To draft notes, turn on Enhancement and connect a provider.",
+  notes_off: "Notes drafting is off. Change in Meeting settings.",
 };
 
 export function draftBlockedTip(profile: NotesProfile | null): string | null {
@@ -94,11 +104,21 @@ export function draftBlockedTip(profile: NotesProfile | null): string | null {
   if (profile.reason === "needs_customizable_model" && profile.source === "notes") {
     return "Download the Customizable model in Enhancement, or choose another notes model in Meeting settings.";
   }
+  if (profile.reason === "enhancement_cannot_draft") {
+    return `${fineTunedLabel(profile.model)} can't draft notes. Choose another notes model in Meeting settings.`;
+  }
   return BLOCKED_TIP[profile.reason ?? ""] ?? null;
 }
 
 export function NotesView(props: NotesViewProps) {
-  const { record, profiles, selectedProfileId, drafting, problem } = props;
+  const { record, profiles, selectedProfileId, drafting, problem, draftingOff = false } = props;
+  // Your notes' editor; `copied` after Copy a prompt, ready for the reply.
+  const [editor, setEditor] = useState<{ copied: boolean } | null>(null);
+  const copyPrompt = props.onCopyPrompt
+    ? async () => {
+        if (await props.onCopyPrompt?.()) setEditor({ copied: true });
+      }
+    : undefined;
   const drafted = hasDraftedNotes(record);
   const profile = profiles?.find((p) => p.id === selectedProfileId) ?? null;
   const changedProfile = drafted && !!record.profile_id && selectedProfileId !== record.profile_id;
@@ -139,6 +159,17 @@ export function NotesView(props: NotesViewProps) {
         </button>
         .
       </Banner>
+    ) : problem === "notes_off" ? (
+      <Banner tone="info">
+        Notes drafting is off.{" "}
+        <button type="button" onClick={props.onOpenSettings} className="underline underline-offset-2 cursor-pointer text-slate">
+          Change in Meeting settings
+        </button>
+      </Banner>
+    ) : problem === "enhancement_cannot_draft" ? (
+      <Banner tone="warn">
+        <b>{fineTunedLabel(profile?.model ?? "")} can't draft notes.</b> Choose another notes model in {settingsLink}.
+      </Banner>
     ) : problem === "insufficient_memory" ? (
       <Banner tone="warn">
         <b>Not enough memory to draft notes.</b> Close other apps and try again, or switch your local model to Customizable in
@@ -171,7 +202,32 @@ export function NotesView(props: NotesViewProps) {
     ) : null;
 
   const profileButton = <ProfileButton {...props} profile={profile} />;
-  const yours = <UserNotes notes={record.notes} onSave={props.onSaveNotes} />;
+  const yoursProps = {
+    notes: record.notes,
+    onSave: props.onSaveNotes,
+    editor,
+    onEdit: () => setEditor({ copied: false }),
+    onClose: () => setEditor(null),
+  };
+  const yours = <UserNotes {...yoursProps} />;
+
+  // Don't draft notes: Your notes takes the Draft notes card's place.
+  if (draftingOff && !drafted && !drafting && !props.noSpeech) {
+    return (
+      <div className="space-y-4">
+        <UserNotes {...yoursProps} standalone onCopyPrompt={copyPrompt} />
+        <div className="flex gap-1.5 items-center justify-center text-[11.5px] text-steel" data-testid="notes-drafting-off">
+          <InfoGlyph size={13} />
+          <span>
+            Notes drafting is off.{" "}
+            <button type="button" onClick={props.onOpenSettings} className="font-medium cursor-pointer hover:underline underline-offset-2" style={{ color: frostInk }}>
+              Change in Meeting settings
+            </button>
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   if (props.noSpeech && !drafted && !drafting) {
     return (
@@ -213,9 +269,9 @@ export function NotesView(props: NotesViewProps) {
               </PrimaryButton>
             )}
           </div>
-          {props.onCopyPrompt && (
+          {copyPrompt && (
             <div className="mt-3 text-[11.5px] text-steel">
-              Prefer another AI? <CopyPromptLink onClick={props.onCopyPrompt}>Copy a prompt with the transcript</CopyPromptLink>
+              Prefer another AI? <CopyPromptLink onClick={() => void copyPrompt()}>Copy a prompt with the transcript</CopyPromptLink>
             </div>
           )}
           {blockedTip && (
@@ -253,11 +309,10 @@ export function NotesView(props: NotesViewProps) {
                 <>
                   <span>with</span>
                   <NotesModelPicker
-                    compact
+                    config={props.notesModel.config}
                     info={props.notesModel.info}
-                    choice={props.notesModel.choice}
                     onSelect={props.notesModel.onSelect}
-                    onConnectProvider={props.notesModel.onConnectProvider}
+                    onChangeModel={props.notesModel.onChangeModel}
                   />
                 </>
               )}
@@ -266,10 +321,10 @@ export function NotesView(props: NotesViewProps) {
           )}
         </span>
         <span className="flex items-center gap-3 shrink-0">
-          {props.onCopyPrompt && !drafting && (
-            <CopyPromptLink onClick={props.onCopyPrompt}>Copy AI prompt</CopyPromptLink>
+          {copyPrompt && !drafting && (
+            <CopyPromptLink onClick={() => void copyPrompt()}>Copy AI prompt</CopyPromptLink>
           )}
-          {(changedProfile || changedModel) && !drafting &&
+          {(changedProfile || changedModel) && !drafting && !draftingOff &&
             (blockedTip ? (
               <HoverTooltip content={blockedTip} side="bottom-left">
                 <SecondaryButton type="button" disabled className={smallButton}>
@@ -656,30 +711,155 @@ function EditableText({
 
 /** The person's own notes. With none yet, only a quiet "Add your notes"
  *  action shows; the heading appears once there is something to head. */
-function UserNotes({ notes, onSave }: { notes: string; onSave: (notes: string) => void }) {
-  const [adding, setAdding] = useState(false);
-  if (!notes.trim() && !adding) {
+const ghostButton =
+  "h-7 px-2.5 rounded-full text-[12px] font-medium text-steel cursor-pointer hover:text-slate hover:bg-[var(--surface-hover)]";
+
+/** Your notes: one Markdown text. Raw in a monospace editor while editing,
+ *  rendered as written (element-only, no HTML) after Save notes. */
+function UserNotes({
+  notes,
+  onSave,
+  editor,
+  onEdit,
+  onClose,
+  standalone,
+  onCopyPrompt,
+}: {
+  notes: string;
+  onSave: (notes: string) => void;
+  editor: { copied: boolean } | null;
+  onEdit: () => void;
+  onClose: () => void;
+  /** No drafted notes and drafting off: an empty card in Draft notes' place. */
+  standalone?: boolean;
+  onCopyPrompt?: () => Promise<void>;
+}) {
+  const has = !!notes.trim();
+  if (editor) {
+    return <UserNotesEditor notes={notes} copied={editor.copied} onClose={onClose} onSave={onSave} />;
+  }
+  if (has) {
     return (
-      <button type="button" onClick={() => setAdding(true)} className="text-[12px] text-steel inline-flex gap-1.5 items-center py-1 cursor-pointer hover:text-slate">
-        <PlusGlyph size={12} />
-        Add your notes
-      </button>
+      <div data-testid="your-notes">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h4 className="text-[13px] font-medium text-slate">Your notes</h4>
+          <button type="button" onClick={onEdit} className={ghostButton} aria-label="Edit your notes">
+            Edit
+          </button>
+        </div>
+        <MarkdownText
+          text={notes}
+          fontSize={13}
+          lineHeight={1.65}
+          className="notes-markdown"
+          style={{ fontFamily: "inherit", fontWeight: 400 }}
+        />
+      </div>
+    );
+  }
+  if (standalone) {
+    return (
+      <div className="text-center px-6 pt-[26px] pb-[22px]" style={tileSurface} data-testid="your-notes-empty">
+        <div
+          className="w-11 h-11 rounded-[14px] mx-auto mb-3 flex items-center justify-center text-steel"
+          style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
+        >
+          <NoteGlyph size={20} />
+        </div>
+        <h4 className="text-[14px] font-medium text-slate mb-1.5">Add your own notes</h4>
+        <p className="text-[12.5px] text-steel max-w-[420px] mx-auto leading-relaxed">
+          Write notes, or paste them from another AI. Markdown formatting is kept.
+        </p>
+        <div className="flex justify-center mt-3.5">
+          <PrimaryButton onClick={onEdit} className="inline-flex items-center gap-1.5 h-9 px-3.5 text-[13px]">
+            Add notes
+          </PrimaryButton>
+        </div>
+        {onCopyPrompt && (
+          <div className="mt-3 text-[11.5px] text-steel">
+            Prefer another AI? <CopyPromptLink onClick={() => void onCopyPrompt()}>Copy a prompt with the transcript</CopyPromptLink>
+          </div>
+        )}
+      </div>
     );
   }
   return (
-    <div>
+    <button type="button" onClick={onEdit} className="text-[12px] text-steel inline-flex gap-1.5 items-center py-1 cursor-pointer hover:text-slate">
+      <PlusGlyph size={12} />
+      Add your notes
+    </button>
+  );
+}
+
+function UserNotesEditor({
+  notes,
+  copied,
+  onClose,
+  onSave,
+}: {
+  notes: string;
+  copied: boolean;
+  onClose: () => void;
+  onSave: (notes: string) => void;
+}) {
+  const [text, setText] = useState(notes);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  const save = () => {
+    const next = text.trimEnd();
+    if (next !== notes.trimEnd()) onSave(next);
+    onClose();
+  };
+  return (
+    <div data-testid="your-notes-editor">
       <h4 className="text-[13px] font-medium text-slate mb-2">Your notes</h4>
-      <EditableText
-        autoFocus={adding && !notes.trim()}
-        multiline
-        className="text-[13px] leading-[1.65] text-slate px-2.5 py-1.5 -mx-2.5 min-h-[2.4em]"
-        text={notes}
-        label="Your notes"
-        onCommit={(text) => {
-          setAdding(false);
-          if (text !== notes.trimEnd()) onSave(text);
+      {copied && (
+        <div
+          role="status"
+          className="flex gap-2.5 items-center px-3.5 py-2.5 mb-2 text-[12px] leading-[1.55] text-steel"
+          style={{
+            background: "color-mix(in srgb, var(--color-frost) 9%, transparent)",
+            border: "1px solid color-mix(in srgb, var(--color-frost) 32%, transparent)",
+            borderRadius: "var(--radius-row)",
+          }}
+        >
+          <span className="shrink-0 inline-flex" style={{ color: frostInk }}>
+            <CopyGlyph size={14} />
+          </span>
+          <span>Prompt copied. Paste it into your AI, then paste its reply here.</span>
+        </div>
+      )}
+      <textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        aria-label="Your notes"
+        placeholder="Write or paste notes. Markdown works: # headings, - lists, **bold**."
+        spellCheck
+        className="block w-full min-h-[212px] resize-y rounded-[var(--radius-input)] px-3 py-2.5 font-mono text-[12.5px] leading-[1.6] text-slate placeholder:text-[color-mix(in_srgb,var(--color-steel)_60%,transparent)]"
+        style={{
+          background: "var(--surface-control)",
+          border: "1px solid color-mix(in srgb, var(--color-frost) 55%, transparent)",
+          whiteSpace: "pre-wrap",
         }}
       />
+      <div className="flex items-center gap-2 mt-2">
+        <span className="flex-1 text-[11px] text-steel">Markdown works.</span>
+        <button type="button" onClick={onClose} className={ghostButton}>
+          Cancel
+        </button>
+        <PrimaryButton onClick={save} className="inline-flex items-center h-7 px-2.5 text-[12px]">
+          Save notes
+        </PrimaryButton>
+      </div>
     </div>
   );
 }

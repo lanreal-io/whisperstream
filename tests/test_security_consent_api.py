@@ -208,3 +208,63 @@ def test_saved_text_reenhance_refuses_before_reading_history(runtime, state):
     assert response.status_code == 409, response.text
     app.transcript_store.get.assert_not_called()
     assert captures == []
+
+
+def test_notes_target_consent_names_the_notes_endpoint_and_model(runtime):
+    from whisperstream.meetings.notes_service import notes_target
+
+    app, client, captures = runtime
+    app.config.meeting_notes_mode = "model"
+    app.config.meeting_notes_provider = "ollama"
+    app.config.meeting_notes_model = "qwen3"
+    app.config.meeting_notes_endpoint = "http://127.0.0.1:11500"
+    settings = {"provider": "ollama", "model": "qwen3", "source": "notes"}
+    # An omitted endpoint means the saved notes endpoint, not Enhancement's.
+    context, record = accept(client, **settings)
+    assert (context["endpoint"], context["model"], context["matches_config"]) == ("http://127.0.0.1:11500", "qwen3", True)
+    assert "Endpoint: http://127.0.0.1:11500" in context["lines"] and "Model: qwen3" in context["lines"]
+    assert record["recipient_identity"] == notes_target(app.config).identity
+    assert byok_consent.has_target_consent(notes_target(app.config))
+    # Enhancement's own Ollama target is not covered, and its context is unchanged.
+    enhancement = client.post("/api/byok-consent/context", json={"provider": "ollama"}).json()
+    assert (enhancement["endpoint"], enhancement["has_consent"], enhancement["matches_config"]) == (
+        "http://localhost:11434", False, True)
+    # A draft target in the picker (another endpoint) is not the saved notes target.
+    draft = client.post("/api/byok-consent/context", json={**settings, "endpoint": "https://other.invalid"}).json()
+    assert (draft["endpoint"], draft["matches_config"], draft["has_consent"]) == ("https://other.invalid", False, False)
+    # Following Enhancement, Enhancement's target is the notes target; the
+    # omitted endpoint still names the saved first option's endpoint.
+    app.config.meeting_notes_mode = "enhancement"
+    saved_option = client.post("/api/byok-consent/context", json=settings).json()
+    assert (saved_option["endpoint"], saved_option["matches_config"]) == ("http://127.0.0.1:11500", False)
+    follow = client.post("/api/byok-consent/context", json={
+        "provider": "ollama", "endpoint": "http://localhost:11434", "source": "notes"}).json()
+    assert follow["matches_config"] is True
+    assert captures == []  # no request reaches a provider
+
+
+def test_unsafe_notes_endpoint_save_is_refused(runtime):
+    app, client, _ = runtime
+    original = app.config
+    response = client.put("/api/config", json={
+        "meeting_notes_mode": "model", "meeting_notes_provider": "custom",
+        "meeting_notes_model": "m", "meeting_notes_endpoint": "http://remote.invalid/v1",
+    })
+    assert response.status_code == 400
+    assert app.config is original
+    saved = client.put("/api/config", json={
+        "meeting_notes_mode": "model", "meeting_notes_provider": "custom",
+        "meeting_notes_model": "m", "meeting_notes_endpoint": "https://notes.invalid/v1",
+    })
+    assert saved.status_code == 200
+    assert (app.config.meeting_notes_endpoint, app.config.meeting_notes_mode) == ("https://notes.invalid/v1", "model")
+    # Enhancement's own settings are unchanged.
+    assert (app.config.enhancement_provider, app.config.enhancement_custom_base_url) == ("ollama", "")
+
+
+def test_retired_notes_provider_endpoints_are_gone(runtime):
+    _, client, _ = runtime
+    paths = {getattr(route, "path", "") for route in client.app.routes}
+    assert "/api/meetings/notes-consent" in paths and "/api/meetings/notes-profiles" in paths
+    assert not paths & {"/api/meetings/notes-provider", "/api/meetings/notes-provider-notice"}
+    assert client.post("/api/meetings/notes-provider", json={}).status_code in {404, 405}

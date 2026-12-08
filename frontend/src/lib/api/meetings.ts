@@ -141,7 +141,7 @@ export interface MeetingStateSnapshot {
 export interface NotesProfile {
   id: string;
   name: string;
-  kind: "local" | "cloud";
+  kind: "local" | "cloud" | "off";
   provider: string;
   model: string;
   usable: boolean;
@@ -157,13 +157,33 @@ export interface NotesModelOption {
   notes_recommended?: boolean;
 }
 
-/** The notes model setting, its choices and the upgrade suggestion (content-free). */
-export interface NotesModelInfo {
-  /** Stored setting: "" follows Enhancement, "local", or a cloud provider id. */
+/** What choosing one notes option would draft with right now. */
+export interface NotesRouteOption {
+  kind: "local" | "cloud" | "off";
   provider: string;
   model: string;
-  /** What "Same as Enhancement" drafts with right now. */
-  enhancement: { kind: "local" | "cloud"; provider: string; model: string };
+  usable: boolean;
+  endpoint?: string;
+  reason?: string;
+}
+
+/** The notes model setting, its choices and the upgrade suggestion (content-free). */
+export interface NotesModelInfo {
+  /** Stored option: "model" (the notes model below), "enhancement" or "off". */
+  mode?: "model" | "enhancement" | "off";
+  /** Stored notes model: "" (none yet), "local", or a provider id. */
+  provider: string;
+  model: string;
+  /** Ollama/custom endpoint for the notes model; "" uses Enhancement's. */
+  endpoint?: string;
+  /** What "Same as Enhancement" drafts with right now. `fine_tuned` is true
+   *  when Enhancement runs Stream-1 or Stream-1 Mini, which can't draft notes. */
+  enhancement: { kind: "local" | "cloud"; provider: string; model: string; local_model?: string; fine_tuned?: boolean };
+  /** What each option would do; `model` is null when no notes model is stored. */
+  options?: { model: NotesRouteOption | null; enhancement: NotesRouteOption };
+  /** The current route is a usable cloud model without the meeting-notes
+   *  consent: the canonical notice to show before it drafts. */
+  meeting_consent?: { provider: string; model: string; endpoint?: string; lines: string[] } | null;
   /** The Customizable model is installed and benchmark-passed. */
   local_ready: boolean;
   lockdown: boolean;
@@ -262,8 +282,13 @@ export function computerAudioPermissionAction(
   });
 }
 
-export function startMeeting(title: string): Promise<MeetingStateSnapshot> {
-  return postJSON("/api/meetings/start", { title });
+/** `autoCloudNotes: false` ("Start without it"): no automatic cloud draft
+ *  for this meeting; Draft notes still asks at draft time. */
+export function startMeeting(title: string, opts: { autoCloudNotes?: boolean } = {}): Promise<MeetingStateSnapshot> {
+  return postJSON("/api/meetings/start", {
+    title,
+    ...(opts.autoCloudNotes === false ? { auto_cloud_notes: false } : {}),
+  });
 }
 
 export function endMeeting(): Promise<MeetingStateSnapshot> {
@@ -390,6 +415,8 @@ export type DraftNotesOutcome =
   | { kind: "cloud_meeting_consent_required"; provider: string; model: string; lines: string[] }
   | { kind: "enhancement_unavailable" }
   | { kind: "notes_model_unavailable" }
+  | { kind: "notes_off" }
+  | { kind: "enhancement_cannot_draft" }
   | { kind: "insufficient_memory" }
   | { kind: "no_transcript" }
   | { kind: "meeting_busy" };
@@ -426,6 +453,10 @@ export async function draftNotes(
         return { kind: "enhancement_unavailable" };
       case "notes_model_unavailable":
         return { kind: "notes_model_unavailable" };
+      case "notes_off":
+        return { kind: "notes_off" };
+      case "enhancement_cannot_draft":
+        return { kind: "enhancement_cannot_draft" };
       case "insufficient_memory":
         return { kind: "insufficient_memory" };
       case "no_transcript":
@@ -438,35 +469,8 @@ export async function draftNotes(
   }
 }
 
-/** Both canonical notices for the Connect dialog, shown verbatim; the
- *  connect call returns their exact text, which each consent is bound to. */
-export interface NotesProviderNotice {
-  connection_lines: string[];
-  connection_dialog_text: string;
-  connection_context_token: string;
-  notes_lines: string[];
-  notes_dialog_text: string;
-}
-
-export function getNotesProviderNotice(provider: string, model: string): Promise<NotesProviderNotice> {
-  const q = new URLSearchParams({ provider, model });
-  return request(`/api/meetings/notes-provider-notice?${q.toString()}`);
-}
-
-/** Check and save the provider's key, record the connection and
- *  meeting-notes consents, and set only the notes model. Typed refusals:
- *  `invalid_key`, `connection_failed`, `consent_changed`, `lockdown_active`. */
-export function connectNotesProvider(body: {
-  provider: string;
-  model: string;
-  api_key: string;
-  connection_context_token: string;
-  connection_dialog_text: string;
-  notes_dialog_text: string;
-}): Promise<{ provider: string; model: string }> {
-  return postJSON("/api/meetings/notes-provider", body);
-}
-
+/** Record the meeting-notes consent for the current notes route, bound to
+ *  the canonical notice the backend returned in `meeting_consent`. */
 export function recordNotesConsent(provider: string, model: string): Promise<void> {
   return postJSON("/api/meetings/notes-consent", { provider, model });
 }

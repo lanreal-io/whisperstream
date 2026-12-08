@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -13,6 +14,11 @@ class BYOKConsentContextBody(BaseModel):
     provider: str
     endpoint: str | None = None
     model: str | None = None
+    # "notes": the target is a meeting notes model. An omitted endpoint then
+    # means the saved notes endpoint (or Enhancement's), and matches_config
+    # compares with the target notes drafting uses. The record is the same
+    # connection consent either way.
+    source: Literal["enhancement", "notes"] = "enhancement"
 
 
 class BYOKConsentBody(BYOKConsentContextBody):
@@ -55,15 +61,24 @@ def register_consent_mutation_routes(
         cfg.enhancement_provider = provider
         if body.model is not None:
             setattr(cfg, f"enhancement_{provider}_model", body.model)
-        if body.endpoint is not None and provider in {"custom", "ollama"}:
-            field = "enhancement_custom_base_url" if provider == "custom" else "enhancement_ollama_endpoint"
-            setattr(cfg, field, body.endpoint)
+        field = {"custom": "enhancement_custom_base_url", "ollama": "enhancement_ollama_endpoint"}.get(provider)
+        endpoint = body.endpoint
+        if endpoint is None and field and body.source == "notes":
+            saved = current_config()
+            if (saved.meeting_notes_provider or "") == provider and saved.meeting_notes_endpoint:
+                endpoint = saved.meeting_notes_endpoint
+        if endpoint is not None and field:
+            setattr(cfg, field, endpoint)
         target = consent_target(cfg, provider=provider)
         context = consent_context(target)
-        try:
-            context["matches_config"] = target == consent_target(current_config())
-        except EnhancementAdmissionError:
-            context["matches_config"] = False
+        if body.source == "notes":
+            from ...meetings.notes_service import notes_target
+            context["matches_config"] = target == notes_target(current_config())
+        else:
+            try:
+                context["matches_config"] = target == consent_target(current_config())
+            except EnhancementAdmissionError:
+                context["matches_config"] = False
         return target, context
 
     @api.post("/api/byok-consent/context")

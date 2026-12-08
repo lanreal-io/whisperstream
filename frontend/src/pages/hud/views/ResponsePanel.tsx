@@ -19,7 +19,7 @@ import {
 } from "./ExpandedResponse";
 import { CompactClaudePill } from "./CompactResponse";
 import { queueDepthCopy, spineSegmentsFromSpokenSummary } from "../components/AgentIdentity";
-import { markdownToPlainText } from "../components/MarkdownText";
+import { markdownToPlainText } from "../../../components/MarkdownText";
 import {
   type ReplyShortcuts,
   ReplyHint,

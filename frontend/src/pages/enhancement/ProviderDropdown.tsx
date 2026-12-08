@@ -12,6 +12,8 @@ type ProviderDropdownProps = {
   open: boolean;
   setOpen: (v: boolean) => void;
   currentLabel: string;
+  /** "notes" words the data glyph and labels for the meeting notes picker. */
+  purpose?: "dictation" | "notes";
   currentValue: string;
   /** Called with the newly-picked provider value. The parent owns both
    *  the DataLeavesDialog gate and recipient review; this prop is the
@@ -153,6 +155,7 @@ export function ProviderDropdown(
     ollamaEndpoint,
     disabledProviders = {},
     providerExplanations = {},
+    purpose = "dictation",
     ref,
   } = props;
   // Every provider now shows a data-handling glyph on the trigger (round 04):
@@ -253,6 +256,7 @@ export function ProviderDropdown(
           currentValue,
           customHost,
           ollamaEndpoint,
+          purpose,
         )}`}
         className="w-full h-11 px-5 rounded-full text-[13px] text-left text-slate flex items-center justify-between cursor-pointer transition-all duration-200"
         style={{
@@ -266,6 +270,7 @@ export function ProviderDropdown(
         <span className="truncate">{currentLabel}</span>
         <span className="flex items-center gap-2 shrink-0 ml-2">
           <ProviderDataGlyph
+            purpose={purpose}
             value={currentValue}
             customHost={customHost}
             ollamaEndpoint={ollamaEndpoint}
@@ -394,6 +399,7 @@ export function ProviderDropdown(
                       opt.value,
                       opt.value === "custom" ? customHost : undefined,
                       ollamaEndpoint,
+                      purpose,
                     )}`}
                     // pl-5 / pr-10 mirror the trigger's px-5 + chevron column, so
                     // the data glyph lands in the same vertical column as the
@@ -410,6 +416,7 @@ export function ProviderDropdown(
                     {/* Same glyph + tooltip as the trigger, for EVERY provider —
                         shield for managed Local, cloud for external providers. */}
                     <ProviderDataGlyph
+            purpose={purpose}
                       value={opt.value}
                       customHost={opt.value === "custom" ? customHost : undefined}
                       ollamaEndpoint={ollamaEndpoint}
