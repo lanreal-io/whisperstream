@@ -209,7 +209,7 @@ export function FeatureSpotlight({ offer, onAct, onActSecondary, onOpenLink, onD
                                 event.preventDefault();
                                 onOpenLink?.(offer.link!.url);
                               }}
-                              className="cursor-pointer font-medium text-frost-deep underline decoration-1 underline-offset-2 transition-colors hover:decoration-current dark:text-frost"
+                              className="cursor-pointer font-medium text-frost-deep underline decoration-1 underline-offset-2 transition-colors hover:decoration-current in-data-[theme=dark]:text-frost"
                               style={{ textDecorationColor: "color-mix(in srgb, currentColor 35%, transparent)" }}
                             >
                               {offer.link.label}
