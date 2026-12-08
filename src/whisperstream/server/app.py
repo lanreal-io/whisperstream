@@ -970,6 +970,12 @@ class WhisperstreamServer:
             "deactivation_available": snapshot.deactivation_available,
         }
 
+    def _cancel_pending_openai_sign_in(self) -> None:
+        """Entering Lockdown ends a browser sign-in that hasn't finished."""
+        session = getattr(self._app, "openai_session", None)
+        if session is not None and session.status().get("state") == "pending":
+            session.cancel()
+
     def _diagnostics_locked(self) -> bool:
         """Return the fail-closed diagnostic boundary for transition windows.
 
@@ -3182,6 +3188,7 @@ class WhisperstreamServer:
                     history_enabled=(cfg.history_enabled is True),
                 )
                 self._end_lockdown_entry()
+                self._cancel_pending_openai_sign_in()
                 self.broadcast({"type": "lockdown.changed", "enabled": True})
                 return {
                     "recovery_code": recovery_code,
@@ -3230,6 +3237,7 @@ class WhisperstreamServer:
                 history_enabled=False,
             )
             self._end_lockdown_entry()
+            self._cancel_pending_openai_sign_in()
             self.broadcast({"type": "lockdown.changed", "enabled": True})
             # No recovery code exists in the no-envelope path.
             return {
@@ -4548,6 +4556,7 @@ class WhisperstreamServer:
             self._app._openai_session_listener = lambda status: self.broadcast(
                 {"type": "enhancement.openai_session", **status}
             )
+            self._app.openai_session.set_egress_guard(self._diagnostics_locked)
             register_openai_signin_routes(
                 api, current_session=lambda: self._app.openai_session,
                 current_config=lambda: self._app.config,

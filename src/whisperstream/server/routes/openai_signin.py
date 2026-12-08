@@ -45,7 +45,12 @@ def register_openai_signin_routes(
 
     @api.get("/api/enhancement/openai/sign-in")
     async def get_signin_status():
-        status = current_session().status()
+        session = current_session()
+        if locked() and session.status().get("state") == "pending":
+            # Managed Lockdown can arrive without the enable route; never
+            # report a sign-in that can no longer finish.
+            session.cancel()
+        status = session.status()
         status["locked"] = locked()
         return status
 

@@ -87,7 +87,8 @@ def _params(url):
 
 
 def _ok_tokens():
-    return (200, {"access_token": "at1", "refresh_token": "rt1", "id_token": "SIGN", "expires_in": 3600})
+    return (200, {"access_token": "at1", "refresh_token": "rt1", "id_token": "SIGN", "expires_in": 3600,
+                  "scope": mod.SCOPE})
 
 
 def test_start_builds_dynamic_registration_url(env):
@@ -263,3 +264,67 @@ def test_status_never_contains_tokens(env):
     auth, mgr, store, events, clock = env
     _signed_in(store, clock)
     assert "at1" not in json.dumps(events) and "rt1" not in json.dumps(mgr.status())
+
+
+def test_lockdown_drops_a_pending_sign_in_without_exchanging_the_code(env):
+    auth, mgr, store, events, clock = env
+    locked = {"on": False}
+    mgr.set_egress_guard(lambda: locked["on"])
+    store.set_pending_client_id("oaiapp_issued")
+    p = _params(mgr.start())
+    locked["on"] = True
+    status, _, page = mgr.handle_callback({"state": p["state"], "code": "c"})
+    assert status == 200 and "Lockdown is on" in page
+    assert auth.token_calls == [] and store.load_session() is None
+    assert mgr.status()["state"] == "signed_out"
+
+
+def test_lockdown_refreshes_and_revokes_nothing(env):
+    auth, mgr, store, events, clock = env
+    mgr.set_egress_guard(lambda: True)
+    _signed_in(store, clock, expires_at=clock["t"])
+    with pytest.raises(ChatGptSessionError) as err:
+        mgr.access_token()
+    # Refused, not expired: the session is still good once Lockdown ends.
+    assert err.value.kind == "lockdown" and mgr.status()["state"] != "expired"
+    mgr.sign_out()
+    assert auth.token_calls == [] and auth.revoked == []
+    assert store.load_session() is None
+
+
+def test_unreadable_lockdown_state_fails_closed(env):
+    auth, mgr, store, events, clock = env
+
+    def broken():
+        raise OSError("unreadable")
+
+    mgr.set_egress_guard(broken)
+    _signed_in(store, clock, expires_at=clock["t"])
+    with pytest.raises(ChatGptSessionError):
+        mgr.access_token()
+    assert auth.token_calls == []
+
+
+@pytest.mark.parametrize("scope", [None, "openid profile email offline_access"])
+def test_sign_in_needs_the_plan_scope_in_the_token_response(env, scope):
+    auth, mgr, store, events, clock = env
+    store.set_pending_client_id("oaiapp_issued")
+    p = _params(mgr.start())
+    auth.nonce = p["nonce"]
+    status, body = _ok_tokens()
+    body = {k: v for k, v in body.items() if k != "scope"}
+    if scope is not None:
+        body["scope"] = scope
+    auth.token_responses.append((status, body))
+    mgr.handle_callback({"state": p["state"], "code": "c"})
+    assert mgr.status()["state"] == "failed" and mgr.status()["reason"] == "scope"
+    assert store.load_session() is None
+
+
+def test_refresh_that_drops_the_plan_scope_ends_the_session(env):
+    auth, mgr, store, events, clock = env
+    _signed_in(store, clock, expires_at=clock["t"])
+    auth.token_responses.append((200, {"access_token": "at2", "expires_in": 3600, "scope": "openid email"}))
+    with pytest.raises(ChatGptSessionError) as err:
+        mgr.access_token()
+    assert err.value.kind == "expired" and mgr.status()["state"] == "expired"
