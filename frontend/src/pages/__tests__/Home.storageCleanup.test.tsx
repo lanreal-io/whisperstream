@@ -116,7 +116,7 @@ function renderHome(
       downloadInFlight={overrides.downloadInFlight ?? false}
       switchingToModel={null}
       onSelectionModeChange={NOOP}
-      onSttBackendChange={NOOP}
+      onSttModelChange={NOOP}
       onShowStatus={onShowStatus}
       onConfigReload={NOOP}
       onConfigReplace={NOOP}

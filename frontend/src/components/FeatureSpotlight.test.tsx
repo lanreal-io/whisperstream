@@ -108,18 +108,55 @@ describe("FeatureSpotlight", () => {
     trigger.remove();
   });
 
-  it("swaps the body for benchmarkSlot and hides the offer content", () => {
+});
+
+describe("two-choice offers", () => {
+  const twoChoice = () =>
+    makeOffer({
+      paragraphs: [
+        { lead: "First model", text: "is the primary choice." },
+        { text: "The second model is the other choice." },
+      ],
+      link: { label: "Read the announcement", url: "https://example.com/post" },
+      secondaryCta: { kind: "deep-link", label: "Use the other", run: () => {} },
+    });
+
+  it("renders one paragraph per idea with the link at the end of the last", () => {
+    render(<FeatureSpotlight offer={twoChoice()} onAct={vi.fn()} onDismiss={vi.fn()} />);
+    const body = document.getElementById("spotlight-body")!;
+    const paragraphs = body.querySelectorAll("p");
+    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs[0].textContent).toBe("First model is the primary choice.");
+    expect(paragraphs[1]).toContainElement(screen.getByRole("link", { name: "Read the announcement" }));
+  });
+
+  it("fires the secondary and link callbacks without dismissing", () => {
+    const onActSecondary = vi.fn();
+    const onOpenLink = vi.fn();
+    const onDismiss = vi.fn();
     render(
       <FeatureSpotlight
-        offer={makeOffer()}
+        offer={twoChoice()}
         onAct={vi.fn()}
-        onDismiss={vi.fn()}
-        benchmarkSlot={<div data-testid="bench-panel">bench</div>}
+        onActSecondary={onActSecondary}
+        onOpenLink={onOpenLink}
+        onDismiss={onDismiss}
       />,
     );
-    expect(screen.getByTestId("bench-panel")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Test headline here" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Maybe later" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Read the announcement" }));
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/post");
+    fireEvent.click(screen.getByRole("button", { name: "Use the other" }));
+    expect(onActSecondary).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("orders Maybe later, the secondary choice, then the primary", () => {
+    render(<FeatureSpotlight offer={twoChoice()} onAct={vi.fn()} onDismiss={vi.fn()} />);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Maybe later",
+      "Use the other",
+      "Do the thing",
+    ]);
   });
 });
 

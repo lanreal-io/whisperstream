@@ -24,10 +24,10 @@ export interface WhatsNewStep {
 
 export const WHATS_NEW_STEPS: readonly WhatsNewStep[] = [
   {
-    feature: "Cohere Transcribe",
+    feature: "Cohere Transcribe 2",
     eyebrow: "New speech model",
-    headline: "Try Cohere Transcribe",
-    body: "A slower model for when accuracy matters most, especially in European languages.",
+    headline: "Try Cohere Transcribe 2",
+    body: "Cohere's most accurate speech model. Choose it when accuracy matters more than speed.",
     hint: "Change your Voice Recognition Model on Home.",
     hero: "cohere",
   },
@@ -52,7 +52,6 @@ export const WHATS_NEW_STEPS: readonly WhatsNewStep[] = [
 export interface LaunchOverlayGateInput {
   /** Setup complete, connected, launch beat elapsed, not dictating, no other dialog. */
   overlaysClear: boolean;
-  lockdown: boolean;
   dismissedOfferIds: readonly string[];
   /** True once the tour has appeared in this app session. */
   tourShownThisSession: boolean;
@@ -60,18 +59,18 @@ export interface LaunchOverlayGateInput {
 
 /** Launch ordering for the tour and the spotlight offers. The tour is
  *  informational and sends nothing, so Lockdown does not suppress it. Spotlight
- *  offers keep their Lockdown gate, wait for the tour ID to be resolved, and
- *  defer to the next launch when the tour showed this session. */
+ *  offers wait for the tour ID to be resolved and defer to the next launch when
+ *  the tour showed this session. Lockdown is decided per offer in `pickOffer`:
+ *  only offers marked `allowInLockdown` show under it. */
 export function launchOverlayGates({
   overlaysClear,
-  lockdown,
   dismissedOfferIds,
   tourShownThisSession,
 }: LaunchOverlayGateInput): { tour: boolean; spotlight: boolean } {
   const tourResolved = dismissedOfferIds.includes(WHATS_NEW_ID);
   return {
     tour: overlaysClear,
-    spotlight: overlaysClear && !lockdown && tourResolved && !tourShownThisSession,
+    spotlight: overlaysClear && tourResolved && !tourShownThisSession,
   };
 }
 

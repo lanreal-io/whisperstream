@@ -839,6 +839,8 @@ def _build_engine(
         "--include-module=whisperstream.stt_worker_parakeet",
         "--include-module=whisperstream.stt_worker_qwen",
         "--include-module=whisperstream.stt_worker_cohere",
+        "--include-module=whisperstream.stt_worker_cohere2",
+        "--include-module=whisperstream.cohere2_onnx",
         "--include-module=whisperstream.stt_worker_speech_gate",
         "--include-module=whisperstream.speech_gate",
         # The diarizer registry imports platform adapters by name, which

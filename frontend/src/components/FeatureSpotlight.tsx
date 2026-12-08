@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import type { ReactNode } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import type { SpotlightOffer } from "../lib/spotlightOffers";
 
@@ -12,9 +11,10 @@ import type { SpotlightOffer } from "../lib/spotlightOffers";
    announcement eyebrow, a display headline, and one primary CTA with an optional
    "Maybe later". It renders whatever `offer` it is handed and owns no app state.
 
-   When `benchmarkSlot` is provided, the card's BODY is swapped for that slot
-   under the SAME backdrop (never a second stacked z-50 backdrop) — used for the
-   Cohere benchmark hand-off.
+   An offer with a `secondaryCta` uses the wider two-choice layout: "Maybe
+   later" becomes a quiet text button on the left, and the secondary glass pill
+   sits beside the primary. `paragraphs` render one paragraph per idea, with an
+   emphasized lead, and `link` ends the last paragraph.
 --------------------------------------------------------------------------- */
 
 const dialogShellStyle = {
@@ -71,32 +71,32 @@ export interface FeatureSpotlightProps {
   offer: SpotlightOffer;
   /** Fired when the primary CTA is pressed. */
   onAct: (offer: SpotlightOffer) => void;
+  /** Fired when the secondary CTA is pressed. */
+  onActSecondary?: (offer: SpotlightOffer) => void;
+  /** Fired when the inline link is pressed. The offer stays open. */
+  onOpenLink?: (url: string) => void;
   /** Fired on "Maybe later", backdrop click, or Esc. */
   onDismiss: (offer: SpotlightOffer) => void;
-  /** When set, replaces the card body (hero + content) with this slot under the
-   *  same backdrop — the Cohere benchmark hand-off. */
-  benchmarkSlot?: ReactNode;
 }
 
-export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: FeatureSpotlightProps) {
+export function FeatureSpotlight({ offer, onAct, onActSecondary, onOpenLink, onDismiss }: FeatureSpotlightProps) {
   const laterRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion() ?? false;
-  const inBenchmark = benchmarkSlot != null;
   const required = offer.required === true;
+  const twoChoice = offer.secondaryCta !== undefined;
   const ctaRef = useRef<HTMLButtonElement>(null);
 
   // Esc dismisses; Enter is intentionally NOT bound (read-first, like the other
-  // family-A dialogs). Only active in offer mode — the slot owns its own keys.
+  // family-A dialogs).
   useEffect(() => {
-    if (inBenchmark) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         // A required offer has no dismissal.
         if (!required) onDismiss(offer);
       } else if (e.key === "Tab") {
-        const buttons = dialogRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+        const buttons = dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]");
         if (!buttons?.length) return;
         const first = buttons[0];
         const last = buttons[buttons.length - 1];
@@ -111,15 +111,14 @@ export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: Fea
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [inBenchmark, offer, onDismiss, required]);
+  }, [offer, onDismiss, required]);
 
-  // Mount-focus on the safe "Maybe later" button (offer mode only); a required
-  // offer has only its CTA.
+  // Mount-focus on the safe "Maybe later" button; a required offer has only
+  // its CTA.
   useEffect(() => {
-    if (inBenchmark) return;
     if (required) ctaRef.current?.focus();
     else laterRef.current?.focus();
-  }, [inBenchmark, required]);
+  }, [required]);
 
   // Capture before mount focus and return to the invoking surface on dismissal.
   const previousFocus = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -135,7 +134,7 @@ export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: Fea
         transition={{ duration: 0.4 }}
         className="absolute inset-0"
         style={backdropStyle}
-        onClick={() => !inBenchmark && !required && onDismiss(offer)}
+        onClick={() => !required && onDismiss(offer)}
       />
 
       <motion.div
@@ -143,17 +142,13 @@ export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: Fea
         initial={reduce ? { opacity: 0 } : { scale: 0.92, opacity: 0, y: 12 }}
         animate={reduce ? { opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 400, damping: 30, delay: 0.08 }}
-        className="relative w-[460px] max-w-[calc(100vw-40px)] overflow-hidden rounded-[var(--radius-card)]"
+        className={`relative ${twoChoice ? "w-[500px]" : "w-[460px]"} max-w-[calc(100vw-40px)] overflow-hidden rounded-[var(--radius-card)]`}
         style={dialogShellStyle}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={inBenchmark ? undefined : "spotlight-heading"}
-        aria-describedby={inBenchmark ? undefined : "spotlight-body"}
-        aria-label={inBenchmark ? "Hardware check" : undefined}
+        aria-labelledby="spotlight-heading"
+        aria-describedby="spotlight-body"
       >
-        {inBenchmark ? (
-          benchmarkSlot
-        ) : (
           <>
             {/* Hero band */}
             <div className="relative flex h-[150px] items-center justify-center overflow-hidden rounded-t-[var(--radius-card)]">
@@ -192,14 +187,58 @@ export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: Fea
               >
                 {offer.headline}
               </h2>
-              <p id="spotlight-body" className={`${offer.note ? "mb-2" : "mb-6"} max-w-[40ch] text-[13.5px] leading-relaxed text-steel`}>{offer.body}</p>
+              {offer.paragraphs ? (
+                <div id="spotlight-body" className={offer.note ? "mb-2" : "mb-6"}>
+                  {offer.paragraphs.map((paragraph, index) => {
+                    const last = index === offer.paragraphs!.length - 1;
+                    return (
+                      <p
+                        key={index}
+                        className={`${last ? "" : "mb-2.5"} max-w-[52ch] text-[13.5px] leading-relaxed text-steel`}
+                      >
+                        {paragraph.lead && (
+                          <span className="font-medium text-slate">{paragraph.lead} </span>
+                        )}
+                        {paragraph.text}
+                        {last && offer.link && (
+                          <>
+                            {" "}
+                            <a
+                              href={offer.link.url}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                onOpenLink?.(offer.link!.url);
+                              }}
+                              className="cursor-pointer font-medium text-frost-deep underline decoration-1 underline-offset-2 transition-colors hover:decoration-current dark:text-frost"
+                              style={{ textDecorationColor: "color-mix(in srgb, currentColor 35%, transparent)" }}
+                            >
+                              {offer.link.label}
+                            </a>
+                          </>
+                        )}
+                      </p>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p id="spotlight-body" className={`${offer.note ? "mb-2" : "mb-6"} max-w-[40ch] text-[13.5px] leading-relaxed text-steel`}>{offer.body}</p>
+              )}
               {offer.note && (
                 <p className="mb-6 text-[12px] leading-relaxed text-steel">{offer.note}</p>
               )}
 
               {/* primary pill LAST in DOM -> right side; row right-aligned (app convention) */}
               <div className="flex items-center justify-end gap-2.5">
-                {!required && (
+                {!required && twoChoice && (
+                  <button
+                    ref={laterRef}
+                    onClick={() => onDismiss(offer)}
+                    className="mr-auto cursor-pointer rounded-lg px-1 py-2 text-[13px] font-medium text-steel transition-colors duration-200 hover:text-slate"
+                  >
+                    Maybe later
+                  </button>
+                )}
+                {!required && !twoChoice && (
                   <button
                     ref={laterRef}
                     onClick={() => onDismiss(offer)}
@@ -209,10 +248,19 @@ export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: Fea
                     Maybe later
                   </button>
                 )}
+                {offer.secondaryCta && (
+                  <button
+                    onClick={() => onActSecondary?.(offer)}
+                    className="cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[13px] font-medium text-slate transition-all duration-200"
+                    style={glassPillStyle}
+                  >
+                    {offer.secondaryCta.label}
+                  </button>
+                )}
                 <button
                   ref={ctaRef}
                   onClick={() => onAct(offer)}
-                  className="cursor-pointer rounded-full px-5 py-2 text-[13px] font-medium text-white transition-all duration-200"
+                  className="cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[13px] font-medium text-white transition-all duration-200"
                   style={gradientPillStyle}
                 >
                   {offer.cta.label}
@@ -220,7 +268,6 @@ export function FeatureSpotlight({ offer, onAct, onDismiss, benchmarkSlot }: Fea
               </div>
             </div>
           </>
-        )}
       </motion.div>
     </div>
   );

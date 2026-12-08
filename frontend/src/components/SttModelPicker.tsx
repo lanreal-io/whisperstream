@@ -1,6 +1,10 @@
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { HoverTooltip } from "./HoverTooltip";
-import type { SttBackend } from "../lib/languages";
+import {
+  STT_CHOICE_LABELS,
+  sttChoiceBadge,
+  type SttModelChoice,
+} from "../lib/languages";
 
 /**
  * The Home model row's speech-model picker.
@@ -11,9 +15,11 @@ import type { SttBackend } from "../lib/languages";
  * ships two (`adornment` inside the row button, `renderOptionAction` outside
  * it), which is exactly what the locked design needs.
  *
- * Parakeet, Cohere, and advanced Qwen choices reuse this picker. Parakeet's English-only and
- * multilingual artifacts stay behind the single `NVIDIA Parakeet` choice
- * (scope.md); the host resolves which exact artifact a pick lands on.
+ * Each Cohere model is its own row; Parakeet's English-only and multilingual
+ * artifacts stay behind the single `NVIDIA Parakeet` row, and the host
+ * resolves which exact artifact a pick lands on. Badges come from
+ * `sttChoiceBadge`: Nano is Fastest, Transcribe 2 is Best quality, and
+ * Parakeet reads Legacy in the languages Cohere covers.
  *
  * Trailing state is icon-only, and the meaning rides on the accessible name
  * rather than the glyph shape:
@@ -36,28 +42,23 @@ import type { SttBackend } from "../lib/languages";
 export type SttModelOptionState = "selected" | "downloaded" | "absent";
 
 export interface SttModelPickerOption {
-  backend: SttBackend;
+  choice: SttModelChoice;
   state: SttModelOptionState;
   /** Downloaded artifacts that are configured or loaded are protected: the
    *  backend refuses to delete them, so the UI must not offer it either. */
   deletable?: boolean;
 }
 
-/** Locked user-facing names. Never a version, never a variant. */
-export const STT_MODEL_LABELS: Record<SttBackend, string> = {
-  parakeet: "NVIDIA Parakeet",
-  qwen: "Qwen3 ASR",
-  cohere: "Cohere Transcribe",
-};
-
 interface SttModelPickerProps {
-  value: SttBackend;
-  /** Rendered in the given order; Parakeet leads for dual-support languages. */
+  value: SttModelChoice;
+  /** Rendered in the given order (`getPickerChoicesForLanguage`). */
   options: SttModelPickerOption[];
-  onChange: (backend: SttBackend) => void;
+  /** Dictation language; decides whether Parakeet reads Legacy. */
+  language: string | null | undefined;
+  onChange: (choice: SttModelChoice) => void;
   /** The row's trash was activated. The host opens the deletion confirmation;
    *  nothing is removed from here. */
-  onRequestDelete: (backend: SttBackend) => void;
+  onRequestDelete: (choice: SttModelChoice) => void;
   /** True while a model operation owns the recognizer. */
   disabled?: boolean;
 }
@@ -65,32 +66,32 @@ interface SttModelPickerProps {
 export function SttModelPicker({
   value,
   options,
+  language,
   onChange,
   onRequestDelete,
   disabled = false,
 }: SttModelPickerProps) {
-  const stateByBackend = new Map(
-    options.map((option) => [option.backend, option]),
+  const stateByChoice = new Map(
+    options.map((option) => [option.choice, option]),
   );
 
-  const dropdownOptions: DropdownOption<SttBackend>[] = options.map(
-    ({ backend, state }) => ({
-      value: backend,
-      label: STT_MODEL_LABELS[backend],
-      badge:
-        backend === "parakeet"
-          ? { label: "Fastest", tone: "frost" }
-          : backend === "cohere"
-            ? { label: "Best quality", tone: "frost" }
-            : undefined,
+  const dropdownOptions: DropdownOption<SttModelChoice>[] = options.map(
+    ({ choice, state }) => {
+      const badge = sttChoiceBadge(choice, language);
+      return {
+      value: choice,
+      label: STT_CHOICE_LABELS[choice],
+      badge: badge
+        ? { label: badge, tone: badge === "Legacy" ? "neutral" : "frost" }
+        : undefined,
       badgeInOptionsOnly: true,
       // A description, not a name: it states which model is running without
       // relabelling the row and without reading as something to activate.
       accessibleDescription:
         state === "selected"
-          ? `Current model: ${STT_MODEL_LABELS[backend]}`
+          ? `Current model: ${STT_CHOICE_LABELS[choice]}`
           : state === "absent"
-            ? `Download ${STT_MODEL_LABELS[backend]}`
+            ? `Download ${STT_CHOICE_LABELS[choice]}`
             : undefined,
       // Only the absent state uses the in-button slot, so the collapsed trigger
       // (which always shows the SELECTED option) never carries a glyph.
@@ -104,23 +105,25 @@ export function SttModelPicker({
             <HoverTooltip
               side="auto"
               width="w-44"
-              content={`Download ${STT_MODEL_LABELS[backend]}`}
+              content={`Download ${STT_CHOICE_LABELS[choice]}`}
             >
               <DownloadGlyph />
             </HoverTooltip>
           </span>
         ) : undefined,
-    }),
+      };
+    },
   );
 
   return (
-    <Dropdown<SttBackend>
+    <Dropdown<SttModelChoice>
       value={value}
       options={dropdownOptions}
       onChange={onChange}
       disabled={disabled}
       ariaLabel="Voice recognition model"
-      triggerClassName="w-[168px]"
+      // Fits `Cohere Transcribe 2 Nano` without truncating.
+      triggerClassName="w-[232px]"
       // Wider than the trigger on purpose: the option rows give up 40px of
       // right padding to the action slot, and at the trigger's own width
       // `NVIDIA Parakeet` wrapped onto two lines behind the check.
@@ -132,7 +135,7 @@ export function SttModelPicker({
       // to be able to reach it while the panel is open.
       optionActionsFocusable
       renderOptionAction={(option) => {
-        const entry = stateByBackend.get(option.value);
+        const entry = stateByChoice.get(option.value);
         if (!entry) return null;
         if (entry.state === "selected") {
           // Purely visual: the sentence lives on the option's
@@ -146,7 +149,7 @@ export function SttModelPicker({
         if (entry.state !== "downloaded" || entry.deletable === false) {
           return null;
         }
-        const label = `Delete ${STT_MODEL_LABELS[option.value]}`;
+        const label = `Delete ${STT_CHOICE_LABELS[option.value]}`;
         return (
           <HoverTooltip side="auto" width="w-44" content={label}>
             <button

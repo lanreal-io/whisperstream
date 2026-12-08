@@ -2,24 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { useSpotlightPopupGate } from "../lib/useSpotlightPopupGate";
 import type { AppConfig } from "../lib/api/config";
 import { FeatureSpotlight } from "./FeatureSpotlight";
-import { SpotlightBenchmark } from "./spotlight/SpotlightBenchmark";
-import { OFFERS, pickOffer } from "../lib/spotlightOffers";
-import type { SpotlightNav, SpotlightOffer } from "../lib/spotlightOffers";
+import { OFFERS, offerForPlatform, pickOffer } from "../lib/spotlightOffers";
+import type { SpotlightCta, SpotlightNav, SpotlightOffer } from "../lib/spotlightOffers";
 
 /* ---------------------------------------------------------------------------
-   FeatureSpotlightHost — owns launch selection, dismissal persistence, and the
-   benchmark hand-off for the reusable upgrade-offer overlay. Mounts inside
-   ReadyApp (post-EULA), at lowest priority: it only auto-shows once `gatesClear`
-   is true (setup complete, not under lockdown, and the launch-time
-   update/error/EULA popups have had their moment).
+   FeatureSpotlightHost — owns launch selection and dismissal persistence for
+   the reusable upgrade-offer overlay. Mounts inside ReadyApp (post-EULA), at
+   lowest priority: it only auto-shows once `gatesClear` is true (setup
+   complete, and the launch-time update/error/EULA popups have had their
+   moment). Lockdown is decided per offer by `pickOffer`.
 
    Dev preview: `?forceSpotlight=<offerId>` shows any offer (including devOnly
    ones) regardless of gates, and never persists a dismissal.
 --------------------------------------------------------------------------- */
-
-function benchmarkLabel(benchModelId: string): string {
-  return benchModelId === "cohere-transcribe" ? "Cohere transcribe" : benchModelId;
-}
 
 function forcedOfferId(): string | null {
   if (!import.meta.env.DEV || typeof window === "undefined") return null;
@@ -36,8 +31,8 @@ export interface FeatureSpotlightHostProps {
   /** Persist that an offer is resolved (dismissed or acted on) so it never
    *  re-nags. No-op for the dev-forced preview. */
   onResolveOffer: (offerId: string) => void;
-  /** True once setup is complete, lockdown is off, and higher-priority launch
-   *  popups have had their chance. The host defers until then. */
+  /** True once setup is complete and higher-priority launch popups have had
+   *  their chance. The host defers until then. */
   gatesClear: boolean;
   /** Standard history needs a recovery key (required one-time offer). */
   historyRecoveryNeedsSetup?: boolean;
@@ -70,7 +65,6 @@ export function FeatureSpotlightHost({
     hasMeetings,
   };
   const [offer, setOffer] = useState<SpotlightOffer | null>(null);
-  const [inBenchmark, setInBenchmark] = useState(false);
   const forcedRef = useRef(false);
   const selectedRef = useRef(false);
   const forced = forcedOfferId();
@@ -112,31 +106,24 @@ export function FeatureSpotlightHost({
   const isForced = forced != null;
   // Pause for dictation and higher-priority surfaces without resolving the offer.
   if (!isForced && (!gatesClear || !popupsClear)) return null;
-  const displayOffer = offer.bodyFor ? { ...offer, body: offer.bodyFor({ platform }) } : offer;
+  const displayOffer = offerForPlatform(offer, platform);
   const resolve = () => {
     if (!isForced) onResolveOffer(offer.id);
   };
   const close = () => {
-    setInBenchmark(false);
     setOffer(null);
   };
 
-  const handleAct = (o: SpotlightOffer) => {
-    switch (o.cta.kind) {
-      case "deep-link":
-        o.cta.run(nav);
-        resolve();
-        close();
-        break;
-      case "benchmark":
-        setInBenchmark(true);
-        break;
-      case "external":
-        if (typeof window !== "undefined") window.open(o.cta.url, "_blank", "noopener");
-        resolve();
-        close();
-        break;
-    }
+  // Either choice runs its action, then resolves and closes the offer.
+  const runCta = (cta: SpotlightCta) => {
+    if (cta.kind === "deep-link") cta.run(nav);
+    else if (typeof window !== "undefined") window.open(cta.url, "_blank", "noopener");
+    resolve();
+    close();
+  };
+  const handleAct = (o: SpotlightOffer) => runCta(o.cta);
+  const handleActSecondary = (o: SpotlightOffer) => {
+    if (o.secondaryCta) runCta(o.secondaryCta);
   };
 
   const handleDismiss = () => {
@@ -144,20 +131,19 @@ export function FeatureSpotlightHost({
     close();
   };
 
-  const benchmarkSlot =
-    inBenchmark && offer.cta.kind === "benchmark" ? (
-      <SpotlightBenchmark
-        modelLabel={benchmarkLabel(offer.cta.benchModelId)}
-        onBack={() => setInBenchmark(false)}
-        onUse={() => {
-          // STUB: no real backend yet. Resolve the offer and close.
-          resolve();
-          close();
-        }}
-      />
-    ) : undefined;
+  // Reading the announcement leaves the offer open so the user can still pick.
+  const handleOpenLink = (url: string) => {
+    if (nav.openExternal) nav.openExternal(url);
+    else if (typeof window !== "undefined") window.open(url, "_blank", "noopener");
+  };
 
   return (
-    <FeatureSpotlight offer={displayOffer} onAct={handleAct} onDismiss={handleDismiss} benchmarkSlot={benchmarkSlot} />
+    <FeatureSpotlight
+      offer={displayOffer}
+      onAct={handleAct}
+      onActSecondary={handleActSecondary}
+      onOpenLink={handleOpenLink}
+      onDismiss={handleDismiss}
+    />
   );
 }

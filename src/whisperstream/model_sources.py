@@ -200,3 +200,54 @@ MODEL_SOURCES["nemotron-3-diarization-coreml-offline"] = {
             "size": 198654080, "sha256": "bab76e5f190d0e4a4e174e7fcb1e9beea58c6b2be56e665e2cac8fba6d10f7f1"},
     },
 }
+
+
+# Cohere Transcribe 2 and 2 Nano: Lanreal's ONNX INT8 export of the official
+# Apache-2.0 CohereLabs weights (scripts/export_cohere_transcribe_onnx.py).
+# File pins come from each upload folder's build-receipt.json. An artifact
+# enters MODEL_SOURCES only once its Hugging Face repo and immutable revision
+# are filled in; until then the app reports it as not yet downloadable.
+COHERE_TRANSCRIBE_2_SOURCES = {
+    "cohere-transcribe-2-nano-int8": {
+        "repo": "whisperstream/cohere-transcribe-2-nano-int8",
+        "revision": "744d0bb6d012f17a6c498cccbce5eaf53a567680",
+        "files": {
+            "preprocessor.onnx": {
+                "size": 1192392,
+                "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
+            "encoder.int8.onnx": {
+                "size": 498042132,
+                "sha256": "4eb3f8f659b2fe993bee209a9a66554cefe011cb34ffc47a3b8e9f41e461f1cc"},
+            "decoder.int8.onnx": {
+                "size": 142881678,
+                "sha256": "cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181"},
+            "tokens.txt": {
+                "size": 223816,
+                "sha256": "bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b"},
+        },
+    },
+    "cohere-transcribe-2-int8": {
+        "repo": "whisperstream/cohere-transcribe-2-int8",
+        "revision": "e48e1ab169797e62d37dec585f9950f10da6d965",
+        "files": {
+            "decoder.int8.onnx": {
+                "size": 202440629,
+                "sha256": "30560c89fa6b082ec13d0766f338673f2e98d9cc6cbfccd565f4e7ff6f619812"},
+            "encoder.int8.onnx": {
+                "size": 8856343,
+                "sha256": "d0c949c9154f5e70e1b800ecc17dd7b2fef2199f69c8f3da8833a39e5fc56c4a"},
+            "encoder.int8.onnx.data": {
+                "size": 2705631232,
+                "sha256": "3b26529bb15f0bb94c6e039bdaf8238c0e93b8d736ba2c200888292397e5bcc0"},
+            "preprocessor.onnx": {
+                "size": 1192392,
+                "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
+            "tokens.txt": {
+                "size": 223816,
+                "sha256": "bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b"},
+        },
+    },
+}
+for _artifact, _source in COHERE_TRANSCRIBE_2_SOURCES.items():
+    if _source["repo"] and _source["revision"] and _source["files"]:
+        MODEL_SOURCES[_artifact] = _source

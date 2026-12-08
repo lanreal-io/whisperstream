@@ -6,7 +6,7 @@ use std::process;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::bridge::FluidAudio;
+use crate::bridge::{CohereAudio, FluidAudio};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
@@ -17,6 +17,11 @@ use crate::protocol::{
 use crate::REQUIRED_SAMPLE_RATE;
 
 const ENGINE_ID: &str = "parakeet";
+const COHERE_ENGINE_ID: &str = "cohere2";
+const COHERE_LANGUAGES: &[&str] = &[
+    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+];
+const WARMUP_SAMPLES: usize = 16_000;
 const MODEL_NAME: &str = "parakeet-tdt-0.6b-v3";
 const DIAGNOSTIC_DIR_ENV: &str = "WHISPERSTREAM_STT_WORKER_DIAGNOSTIC_DIR";
 const TEST_DELAY_OPERATION_ENV: &str = "WHISPERSTREAM_STT_WORKER_TEST_DELAY_OPERATION";
@@ -41,6 +46,14 @@ const REQUIRED_MODEL_ASSETS: &[&str] = &[
     "Decoder.mlmodelc/model.mil",
     "JointDecisionv3.mlmodelc/model.mil",
     "parakeet_v3_vocab.json",
+];
+
+const REQUIRED_COHERE_ASSETS: &[&str] = &[
+    "cohere_encoder.mlmodelc/model.mil",
+    "cohere_encoder.mlmodelc/weights/weight.bin",
+    "cohere_decoder_cache_external_v3.mlmodelc/model.mil",
+    "cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin",
+    "vocab.json",
 ];
 
 #[derive(Debug)]
@@ -227,28 +240,46 @@ impl Diagnostics {
     }
 }
 
+struct CohereState {
+    audio: CohereAudio,
+    model_name: String,
+    mode: String,
+    language: Option<String>,
+}
+
 struct Runtime {
+    /// The backend this process serves, fixed by the first negotiated hello.
+    engine: Option<&'static str>,
     audio: Option<FluidAudio>,
+    cohere: Option<CohereState>,
 }
 
 impl Runtime {
     fn new() -> Self {
-        Self { audio: None }
+        Self { engine: None, audio: None, cohere: None }
+    }
+
+    fn engine_id(&self) -> &'static str {
+        self.engine.unwrap_or(ENGINE_ID)
     }
 
     fn loaded(&self) -> bool {
         self.audio
             .as_ref()
             .is_some_and(FluidAudio::is_asr_available)
+            || self.cohere.as_ref().is_some_and(|state| state.audio.is_ready())
     }
 
     fn unload(&mut self) {
         if let Some(audio) = self.audio.take() {
             audio.cleanup();
         }
+        if let Some(state) = self.cohere.take() {
+            state.audio.cleanup();
+        }
     }
 
-    fn model_root() -> Result<PathBuf, NativeError> {
+    fn models_root() -> Result<PathBuf, NativeError> {
         let home = env::var_os("CFFIXED_USER_HOME")
             .filter(|value| !value.is_empty())
             .or_else(|| env::var_os("HOME").filter(|value| !value.is_empty()))
@@ -259,27 +290,25 @@ impl Runtime {
                     "home environment is absent",
                 )
             })?;
-        Ok(PathBuf::from(home)
-            .join("Library/Application Support/FluidAudio/Models")
-            .join(MODEL_NAME))
+        Ok(PathBuf::from(home).join("Library/Application Support/FluidAudio/Models"))
     }
 
-    fn validate_model_assets() -> Result<(), NativeError> {
-        let root = Self::model_root()?;
-        if REQUIRED_MODEL_ASSETS
-            .iter()
-            .any(|relative| !root.join(relative).is_file())
-        {
+    fn validate_model_assets(folder: &str, required: &[&str]) -> Result<PathBuf, NativeError> {
+        let root = Self::models_root()?.join(folder);
+        if required.iter().any(|relative| !root.join(relative).is_file()) {
             return Err(NativeError::new(
                 "MacSttModelUnavailable",
                 "prewarmed FluidAudio model assets are unavailable",
                 "required cache asset is absent",
             ));
         }
-        Ok(())
+        Ok(root)
     }
 
     fn load(&mut self, body: &Map<String, Value>) -> Result<Map<String, Value>, DispatchError> {
+        if self.engine_id() == COHERE_ENGINE_ID {
+            return self.load_cohere(body);
+        }
         if body.len() != 1 || body.get("model_name").and_then(Value::as_str) != Some(MODEL_NAME) {
             return Err(ProtocolError::validation(
                 "macOS Parakeet load requires the supported model_name",
@@ -289,7 +318,7 @@ impl Runtime {
         if self.loaded() {
             return Ok(lifecycle_body("ready", true));
         }
-        Self::validate_model_assets().map_err(DispatchError::Native)?;
+        Self::validate_model_assets(MODEL_NAME, REQUIRED_MODEL_ASSETS).map_err(DispatchError::Native)?;
         self.unload();
         let audio = FluidAudio::new().map_err(|error| {
             DispatchError::Native(NativeError::new(
@@ -316,11 +345,52 @@ impl Runtime {
         Ok(lifecycle_body("ready", true))
     }
 
+    fn load_cohere(&mut self, body: &Map<String, Value>) -> Result<Map<String, Value>, DispatchError> {
+        if body.keys().any(|key| !matches!(key.as_str(), "model_name" | "transcript_mode" | "forced_language")) {
+            return Err(ProtocolError::validation("unsupported macOS Cohere load field").into());
+        }
+        let model_name = body.get("model_name").and_then(Value::as_str).unwrap_or_default();
+        let (folder, checkpoint) = cohere_asset(model_name)
+            .ok_or_else(|| ProtocolError::validation("Unknown Cohere Transcribe 2 model"))?;
+        let mode = transcript_mode(body.get("transcript_mode"))?;
+        let language = cohere_language(body.get("forced_language"))?;
+        if let Some(state) = self.cohere.as_mut() {
+            if state.model_name == model_name && state.mode == mode && state.audio.is_ready() {
+                state.language = language;
+                return Ok(lifecycle_body("ready", true));
+            }
+        }
+        let root = Self::validate_model_assets(folder, REQUIRED_COHERE_ASSETS).map_err(DispatchError::Native)?;
+        self.unload();
+        let audio = CohereAudio::new().map_err(|error| {
+            DispatchError::Native(NativeError::new(
+                "FluidAudioBridgeError",
+                "FluidAudio bridge creation failed",
+                error,
+            ))
+        })?;
+        audio.load(&root, checkpoint).map_err(|error| {
+            DispatchError::Native(NativeError::new(
+                "FluidAudioInitializationError",
+                "FluidAudio Cohere initialization failed",
+                error,
+            ))
+        })?;
+        // One silent decode so the first dictation is not a cold Neural
+        // Engine pass. Best effort: a real decode reports real failures.
+        let _ = audio.transcribe_samples(&[0.0; WARMUP_SAMPLES], language.as_deref(), mode);
+        self.cohere = Some(CohereState { audio, model_name: model_name.to_owned(), mode: mode.to_owned(), language });
+        Ok(lifecycle_body("ready", true))
+    }
+
     fn transcribe(
         &self,
         request: &Request,
         payload: &[u8],
     ) -> Result<Map<String, Value>, DispatchError> {
+        if self.engine_id() == COHERE_ENGINE_ID {
+            return self.transcribe_cohere(request, payload);
+        }
         if request.body.keys().any(|key| key != "audio") {
             if request.body.contains_key("language") {
                 return Err(ProtocolError::capability(
@@ -354,14 +424,79 @@ impl Runtime {
         Ok(result.body)
     }
 
+    fn transcribe_cohere(
+        &self,
+        request: &Request,
+        payload: &[u8],
+    ) -> Result<Map<String, Value>, DispatchError> {
+        // TRANSCRIPT DATA - DO NOT LOG.
+        if request.body.keys().any(|key| key != "audio" && key != "language_override") {
+            return Err(ProtocolError::validation("unsupported macOS Cohere transcription field").into());
+        }
+        let (samples, sample_rate) = decode_audio(request, payload)?;
+        if sample_rate != REQUIRED_SAMPLE_RATE {
+            return Err(ProtocolError::validation("FluidAudio requires 16000 Hz audio").into());
+        }
+        let state = self.cohere.as_ref().ok_or_else(|| {
+            DispatchError::Native(NativeError::new(
+                "MacSttNotLoaded",
+                "macOS Cohere runtime is not loaded",
+                "load must complete before inference",
+            ))
+        })?;
+        let language = match request.body.get("language_override") {
+            None => state.language.clone(),
+            Some(value) => cohere_language(Some(value))?,
+        };
+        let text = state
+            .audio
+            .transcribe_samples(&samples, language.as_deref(), &state.mode)
+            .map_err(|error| {
+                DispatchError::Native(NativeError::new(
+                    "FluidAudioTranscriptionError",
+                    "FluidAudio transcription failed",
+                    error,
+                ))
+            })?;
+        let mut body = object([("text", Value::String(text))]);
+        if request.operation == "preview" {
+            body.insert("busy".into(), Value::Bool(false));
+            body.insert("metadata".into(), Value::String("text".into()));
+        }
+        Ok(body)
+    }
+
+    fn capabilities(&self) -> Map<String, Value> {
+        if self.engine_id() != COHERE_ENGINE_ID {
+            return Map::new();
+        }
+        object([
+            (
+                "preview",
+                Value::Object(object([
+                    ("metadata", Value::String("text".into())),
+                    ("nonblocking_admission", Value::Bool(true)),
+                ])),
+            ),
+            (
+                "language_hint",
+                Value::Object(object([("dynamic_updates", Value::Bool(true))])),
+            ),
+        ])
+    }
+
     fn dispatch(
         &mut self,
         request: &Request,
         payload: &[u8],
     ) -> Result<(Map<String, Value>, bool), DispatchError> {
-        if request.backend != ENGINE_ID {
-            return Err(ProtocolError::validation("worker backend is unavailable").into());
-        }
+        let backend = match (self.engine, request.backend.as_str()) {
+            (Some(engine), backend) if engine == backend => engine,
+            (None, ENGINE_ID) if request.operation == "hello" => ENGINE_ID,
+            (None, COHERE_ENGINE_ID) if request.operation == "hello" => COHERE_ENGINE_ID,
+            _ => return Err(ProtocolError::validation("worker backend is unavailable").into()),
+        };
+        let cohere = backend == COHERE_ENGINE_ID;
         let no_payload = || {
             if payload.is_empty() {
                 Ok(())
@@ -389,12 +524,13 @@ impl Runtime {
                         ProtocolError::mismatch("no mutually supported protocol version").into(),
                     );
                 }
+                self.engine = Some(backend);
                 Ok((
                     object([
                         ("selected_version", Value::Number(PROTOCOL_VERSION.into())),
                         ("worker_pid", Value::Number(process::id().into())),
-                        ("engine_id", Value::String(ENGINE_ID.into())),
-                        ("capabilities", Value::Object(Map::new())),
+                        ("engine_id", Value::String(backend.into())),
+                        ("capabilities", Value::Object(self.capabilities())),
                         (
                             "limits",
                             Value::Object(object([
@@ -426,7 +562,7 @@ impl Runtime {
                 let loaded = self.loaded();
                 Ok((
                     object([
-                        ("engine_id", Value::String(ENGINE_ID.into())),
+                        ("engine_id", Value::String(backend.into())),
                         (
                             "state",
                             Value::String(if loaded { "ready" } else { "idle" }.into()),
@@ -437,11 +573,28 @@ impl Runtime {
                 ))
             }
             "transcribe" | "transcribe_chunk" => Ok((self.transcribe(request, payload)?, false)),
+            "preview" if cohere => Ok((self.transcribe(request, payload)?, false)),
             "preview" => {
                 Err(ProtocolError::capability("macOS Parakeet preview is unsupported").into())
             }
             "update_hotwords" => {
-                Err(ProtocolError::capability("macOS Parakeet hotwords are unsupported").into())
+                Err(ProtocolError::capability("macOS FluidAudio hotwords are unsupported").into())
+            }
+            "set_language_hint" if cohere => {
+                no_payload()?;
+                if request.body.keys().any(|key| key != "language") {
+                    return Err(ProtocolError::validation("unsupported language hint field").into());
+                }
+                // Unloaded: the supervisor carries the hint in its next load body.
+                let language = cohere_language(request.body.get("language"))?;
+                if let Some(state) = self.cohere.as_mut() {
+                    state.language = language;
+                }
+                let loaded = self.loaded();
+                Ok((
+                    object([("updated", Value::Bool(true)), ("loaded", Value::Bool(loaded))]),
+                    false,
+                ))
             }
             "set_language_hint" => Err(ProtocolError::capability(
                 "macOS Parakeet language hints are unsupported",
@@ -457,6 +610,35 @@ impl Runtime {
             }
             _ => Err(ProtocolError::validation("unsupported worker operation").into()),
         }
+    }
+}
+
+/// Logical Cohere Transcribe 2 artifact ids (shared with Windows) mapped to
+/// the FluidAudio CoreML folder the Mac lifecycle installs and the checkpoint.
+fn cohere_asset(model_name: &str) -> Option<(&'static str, &'static str)> {
+    match model_name {
+        "cohere-transcribe-2-nano-int8" => Some(("cohere-transcribe-2.0-nano-coreml", "2.0-nano")),
+        "cohere-transcribe-2-int8" => Some(("cohere-transcribe-2.0-coreml", "2.0")),
+        _ => None,
+    }
+}
+
+fn transcript_mode(value: Option<&Value>) -> Result<&'static str, ProtocolError> {
+    match value.and_then(Value::as_str) {
+        Some("clean") => Ok("clean"),
+        Some("verbatim") => Ok("verbatim"),
+        _ => Err(ProtocolError::validation("transcript_mode must be 'clean' or 'verbatim'")),
+    }
+}
+
+/// A missing or null language lets the model detect it.
+fn cohere_language(value: Option<&Value>) -> Result<Option<String>, ProtocolError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(language)) if COHERE_LANGUAGES.contains(&language.as_str()) => {
+            Ok(Some(language.clone()))
+        }
+        _ => Err(ProtocolError::validation("Unsupported Cohere Transcribe language")),
     }
 }
 
@@ -564,13 +746,13 @@ pub fn run_protocol_worker() -> i32 {
             Ok(frame) => frame,
             Err(ReadFrameError::Eof) => {
                 runtime.unload();
-                let _ = diagnostics.marker(ENGINE_ID, "eof", None, "complete");
+                let _ = diagnostics.marker(runtime.engine_id(), "eof", None, "complete");
                 return 0;
             }
             Err(ReadFrameError::Fatal(error)) => {
                 let _ =
-                    send_protocol_error(&mut output, (None, None, Some(ENGINE_ID.into())), &error);
-                let _ = diagnostics.marker(ENGINE_ID, "malformed_frame", None, "fatal");
+                    send_protocol_error(&mut output, (None, None, Some(runtime.engine_id().into())), &error);
+                let _ = diagnostics.marker(runtime.engine_id(), "malformed_frame", None, "fatal");
                 return 2;
             }
             Err(ReadFrameError::Io(error)) => {
@@ -711,6 +893,94 @@ mod tests {
         };
         let (body, _) = runtime_dispatch_without_model(runtime, &hello);
         assert_eq!(body.get("capabilities"), Some(&Value::Object(Map::new())));
+    }
+
+    fn request(operation: &str, backend: &str, body: Map<String, Value>) -> Request {
+        Request {
+            request_id: format!("test-{operation}"),
+            operation: operation.into(),
+            backend: backend.into(),
+            body,
+        }
+    }
+
+    fn hello(backend: &str) -> Request {
+        request(
+            "hello",
+            backend,
+            object([(
+                "supported_versions",
+                Value::Array(vec![Value::Number(PROTOCOL_VERSION.into())]),
+            )]),
+        )
+    }
+
+    #[test]
+    fn cohere_hello_advertises_text_preview_and_dynamic_language_hint() {
+        let mut runtime = Runtime::new();
+        let (body, _) = runtime.dispatch(&hello(COHERE_ENGINE_ID), &[]).expect("hello");
+        assert_eq!(body.get("engine_id"), Some(&Value::String(COHERE_ENGINE_ID.into())));
+        let expected = serde_json::json!({
+            "preview": {"metadata": "text", "nonblocking_admission": true},
+            "language_hint": {"dynamic_updates": true},
+        });
+        assert_eq!(body.get("capabilities"), Some(&expected));
+    }
+
+    #[test]
+    fn negotiated_backend_is_fixed_for_the_process() {
+        let mut runtime = Runtime::new();
+        runtime.dispatch(&hello(COHERE_ENGINE_ID), &[]).expect("hello");
+        let health = request("health", ENGINE_ID, Map::new());
+        assert!(matches!(runtime.dispatch(&health, &[]), Err(DispatchError::Protocol(_))));
+        let mut unknown = Runtime::new();
+        assert!(matches!(unknown.dispatch(&hello("qwen"), &[]), Err(DispatchError::Protocol(_))));
+    }
+
+    #[test]
+    fn cohere_load_validates_artifact_mode_and_language_before_files() {
+        let mut runtime = Runtime::new();
+        runtime.dispatch(&hello(COHERE_ENGINE_ID), &[]).expect("hello");
+        for body in [
+            serde_json::json!({"model_name": "parakeet-tdt-0.6b-v3", "transcript_mode": "clean"}),
+            serde_json::json!({"model_name": "cohere-transcribe-2-nano-int8", "transcript_mode": "tidy"}),
+            serde_json::json!({"model_name": "cohere-transcribe-2-nano-int8", "transcript_mode": "clean",
+                               "forced_language": "xx"}),
+            serde_json::json!({"model_name": "cohere-transcribe-2-nano-int8", "transcript_mode": "clean",
+                               "model_dir": "/elsewhere"}),
+        ] {
+            let load = request("load", COHERE_ENGINE_ID, body.as_object().unwrap().clone());
+            assert!(matches!(runtime.dispatch(&load, &[]), Err(DispatchError::Protocol(_))));
+        }
+    }
+
+    #[test]
+    fn cohere_language_hint_accepts_supported_codes_and_detection() {
+        let mut runtime = Runtime::new();
+        runtime.dispatch(&hello(COHERE_ENGINE_ID), &[]).expect("hello");
+        for language in [Value::String("ja".into()), Value::Null] {
+            let hint = request("set_language_hint", COHERE_ENGINE_ID, object([("language", language)]));
+            let (body, _) = runtime.dispatch(&hint, &[]).expect("hint");
+            assert_eq!(body.get("updated"), Some(&Value::Bool(true)));
+        }
+        let bad = request("set_language_hint", COHERE_ENGINE_ID, object([("language", Value::String("xx".into()))]));
+        assert!(matches!(runtime.dispatch(&bad, &[]), Err(DispatchError::Protocol(_))));
+    }
+
+    #[test]
+    fn parakeet_keeps_preview_and_language_hints_unsupported() {
+        let mut runtime = Runtime::new();
+        runtime.dispatch(&hello(ENGINE_ID), &[]).expect("hello");
+        let hint = request("set_language_hint", ENGINE_ID, object([("language", Value::String("en".into()))]));
+        assert!(matches!(runtime.dispatch(&hint, &[]), Err(DispatchError::Protocol(_))));
+    }
+
+    #[test]
+    fn cohere_assets_map_to_pinned_fluidaudio_folders() {
+        assert_eq!(cohere_asset("cohere-transcribe-2-nano-int8"),
+                   Some(("cohere-transcribe-2.0-nano-coreml", "2.0-nano")));
+        assert_eq!(cohere_asset("cohere-transcribe-2-int8"), Some(("cohere-transcribe-2.0-coreml", "2.0")));
+        assert_eq!(cohere_asset("cohere-transcribe-03-2026-int8"), None);
     }
 
     fn runtime_dispatch_without_model(

@@ -56,7 +56,8 @@ import {
   resolveSelectionModeChange,
   resolveSttExecution,
   sttArtifactBackend,
-  sttArtifactForBackendChoice,
+  sttArtifactForChoice,
+  type SttModelChoice,
   sttArtifactFromRegistryId,
   sttArtifactRegistryId,
   sttRoutingPatch,
@@ -1420,7 +1421,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         return;
       }
       try {
-        // Only the five routing fields are rolled back, over whatever the
+        // Only the routing fields are rolled back, over whatever the
         // config is now, so an unrelated setting saved in the same window is
         // not clobbered by a stale whole-config write.
         const savedRevision = ++configEditRevision.current;
@@ -1430,6 +1431,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             stt_backend: previous.stt_backend,
             parakeet_model: previous.parakeet_model,
             qwen_force_language: previous.qwen_force_language,
+            cohere_model: previous.cohere_model,
+            stt_automatic_lineup: previous.stt_automatic_lineup ?? 1,
           });
         if (configEditRevision.current === savedRevision) setConfig(saved);
         setConfigSaveRevision((revision) => revision + 1);
@@ -1621,6 +1624,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         selectionMode: config.stt_model_selection_mode,
         activeBackend: config.stt_backend,
         parakeetModel: config.parakeet_model,
+        cohereModel: config.cohere_model,
+        lineup: config.stt_automatic_lineup,
         loadedArtifact,
         qwenForceLanguage: config.qwen_force_language,
       });
@@ -1681,6 +1686,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         language: current.language,
         activeBackend: current.stt_backend,
         parakeetModel: current.parakeet_model,
+        cohereModel: current.cohere_model,
+        lineup: current.stt_automatic_lineup,
         loadedArtifact,
       });
       await applySttRouting(
@@ -1691,6 +1698,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
           mode: resolved.mode,
           qwenForceLanguage: current.qwen_force_language ?? false,
           currentParakeetModel: current.parakeet_model,
+          currentCohereModel: current.cohere_model,
         }),
         `selection mode manual=${manual} mode=${resolved.mode}`,
       );
@@ -1700,16 +1708,17 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
 
   // A Manual picker choice. The picker groups Parakeet's two artifacts under
   // one name, so the choice resolves the same way Automatic would for this
-  // language (English -> English-only Parakeet, otherwise multilingual).
-  const handleSttBackendChange = useCallback(
-    async (backend: SttBackend) => {
+  // language (English -> English-only Parakeet, otherwise multilingual). Each
+  // Cohere model is its own row and names its exact artifact.
+  const handleSttModelChange = useCallback(
+    async (choice: SttModelChoice) => {
       const current = configRef.current;
       if (!current) return;
       if (sttActivation !== null || pendingDownload !== null) {
         console.log("[Stt] model pick ignored reason=operation_in_flight");
         return;
       }
-      const artifact = sttArtifactForBackendChoice(backend, current.language);
+      const artifact = sttArtifactForChoice(choice, current.language);
       await applySttRouting(
         artifact,
         sttRoutingPatch({
@@ -1718,8 +1727,40 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
           mode: "manual",
           qwenForceLanguage: current.qwen_force_language ?? false,
           currentParakeetModel: current.parakeet_model,
+          currentCohereModel: current.cohere_model,
         }),
-        `model picked backend=${backend}`,
+        `model picked choice=${choice}`,
+      );
+    },
+    [applySttRouting, pendingDownload, sttActivation],
+  );
+
+  // A Spotlight choice of a Cohere Transcribe 2 model. An Automatic user who
+  // picks Nano stays Automatic and moves to the lineup that recommends Nano;
+  // every other choice pins the model, exactly like the Home picker.
+  const handleSpotlightSttSwitch = useCallback(
+    async (artifact: ActiveSttArtifact) => {
+      const current = configRef.current;
+      if (!current) return;
+      if (sttActivation !== null || pendingDownload !== null) {
+        console.log("[Stt] spotlight switch ignored reason=operation_in_flight");
+        return;
+      }
+      const staysAutomatic =
+        artifact === "cohere-transcribe-2-nano"
+        && current.stt_model_selection_mode !== "manual";
+      const patch = sttRoutingPatch({
+        artifact,
+        language: current.language ?? "",
+        mode: staysAutomatic ? "automatic" : "manual",
+        qwenForceLanguage: current.qwen_force_language ?? false,
+        currentParakeetModel: current.parakeet_model,
+        currentCohereModel: current.cohere_model,
+      });
+      await applySttRouting(
+        artifact,
+        staysAutomatic ? { ...patch, stt_automatic_lineup: 2 } : patch,
+        `spotlight switch automatic=${staysAutomatic}`,
       );
     },
     [applySttRouting, pendingDownload, sttActivation],
@@ -1756,12 +1797,14 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             currentArtifact: loadedArtifact,
             targetLanguage: guidance.targetLanguage,
             parakeetModel: configRef.current?.parakeet_model ?? null,
+            cohereModel: configRef.current?.cohere_model ?? null,
             qwenForceLanguage: configRef.current?.qwen_force_language ?? false,
           })
         : planSwitchToRecommended({
             recommendedArtifact: guidance.recommendedArtifact,
             targetLanguage: guidance.targetLanguage,
             parakeetModel: configRef.current?.parakeet_model ?? null,
+            cohereModel: configRef.current?.cohere_model ?? null,
           });
     await applySttRouting(
       plan.artifact,
@@ -1781,6 +1824,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       recommendedArtifact: guidance.recommendedArtifact,
       targetLanguage: guidance.targetLanguage,
       parakeetModel: configRef.current?.parakeet_model ?? null,
+      cohereModel: configRef.current?.cohere_model ?? null,
     });
     await applySttRouting(
       plan.artifact,
@@ -1977,7 +2021,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             switchingToModel={sttSwitchTargetName}
             sttInventoryRevision={sttInventoryRevision}
             onSelectionModeChange={handleSelectionModeChange}
-            onSttBackendChange={handleSttBackendChange}
+            onSttModelChange={handleSttModelChange}
             onShowStatus={showStatus}
             lockStatus={lockStatus}
             capabilities={dailyCapabilities}
@@ -2117,6 +2161,18 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       setTab("transcripts");
       setRecoverySetupRequest((n) => n + 1);
     },
+    switchSttModel: (artifact) => {
+      void handleSpotlightSttSwitch(artifact);
+    },
+    // A public announcement page. Opening it sends no user data, so it is
+    // allowed under Lockdown (owner decision for the Transcribe 2 offers).
+    openExternal: (url) => {
+      void import("@tauri-apps/plugin-shell")
+        .then(({ open }) => open(url))
+        .catch(() => {
+          console.warn("[Spotlight] external link failed to open");
+        });
+    },
   };
   const historyNeedsRecoverySetup =
     !lockStatus.enabled && historyRecovery.status?.needs_setup === true;
@@ -2135,7 +2191,6 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     && !enhancementRecoveryOpen && !switchDialogGuidance && !pendingDownload && !pendingLanguageGuidance && !languagePopupOpen;
   const launchGates = launchOverlayGates({
     overlaysClear,
-    lockdown: lockStatus.enabled,
     dismissedOfferIds: config.dismissed_offer_ids ?? [],
     tourShownThisSession: whatsNewShownThisSession,
   });
@@ -2422,6 +2477,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       {pendingDownload && (
         <ModelDownloadConfirmDialog
           targetBackend={pendingDownload.backend}
+          targetArtifact={pendingDownload.artifact}
           subscribe={subscribe}
           onConfirm={handleConfirmDownload}
           onComplete={handleDownloadComplete}

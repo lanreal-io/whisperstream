@@ -16,7 +16,7 @@ import {
   resolveSelectionModeChange,
   resolveSttExecution,
   sttArtifactBackend,
-  sttArtifactForBackendChoice,
+  sttArtifactForChoice,
   sttArtifactFromRegistryId,
   sttArtifactRegistryId,
   sttRoutingPatch,
@@ -76,7 +76,7 @@ describe("STT artifact helpers", () => {
     expect(getSttArtifactDisplayName("parakeet-v2")).toBe("NVIDIA Parakeet");
     expect(getSttArtifactDisplayName("parakeet-v3")).toBe("NVIDIA Parakeet");
     expect(getSttArtifactDisplayName("qwen3-asr")).toBe("Qwen3 ASR");
-    expect(getSttArtifactDisplayName("cohere-transcribe")).toBe("Cohere Transcribe");
+    expect(getSttArtifactDisplayName("cohere-transcribe")).toBe("Cohere Transcribe 1");
   });
 
   it("checks language coverage for each exact artifact", () => {
@@ -119,21 +119,22 @@ describe("recommendedSttArtifact", () => {
   });
 });
 
-describe("sttArtifactForBackendChoice", () => {
+describe("sttArtifactForChoice", () => {
   it("resolves a Parakeet pick the way Automatic resolves the language", () => {
-    expect(sttArtifactForBackendChoice("parakeet", "en")).toBe("parakeet-v2");
-    expect(sttArtifactForBackendChoice("parakeet", "EN")).toBe("parakeet-v2");
-    expect(sttArtifactForBackendChoice("parakeet", "de")).toBe("parakeet-v3");
+    expect(sttArtifactForChoice("parakeet", "en")).toBe("parakeet-v2");
+    expect(sttArtifactForChoice("parakeet", "EN")).toBe("parakeet-v2");
+    expect(sttArtifactForChoice("parakeet", "de")).toBe("parakeet-v3");
   });
 
   it("resolves a Qwen pick to Qwen regardless of language", () => {
-    expect(sttArtifactForBackendChoice("qwen", "en")).toBe("qwen3-asr");
-    expect(sttArtifactForBackendChoice("qwen", "ja")).toBe("qwen3-asr");
+    expect(sttArtifactForChoice("qwen", "en")).toBe("qwen3-asr");
+    expect(sttArtifactForChoice("qwen", "ja")).toBe("qwen3-asr");
   });
 
-  it("resolves a Cohere pick to the Cohere artifact", () => {
-    expect(sttArtifactForBackendChoice("cohere", "en")).toBe("cohere-transcribe");
-    expect(sttArtifactForBackendChoice("cohere", "ja")).toBe("cohere-transcribe");
+  it("resolves each Cohere row to its exact artifact", () => {
+    expect(sttArtifactForChoice("cohere-transcribe", "en")).toBe("cohere-transcribe");
+    expect(sttArtifactForChoice("cohere-transcribe-2-nano", "ja")).toBe("cohere-transcribe-2-nano");
+    expect(sttArtifactForChoice("cohere-transcribe-2", "de")).toBe("cohere-transcribe-2");
   });
 
   it("does not follow the recommendation away from the picked backend", () => {
@@ -141,12 +142,12 @@ describe("sttArtifactForBackendChoice", () => {
     // Parakeet still means Parakeet; the picker only offers a backend that
     // serves the language, so the two questions must stay separate.
     expect(recommendedSttArtifact("ja")).toBe("qwen3-asr");
-    expect(sttArtifactForBackendChoice("parakeet", "ja")).toBe("parakeet-v3");
+    expect(sttArtifactForChoice("parakeet", "ja")).toBe("parakeet-v3");
   });
 
   it("treats a missing language as multilingual Parakeet", () => {
-    expect(sttArtifactForBackendChoice("parakeet", null)).toBe("parakeet-v3");
-    expect(sttArtifactForBackendChoice("parakeet", "")).toBe("parakeet-v3");
+    expect(sttArtifactForChoice("parakeet", null)).toBe("parakeet-v3");
+    expect(sttArtifactForChoice("parakeet", "")).toBe("parakeet-v3");
   });
 });
 
@@ -208,6 +209,7 @@ describe("sttRoutingPatch", () => {
       parakeet_model: V3,
       // Qwen forcing can never survive on Parakeet, manual or not.
       qwen_force_language: false,
+      cohere_model: COHERE,
     });
   });
 
@@ -226,6 +228,7 @@ describe("sttRoutingPatch", () => {
       stt_backend: "qwen",
       parakeet_model: V2,
       qwen_force_language: true,
+      cohere_model: COHERE,
     });
 
     expect(
@@ -254,6 +257,7 @@ describe("sttRoutingPatch", () => {
       stt_backend: "cohere",
       parakeet_model: V2,
       qwen_force_language: false,
+      cohere_model: COHERE,
     });
   });
 
@@ -536,6 +540,7 @@ describe("planLanguageChange", () => {
         stt_backend: "parakeet",
         parakeet_model: V3,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });
@@ -550,6 +555,7 @@ describe("planLanguageChange", () => {
         stt_backend: "qwen",
         parakeet_model: V3,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });
@@ -595,6 +601,7 @@ describe("planLanguageChange", () => {
         stt_backend: "parakeet",
         parakeet_model: V3,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });
@@ -628,6 +635,7 @@ describe("planLanguageChange", () => {
         // The hint follows the newly selected language; it stays effective
         // because this is still Manual Qwen.
         qwen_force_language: true,
+        cohere_model: COHERE,
       },
     });
   });
@@ -644,6 +652,7 @@ describe("planLanguageChange", () => {
         stt_backend: "parakeet",
         parakeet_model: V3,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });
@@ -669,6 +678,7 @@ describe("dialog outcomes", () => {
         stt_backend: "parakeet",
         parakeet_model: V3,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });
@@ -687,6 +697,7 @@ describe("dialog outcomes", () => {
       stt_backend: "qwen",
       parakeet_model: V2,
       qwen_force_language: true,
+      cohere_model: COHERE,
     });
   });
 
@@ -706,6 +717,7 @@ describe("dialog outcomes", () => {
         stt_backend: "parakeet",
         parakeet_model: V2,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });
@@ -726,6 +738,7 @@ describe("dialog outcomes", () => {
         stt_backend: "qwen",
         parakeet_model: V3,
         qwen_force_language: false,
+        cohere_model: COHERE,
       },
     });
   });

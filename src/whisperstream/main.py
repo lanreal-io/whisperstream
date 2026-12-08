@@ -224,6 +224,8 @@ _STT_ROUTING_FIELDS = (
     "stt_backend",
     "parakeet_model",
     "qwen_force_language",
+    "cohere_model",
+    "stt_automatic_lineup",
 )
 
 
@@ -249,6 +251,8 @@ class SttRoutingState:
     stt_backend: str
     parakeet_model: str
     qwen_force_language: bool
+    cohere_model: str
+    stt_automatic_lineup: int
 
 
 def _stt_routing_state(config: WhisperstreamConfig) -> SttRoutingState:
@@ -258,6 +262,8 @@ def _stt_routing_state(config: WhisperstreamConfig) -> SttRoutingState:
         stt_backend=config.stt_backend,
         parakeet_model=config.parakeet_model,
         qwen_force_language=config.qwen_force_language,
+        cohere_model=config.cohere_model,
+        stt_automatic_lineup=config.stt_automatic_lineup,
     )
 
 
@@ -3560,7 +3566,7 @@ class WhisperstreamApp:
 
     def _bind_recording_language(self):
         """Resolve the profile hint even when cleanup is disabled."""
-        from .language_routing import artifact_supports_language
+        from .language_routing import COHERE_ARTIFACTS, artifact_supports_language
         from .supervised_stt_manager import SupervisedSttManager
 
         manager = self.parakeet
@@ -3581,7 +3587,7 @@ class WhisperstreamApp:
         )
         # Cohere always needs a hint. Qwen also freezes its auto-detect choice.
         if language is None:
-            if artifact == ModelId.COHERE_TRANSCRIBE_INT8:
+            if artifact in COHERE_ARTIFACTS:
                 language = self.config.language
             elif artifact == ModelId.QWEN3_ASR_06B_INT8:
                 selection = _selection_from_config(self.config)
@@ -5636,7 +5642,9 @@ class WhisperstreamApp:
             # A different configured artifact is only a pending replacement.
             # Keep the current worker's language intact until that swap settles.
             selection = _selection_from_config(new_config)
-            if self._loaded_stt_artifact_id is ModelId.COHERE_TRANSCRIBE_INT8:
+            from .language_routing import COHERE_ARTIFACTS
+
+            if self._loaded_stt_artifact_id in COHERE_ARTIFACTS:
                 language_hint = new_config.language
             else:
                 from .language_routing import qwen_forced_language_value
@@ -5646,6 +5654,10 @@ class WhisperstreamApp:
                     selection.qwen_force_language if selection.backend == "qwen" else False,
                 )
             self.parakeet.set_language_hint(language_hint)
+            # Transcribe 2's output mode is part of its load body; a change
+            # applies on the next lazy load without re-downloading.
+            if hasattr(self.parakeet, "set_transcript_mode"):
+                self.parakeet.set_transcript_mode(new_config.cohere_transcript_mode)
 
         # A routing save that still resolves to the exact loaded artifact is
         # complete now: Parakeet needs no in-place update, while Qwen/Cohere's
@@ -6325,8 +6337,9 @@ def _run_smoke_check(*, verbose: bool = False, audio_path: str | None = None) ->
         )
     elif _backend == "cohere":
         logger.info(
-            "smoke check config backend=cohere source=%s language=%s",
+            "smoke check config backend=cohere source=%s model=%s language=%s",
             _backend_source,
+            config.cohere_model,
             config.language,
         )
     else:

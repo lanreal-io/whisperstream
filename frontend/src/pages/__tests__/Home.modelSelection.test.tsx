@@ -29,7 +29,7 @@ import { makeConfig } from "./homeConfigFixture";
 import type { AppConfig } from "../../lib/api/config";
 import type { SttArtifactId, SttStatusResponse } from "../../lib/api/models";
 import type { AppEvent } from "../../lib/socket/events";
-import type { SttBackend } from "../../lib/languages";
+import type { SttBackend, SttModelChoice } from "../../lib/languages";
 
 const PARAKEET_V2: SttArtifactId = "nemo-parakeet-tdt-0.6b-v2";
 const PARAKEET_V3: SttArtifactId = "nemo-parakeet-tdt-0.6b-v3";
@@ -99,7 +99,7 @@ interface RenderOverrides {
   subscribe?: (handler: (event: AppEvent) => void) => () => void;
   onConfigChange?: (patch: Partial<AppConfig>) => void;
   onSelectionModeChange?: (manual: boolean) => void;
-  onSttBackendChange?: (backend: SttBackend) => void;
+  onSttModelChange?: (choice: SttModelChoice) => void;
   onShowStatus?: (message: string, isError: boolean) => void;
   switchingToModel?: string | null;
   downloadInFlight?: boolean;
@@ -109,7 +109,7 @@ interface RenderOverrides {
 type Handlers = {
   onConfigChange: (patch: Partial<AppConfig>) => void;
   onSelectionModeChange: (manual: boolean) => void;
-  onSttBackendChange: (backend: SttBackend) => void;
+  onSttModelChange: (choice: SttModelChoice) => void;
   onShowStatus: (message: string, isError: boolean) => void;
 };
 
@@ -117,7 +117,7 @@ function makeHandlers(overrides: RenderOverrides): Handlers {
   return {
     onConfigChange: overrides.onConfigChange ?? vi.fn(),
     onSelectionModeChange: overrides.onSelectionModeChange ?? vi.fn(),
-    onSttBackendChange: overrides.onSttBackendChange ?? vi.fn(),
+    onSttModelChange: overrides.onSttModelChange ?? vi.fn(),
     onShowStatus: overrides.onShowStatus ?? vi.fn(),
   };
 }
@@ -141,7 +141,7 @@ function homeElement(
       switchingToModel={overrides.switchingToModel ?? null}
       sttInventoryRevision={overrides.sttInventoryRevision}
       onSelectionModeChange={handlers.onSelectionModeChange}
-      onSttBackendChange={handlers.onSttBackendChange}
+      onSttModelChange={handlers.onSttModelChange}
       onShowStatus={handlers.onShowStatus}
       onConfigReload={NOOP}
       onConfigReplace={NOOP}
@@ -207,9 +207,13 @@ describe("Automatic mode", () => {
     expect(modelPicker()).not.toBeNull();
     expect(screen.queryByText("Fastest")).toBeNull();
     fireEvent.click(modelPicker()!);
-    expect(screen.getAllByRole("option")).toHaveLength(2);
-    expect(screen.getByText("Fastest")).toBeInTheDocument();
-    expect(screen.getByText("Best quality")).toBeInTheDocument();
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect(options[0]).toHaveTextContent(/^Cohere Transcribe 2 NanoFastest/);
+    expect(options[1]).toHaveTextContent(/^Cohere Transcribe 2Best quality/);
+    expect(options[2]).toHaveTextContent(/^NVIDIA ParakeetLegacy/);
+    // Transcribe 1 is not offered to anyone who does not already have it.
+    expect(screen.queryByText("Cohere Transcribe 1")).toBeNull();
     expect(modelPicker()).toHaveTextContent("NVIDIA Parakeet");
   });
 
@@ -261,8 +265,11 @@ describe("Manual mode", () => {
     openAdvanced();
     fireEvent.click(trigger!);
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    expect(options).toHaveLength(3);
-    expect(options[2]).toHaveTextContent("Cohere Transcribe");
+    expect(options).toHaveLength(4);
+    expect(options[0]).toHaveTextContent(/^Cohere Transcribe 2 NanoFastest/);
+    expect(options[1]).toHaveTextContent(/^Cohere Transcribe 2Best quality/);
+    expect(options[2]).toHaveTextContent(/^NVIDIA ParakeetLegacy/);
+    expect(options[3]).toHaveTextContent(/^Qwen3 ASR/);
   });
 
   it("keeps a plain label when only one model serves the language", async () => {
@@ -284,7 +291,7 @@ describe("Manual mode", () => {
   });
 
   it("reports a picker choice to the host", async () => {
-    const { onSttBackendChange } = renderHome(manualDual);
+    const { onSttModelChange } = renderHome(manualDual);
     await waitFor(() => expect(getSttStatus).toHaveBeenCalled());
 
     openAdvanced();
@@ -295,7 +302,7 @@ describe("Manual mode", () => {
       }),
     );
 
-    expect(onSttBackendChange).toHaveBeenCalledWith("qwen");
+    expect(onSttModelChange).toHaveBeenCalledWith("qwen");
   });
 
   it("presents Cohere as a manual explicit-language model", async () => {
@@ -314,10 +321,11 @@ describe("Manual mode", () => {
     );
     await settled();
 
-    expect(screen.getByText("Cohere Transcribe")).toBeInTheDocument();
+    // Transcribe 1 stays listed and named while it is the running model.
+    expect(screen.getByText("Cohere Transcribe 1")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Cohere's speech-to-text model. Supports 14 languages, uses your selected language, and requires more memory.",
+        "Cohere's original speech-to-text model. Covers 14 languages using the language you select. Needs more memory.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Models vary in speed and transcription quality.")).toBeInTheDocument();
@@ -367,6 +375,32 @@ describe("Manual mode", () => {
         "Tell Qwen which language to listen for instead of detecting it.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("offers Keep filler words only while a Transcribe 2 model runs", async () => {
+    renderHome(manualDual);
+    await settled();
+    openAdvanced();
+    expect(screen.queryByText("Keep filler words")).toBeNull();
+
+    cleanup();
+    getSttStatus.mockResolvedValue(
+      sttStatus({ configured: "cohere-transcribe-2-nano-int8", downloaded: [PARAKEET_V3] }),
+    );
+    const { onConfigChange } = renderHome(
+      makeConfig({
+        language: "en",
+        stt_backend: "cohere",
+        cohere_model: "cohere-transcribe-2-nano-int8",
+        cohere_transcript_mode: "clean",
+      }),
+    );
+    await settled();
+    openAdvanced();
+    const toggle = await screen.findByRole("switch", { name: "Keep filler words" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(onConfigChange).toHaveBeenCalledWith({ cohere_transcript_mode: "verbatim" });
   });
 });
 
@@ -467,9 +501,11 @@ describe("Model deletion from the picker", () => {
     renderHome(manualDual);
     const panel = await openPicker();
 
-    expect(panel.querySelector('[role="tooltip"]')).toHaveTextContent(
-      "Download Qwen3 ASR",
+    const tooltips = Array.from(panel.querySelectorAll('[role="tooltip"]')).map(
+      (tooltip) => tooltip.textContent,
     );
+    expect(tooltips).toContain("Download Qwen3 ASR");
+    expect(tooltips).toContain("Download Cohere Transcribe 2 Nano");
     expect(
       within(panel).queryByRole("button", { name: "Delete Qwen3 ASR" }),
     ).toBeNull();
@@ -521,7 +557,7 @@ describe("Authoritative loaded model", () => {
 
   it("lets the user re-pick the configured model when it never loaded", async () => {
     mismatched();
-    const { onSttBackendChange } = renderHome(configuredQwen);
+    const { onSttModelChange } = renderHome(configuredQwen);
     await pickerLabelled("NVIDIA Parakeet");
     openAdvanced();
 
@@ -536,7 +572,7 @@ describe("Authoritative loaded model", () => {
 
     // Showing the configured target as current would make this click a no-op
     // and strand the user on a model they did not choose.
-    expect(onSttBackendChange).toHaveBeenCalledWith("qwen");
+    expect(onSttModelChange).toHaveBeenCalledWith("qwen");
   });
 
   it("protects both the configured and the loaded artifact from deletion", async () => {

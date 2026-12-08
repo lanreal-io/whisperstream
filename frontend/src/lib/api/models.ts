@@ -44,7 +44,9 @@ export type SttArtifactId =
   | "nemo-parakeet-tdt-0.6b-v3"
   | "nemo-parakeet-tdt-0.6b-v2"
   | "qwen3-asr-0.6b-int8"
-  | "cohere-transcribe-03-2026-int8";
+  | "cohere-transcribe-03-2026-int8"
+  | "cohere-transcribe-2-nano-int8"
+  | "cohere-transcribe-2-int8";
 
 
 export interface SttArtifactStatus {

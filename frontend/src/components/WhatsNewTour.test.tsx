@@ -39,7 +39,7 @@ describe("WhatsNewTour", () => {
   it("exports the stable persistence ID and the three locked steps", () => {
     expect(WHATS_NEW_ID).toBe("whats-new-2-0");
     expect(WHATS_NEW_STEPS.map((s) => s.headline)).toEqual([
-      "Try Cohere Transcribe",
+      "Try Cohere Transcribe 2",
       "Boost names and terms",
       "Meet Stream-1 Mini",
     ]);
@@ -52,7 +52,7 @@ describe("WhatsNewTour", () => {
     render(<WhatsNewTour onComplete={vi.fn()} />);
     const dialog = screen.getByRole("dialog", { name: "What's new in Whisperstream 2.0" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(headline()).toBe("Try Cohere Transcribe");
+    expect(headline()).toBe("Try Cohere Transcribe 2");
     expect(screen.getByText("New speech model")).toBeInTheDocument();
     expect(screen.getByText("Change your Voice Recognition Model on Home.")).toBeInTheDocument();
     expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
@@ -74,7 +74,7 @@ describe("WhatsNewTour", () => {
     expect(screen.getByText("Requires AI enhancement.")).toBeInTheDocument();
     expect(screen.getByText("Step 2 of 3")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(headline()).toBe("Try Cohere Transcribe");
+    expect(headline()).toBe("Try Cohere Transcribe 2");
     expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
   });
 

@@ -117,12 +117,7 @@ describe("WhatsNewTourHost", () => {
 });
 
 describe("launchOverlayGates", () => {
-  const base = { overlaysClear: true, lockdown: false, dismissedOfferIds: [] as string[], tourShownThisSession: false };
-
-  it("shows the tour under Lockdown but never spotlight offers", () => {
-    expect(launchOverlayGates({ ...base, lockdown: true })).toEqual({ tour: true, spotlight: false });
-    expect(launchOverlayGates({ ...base, lockdown: true, dismissedOfferIds: [WHATS_NEW_ID] }).spotlight).toBe(false);
-  });
+  const base = { overlaysClear: true, dismissedOfferIds: [] as string[], tourShownThisSession: false };
 
   it("holds spotlight offers until the tour ID is resolved", () => {
     expect(launchOverlayGates(base)).toEqual({ tour: true, spotlight: false });

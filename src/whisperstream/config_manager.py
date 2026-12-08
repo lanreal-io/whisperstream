@@ -320,6 +320,18 @@ class WhisperstreamConfig:
     # language name) instead of auto-detecting. Automatic, Manual Parakeet, and
     # incompatible fallback all clear it so hidden stale hints cannot survive.
     qwen_force_language: bool = False
+    # Exact Cohere artifact used when stt_backend is "cohere": Transcribe 2
+    # Nano, Transcribe 2, or the retained Transcribe 1. A config written before
+    # this field existed keeps Transcribe 1 (the only Cohere model then);
+    # _new_install_config starts new installs on Nano.
+    cohere_model: str = "cohere-transcribe-03-2026-int8"
+    # Automatic recommendation lineup. Configs written before lineups existed
+    # load as 1 and keep their exact recognizer; _new_install_config starts new
+    # installs at 2, which recommends Transcribe 2 Nano for its 14 languages.
+    stt_automatic_lineup: int = 1
+    # Transcribe 2 output: "clean" drops fillers and false starts; "verbatim"
+    # keeps them. Transcribe 1, Parakeet and Qwen ignore it.
+    cohere_transcript_mode: str = "clean"
     # Override directory for on-device model storage. Empty string = use the
     # default data dir (get_app_dir()). When set, both get_models_root() and
     # get_local_llm_dir() re-base under this path (Task 1.2). Any non-empty
@@ -1202,7 +1214,21 @@ class WhisperstreamConfig:
         # key-presence bit is load-bearing migration state: an old config that
         # already points at a compatible non-recommended artifact is inferred
         # as Manual so upgrading never silently changes its working recognizer.
-        from .language_routing import normalize_stt_selection
+        from .language_routing import (
+            LATEST_LINEUP,
+            LINEUP_LEGACY,
+            normalize_stt_selection,
+        )
+
+        raw_lineup = merged.get("stt_automatic_lineup", LINEUP_LEGACY)
+        lineup = (
+            raw_lineup
+            if type(raw_lineup) is int and LINEUP_LEGACY <= raw_lineup <= LATEST_LINEUP
+            else LINEUP_LEGACY
+        )
+        merged["stt_automatic_lineup"] = lineup
+        mode = str(merged.get("cohere_transcript_mode") or "clean").strip().lower()
+        merged["cohere_transcript_mode"] = mode if mode in ("clean", "verbatim") else "clean"
 
         selection = normalize_stt_selection(
             language=merged.get("language"),
@@ -1211,11 +1237,14 @@ class WhisperstreamConfig:
             stt_backend=merged.get("stt_backend"),
             parakeet_model=merged.get("parakeet_model"),
             qwen_force_language=bool(merged.get("qwen_force_language", False)),
+            cohere_model=merged.get("cohere_model"),
+            lineup=lineup,
         )
         merged["stt_model_selection_mode"] = selection.mode
         merged["stt_backend"] = selection.backend
         merged["parakeet_model"] = selection.parakeet_model
         merged["qwen_force_language"] = selection.qwen_force_language
+        merged["cohere_model"] = selection.cohere_model
 
         # Strip unknown keys so stale config fields don't crash the app.
         # Fold the retired optional Google row into the one public Gemma model.
@@ -1311,6 +1340,16 @@ class WhisperstreamConfig:
                 "stt_model_selection_mode must be 'automatic' or 'manual', "
                 f"got {self.stt_model_selection_mode!r}"
             )
+        from .language_routing import COHERE_ARTIFACTS, LATEST_LINEUP, LINEUP_LEGACY
+        if self.cohere_model not in COHERE_ARTIFACTS:
+            raise ValueError(f"cohere_model must be a known Cohere model, got {self.cohere_model!r}")
+        if (
+            type(self.stt_automatic_lineup) is not int
+            or not LINEUP_LEGACY <= self.stt_automatic_lineup <= LATEST_LINEUP
+        ):
+            raise ValueError("stt_automatic_lineup must be a known lineup")
+        if self.cohere_transcript_mode not in ("clean", "verbatim"):
+            raise ValueError("cohere_transcript_mode must be 'clean' or 'verbatim'")
 
         if (
             type(self.agent_speech_idle_timeout_seconds) is not int
@@ -1937,6 +1976,11 @@ def _new_install_config() -> WhisperstreamConfig:
     """Build the existing fresh-install defaults without reading user state."""
     config = WhisperstreamConfig()
     from whisperstream.enhancement_prompts import CHAT_PROMPT, CODE_PROMPT, EMAIL_PROMPT  # noqa: PLC0415
+    from whisperstream.language_routing import COHERE2_NANO_ARTIFACT, LATEST_LINEUP  # noqa: PLC0415
+
+    # Only new installs adopt the current speech lineup; upgrades keep theirs.
+    config.stt_automatic_lineup = LATEST_LINEUP
+    config.cohere_model = COHERE2_NANO_ARTIFACT
 
     config.profiles = [
         {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},

@@ -14,6 +14,11 @@
 import { createElement } from "react";
 import type { ReactNode } from "react";
 import type { AppConfig } from "./api/config";
+import {
+  cohereArtifactForModel,
+  isCohereLanguage,
+  type ActiveSttArtifact,
+} from "./languages";
 import { GeminiFlashHero } from "../components/spotlight/heroes/GeminiFlashHero";
 import { CohereTranscribeHero } from "../components/spotlight/heroes/CohereTranscribeHero";
 import { HistoryRecoveryHero } from "../components/spotlight/heroes/HistoryRecoveryHero";
@@ -52,12 +57,22 @@ export interface SpotlightNav {
   switchToGeminiFlash: () => void;
   /** Open the required recovery key setup on the Transcripts tab. */
   openHistoryRecoverySetup?: () => void;
+  /** Switch dictation to an exact speech model through the normal
+   *  confirm-then-download path. */
+  switchSttModel?: (artifact: ActiveSttArtifact) => void;
+  /** Open a web page in the system browser. */
+  openExternal?: (url: string) => void;
 }
 
 export type SpotlightCta =
   | { kind: "deep-link"; label: string; run: (nav: SpotlightNav) => void }
-  | { kind: "benchmark"; label: string; benchModelId: string }
   | { kind: "external"; label: string; url: string };
+
+/** One body paragraph. `lead` renders emphasized, usually a model name. */
+export interface SpotlightParagraph {
+  lead?: string;
+  text: string;
+}
 
 export interface SpotlightOffer {
   /** Stable id; persisted in AppConfig.dismissed_offer_ids. Case-sensitive. */
@@ -66,8 +81,18 @@ export interface SpotlightOffer {
   eyebrow: string;
   headline: string;
   body: string;
+  /** Platform wording for the headline; falls back to `headline`. */
+  headlineFor?: (ctx: Pick<SpotlightContext, "platform">) => string;
   /** Platform wording for the body; falls back to `body`. */
   bodyFor?: (ctx: Pick<SpotlightContext, "platform">) => string;
+  /** Rich body: one paragraph each, replacing `body` on screen. `body` stays
+   *  the plain-text summary. */
+  paragraphs?: SpotlightParagraph[];
+  /** Platform paragraphs; falls back to `paragraphs`. */
+  paragraphsFor?: (ctx: Pick<SpotlightContext, "platform">) => SpotlightParagraph[];
+  /** Inline link at the end of the last paragraph. Opens in the system
+   *  browser and does not resolve the offer. */
+  link?: { label: string; url: string };
   /** Small print under the body. */
   note?: string;
   /** Non-skippable: no Maybe later, Esc and backdrop do nothing. Recorded as
@@ -79,6 +104,11 @@ export interface SpotlightOffer {
    *  Pro/trial-flavored offers. */
   accent: "frost" | "gold";
   cta: SpotlightCta;
+  /** Optional second choice, shown as a glass pill left of the primary. */
+  secondaryCta?: SpotlightCta;
+  /** Offers are hidden under Lockdown unless they opt in. An offer may opt in
+   *  only when acting on it sends nothing off the device. */
+  allowInLockdown?: boolean;
   /** Predicate over launch config/hardware deciding whether this offer is
    *  relevant to this user right now. */
   targeting: (ctx: SpotlightContext) => boolean;
@@ -106,6 +136,7 @@ export function pickOffer(
   const dismissed = new Set(dismissedIds);
   const eligible = offers
     .filter((o) => includeDevOnly || !o.devOnly)
+    .filter((o) => !ctx.lockdown || o.allowInLockdown === true)
     .filter((o) => !dismissed.has(o.id))
     .filter((o) => {
       try {
@@ -132,6 +163,78 @@ const CURRENT_GEMINI_MODELS = new Set([
   "gemini-3.5-flash",
   "gemini-3.1-pro-preview",
 ]);
+
+export const COHERE2_ANNOUNCEMENT_URL = "https://cohere.com/blog/transcribe-2";
+export const COHERE2_FROM_T1_OFFER_ID = "cohere-transcribe-2-from-t1";
+export const COHERE2_FROM_PARAKEET_OFFER_ID = "cohere-transcribe-2-from-parakeet";
+
+/** The two Cohere 2 offers are one announcement in two wordings: resolving
+ *  either retires both, so a user who changes models is not asked again. */
+function cohere2OfferResolved(config: AppConfig): boolean {
+  const dismissed = config.dismissed_offer_ids ?? [];
+  return dismissed.includes(COHERE2_FROM_T1_OFFER_ID)
+    || dismissed.includes(COHERE2_FROM_PARAKEET_OFFER_ID);
+}
+
+/** The offer as shown on `platform`: platform headline, body and paragraphs
+ *  resolved, each falling back to the shared wording. */
+export function offerForPlatform(
+  offer: SpotlightOffer,
+  platform: SpotlightContext["platform"],
+): SpotlightOffer {
+  return {
+    ...offer,
+    headline: offer.headlineFor?.({ platform }) ?? offer.headline,
+    body: offer.bodyFor?.({ platform }) ?? offer.body,
+    paragraphs: offer.paragraphsFor?.({ platform }) ?? offer.paragraphs,
+  };
+}
+
+// Transcribe 2 speed claims are per platform. Windows figures are CPU (ONNX)
+// measurements; on Mac Transcribe 2 and Nano run on the Neural Engine through
+// FluidAudio, where Parakeet is faster than Nano and Transcribe 1 (CPU) is
+// faster than Transcribe 2, so the Mac copy claims only what holds there.
+// Accuracy figures are properties of the models and hold on both.
+const COHERE2_FROM_T1_WINDOWS: SpotlightParagraph[] = [
+  {
+    lead: "Transcribe 2",
+    text: "makes about 30% fewer mistakes than your current model and runs about 1.7 times as fast.",
+  },
+  {
+    lead: "Cohere Transcribe 2 Nano",
+    text: "is about 5 times as fast as your current model and still more accurate.",
+  },
+];
+const COHERE2_FROM_T1_MAC: SpotlightParagraph[] = [
+  {
+    lead: "Transcribe 2",
+    text: "makes about 30% fewer mistakes than your current model.",
+  },
+  {
+    lead: "Cohere Transcribe 2 Nano",
+    text: "is about twice as fast as your current model and still more accurate.",
+  },
+];
+const COHERE2_FROM_PARAKEET_WINDOWS: SpotlightParagraph[] = [
+  {
+    lead: "Cohere Transcribe 2 Nano",
+    text: "makes about 18% fewer mistakes than NVIDIA Parakeet and runs about 1.5 times as fast.",
+  },
+  {
+    text: "For the best accuracy, Cohere Transcribe 2 makes about 30% fewer mistakes than Parakeet. It's a larger download and takes about 3 times as long as Nano.",
+  },
+];
+const COHERE2_FROM_PARAKEET_MAC: SpotlightParagraph[] = [
+  {
+    lead: "Cohere Transcribe 2 Nano",
+    text: "makes about 18% fewer mistakes than NVIDIA Parakeet.",
+  },
+  {
+    text: "For the best accuracy, Cohere Transcribe 2 makes about 30% fewer mistakes than Parakeet. It's a larger download and takes about 4 times as long as Nano.",
+  },
+];
+const joinParagraphs = (paragraphs: SpotlightParagraph[]) =>
+  paragraphs.map((p) => (p.lead ? `${p.lead} ${p.text}` : p.text)).join(" ");
 
 /** The offer registry, priority-ordered. Copy is locked (see copy-review.md). */
 export const OFFERS: SpotlightOffer[] = [
@@ -206,25 +309,70 @@ export const OFFERS: SpotlightOffer[] = [
     priority: 15,
   },
   {
-    id: "cohere-transcribe",
-    eyebrow: "NEW",
-    headline: "A more accurate way to transcribe",
-    body: "Cohere transcribe can be more accurate than today's model. It's heavier, so we'll download it and check your computer can keep up.",
+    id: COHERE2_FROM_T1_OFFER_ID,
+    eyebrow: "New speech models",
+    headline: "Cohere Transcribe 2 is here",
+    body: joinParagraphs(COHERE2_FROM_T1_WINDOWS),
+    bodyFor: ({ platform }) =>
+      joinParagraphs(platform === "mac" ? COHERE2_FROM_T1_MAC : COHERE2_FROM_T1_WINDOWS),
+    paragraphs: COHERE2_FROM_T1_WINDOWS,
+    paragraphsFor: ({ platform }) =>
+      platform === "mac" ? COHERE2_FROM_T1_MAC : COHERE2_FROM_T1_WINDOWS,
+    link: { label: "Read Cohere's announcement", url: COHERE2_ANNOUNCEMENT_URL },
     hero: createElement(CohereTranscribeHero),
     accent: "frost",
     cta: {
-      kind: "benchmark",
-      label: "Check my hardware",
-      benchModelId: "cohere-transcribe",
+      kind: "deep-link",
+      label: "Switch to Transcribe 2",
+      run: (nav) => nav.switchSttModel?.("cohere-transcribe-2"),
     },
-    // Gated by the cheap hardware signal, suppressed under lockdown, and not
-    // shown if Cohere is already the active STT model. `devOnly` keeps it OUT of
-    // the production launch pool (stubbed until the real Cohere STT backend
-    // ships); drop the flag when that lands.
-    targeting: ({ config, hardware, lockdown }) =>
-      !lockdown && hardware.capable && config.parakeet_model !== "cohere-transcribe",
+    secondaryCta: {
+      kind: "deep-link",
+      label: "Use Nano",
+      run: (nav) => nav.switchSttModel?.("cohere-transcribe-2-nano"),
+    },
+    // Local models and a public link: nothing leaves the device.
+    allowInLockdown: true,
+    // Everyone whose dictation runs on Transcribe 1, in either mode.
+    targeting: ({ config }) =>
+      config.stt_backend === "cohere"
+      && cohereArtifactForModel(config.cohere_model) === "cohere-transcribe"
+      && !cohere2OfferResolved(config),
     priority: 20,
-    devOnly: true,
+  },
+  {
+    id: COHERE2_FROM_PARAKEET_OFFER_ID,
+    eyebrow: "New speech models",
+    headline: "Faster, more accurate dictation",
+    headlineFor: ({ platform }) =>
+      platform === "mac" ? "More accurate dictation" : "Faster, more accurate dictation",
+    body: joinParagraphs(COHERE2_FROM_PARAKEET_WINDOWS),
+    bodyFor: ({ platform }) =>
+      joinParagraphs(platform === "mac" ? COHERE2_FROM_PARAKEET_MAC : COHERE2_FROM_PARAKEET_WINDOWS),
+    paragraphs: COHERE2_FROM_PARAKEET_WINDOWS,
+    paragraphsFor: ({ platform }) =>
+      platform === "mac" ? COHERE2_FROM_PARAKEET_MAC : COHERE2_FROM_PARAKEET_WINDOWS,
+    link: { label: "Read Cohere's announcement", url: COHERE2_ANNOUNCEMENT_URL },
+    hero: createElement(CohereTranscribeHero),
+    accent: "frost",
+    cta: {
+      kind: "deep-link",
+      label: "Switch to Nano",
+      run: (nav) => nav.switchSttModel?.("cohere-transcribe-2-nano"),
+    },
+    secondaryCta: {
+      kind: "deep-link",
+      label: "Use Transcribe 2",
+      run: (nav) => nav.switchSttModel?.("cohere-transcribe-2"),
+    },
+    allowInLockdown: true,
+    // Parakeet users whose language Nano covers. Elsewhere Parakeet remains
+    // the recommended model, so there is nothing to offer.
+    targeting: ({ config }) =>
+      config.stt_backend === "parakeet"
+      && isCohereLanguage(config.language)
+      && !cohere2OfferResolved(config),
+    priority: 20,
   },
 ];
 

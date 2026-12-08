@@ -157,8 +157,36 @@ describe("OnboardingOverlay exact STT routing", () => {
       stt_backend: "qwen",
       parakeet_model: PARAKEET_V2,
       qwen_force_language: false,
+      cohere_model: "cohere-transcribe-03-2026-int8",
     });
     expect(getModelsDiskFree).toHaveBeenCalledOnce();
+  });
+
+  it("downloads Nano for a new install on the Cohere 2 lineup", async () => {
+    const config = makeConfig({
+      language: "en",
+      stt_model_selection_mode: "automatic",
+      stt_backend: "cohere",
+      parakeet_model: PARAKEET_V3,
+      cohere_model: "cohere-transcribe-2-nano-int8",
+      stt_automatic_lineup: 2,
+      setup_completed: false,
+    });
+    getSttStatus.mockResolvedValue(
+      sttStatus({ configured: PARAKEET_V3, loaded: null, downloaded: [] }),
+    );
+
+    renderOnboarding(config);
+
+    await waitFor(() => expect(startDownload).toHaveBeenCalledOnce());
+    expect(saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        language: "en",
+        stt_model_selection_mode: "automatic",
+        stt_backend: "cohere",
+        cohere_model: "cohere-transcribe-2-nano-int8",
+      }),
+    );
   });
 
   it("activates English Parakeet when interrupted onboarding still has Qwen loaded", async () => {
