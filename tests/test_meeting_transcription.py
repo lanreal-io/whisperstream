@@ -1,16 +1,14 @@
 """Tests for the meeting transcription worker and live transcript.
 
-A fake engine stands in for the meeting STT manager except in the concurrency
-test, which runs two real ``ParakeetManager`` parents over fake supervisors to
-prove a meeting decode never holds dictation's lock.
+A fake engine stands in for dictation's STT manager. ``SharedMeetingEngine``
+tests cover the dictation-first wait, manager lookup across swaps and that a
+meeting never shuts the shared manager down.
 """
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from pathlib import Path
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -20,7 +18,7 @@ from whisperstream.meetings.transcription import (
     MEETING_TRANSCRIPT_EVENT,
     MeetingTranscriber,
     MeetingWindowConsumer,
-    make_meeting_stt_engine,
+    SharedMeetingEngine,
 )
 from whisperstream.stt_contracts import DetailedTranscriptionResult
 
@@ -365,82 +363,177 @@ def test_meeting_transcript_is_a_content_event():
 # --------------------------------------------------------------------------- #
 
 
-def _parakeet(supervisor):
-    from whisperstream.parakeet_manager import ParakeetManager
+class _Busy:
+    """A settable dictation-busy flag."""
 
-    return ParakeetManager(
-        model_name="nemo-parakeet-tdt-0.6b-v3",
-        quantization="int8",
-        threads=2,
-        logger=MagicMock(),
-        model_dir=Path("."),
-        timeout=0,
-        _supervisor=supervisor,
+    def __init__(self, busy: bool = False) -> None:
+        self.busy = busy
+        self.checks = 0
+
+    def __call__(self) -> bool:
+        self.checks += 1
+        return self.busy
+
+
+def _shared(manager, busy=None, **kw):
+    current = {"engine": manager}
+    kw.setdefault("poll_s", 0.01)
+    kw.setdefault("unavailable_timeout_s", 1.0)
+    engine = SharedMeetingEngine(
+        manager=lambda: current["engine"],
+        dictation_busy=busy or _Busy(),
+        logger=logging.getLogger("test.shared"),
+        **kw,
     )
+    return engine, current
 
 
-def test_dictation_is_not_blocked_while_a_meeting_decode_is_in_flight(monkeypatch):
-    from tests._platform_test_support import _FakeSupervisor
+def test_shared_engine_decodes_on_dictations_manager():
+    manager = FakeEngine(results=[_result(("hi", 0.1, 0.2))])
+    engine, _ = _shared(manager)
+    assert engine.transcribe_chunk_detailed(_audio(1)).text == "hi"
+    assert manager.calls == [(SR, SR)]
 
-    # Keep the speech-admission child out of a lock-isolation test.
-    monkeypatch.setenv("WHISPERSTREAM_VAD_ENABLED", "0")
 
-    release = threading.Event()
-    entered = threading.Event()
-
-    class BlockingSupervisor(_FakeSupervisor):
-        def request_audio(self, operation, audio, *, sample_rate, body=None):
-            entered.set()
-            assert release.wait(10)
-            return {"text": "meeting words", "tokens": ["▁meeting", "▁words"],
-                    "timestamps": [0.1, 0.6]}
-
-    dictation_sup = _FakeSupervisor()
-    dictation_sup.audio_result = {"text": "dictated"}
-    dictation = _parakeet(dictation_sup)
-    meeting_engine = _parakeet(BlockingSupervisor())
-    t = _transcriber(meeting_engine)
+def test_shared_engine_waits_while_dictation_is_busy():
+    manager = FakeEngine()
+    busy = _Busy(True)
+    engine, _ = _shared(manager, busy)
+    done = threading.Event()
     worker = threading.Thread(
-        target=t.transcribe_window, args=(_audio(2),), kwargs={"channel": "mic", "start": 0.0}
+        target=lambda: (engine.transcribe_chunk_detailed(_audio(1)), done.set())
     )
+    worker.start()
     try:
-        worker.start()
-        assert entered.wait(5), "meeting decode never started"
-        started = time.monotonic()
-        results: list[str] = []
-        callers = [
-            threading.Thread(target=lambda: results.append(dictation.transcribe_chunk(_audio(1))))
-            for _ in range(3)
-        ]
-        for c in callers:
-            c.start()
-        for c in callers:
-            c.join(5)
-        assert results == ["dictated"] * 3
-        assert time.monotonic() - started < 2.0
-        assert worker.is_alive(), "meeting decode should still be in flight"
+        time.sleep(0.15)
+        assert not done.is_set(), "meeting decoded while dictation was busy"
+        assert manager.calls == []
+        busy.busy = False
+        assert done.wait(2)
+        assert len(manager.calls) == 1
     finally:
-        release.set()
-        worker.join(5)
-        t.close()
-        dictation.shutdown()
-    assert [w.text for w in t.words()] == ["meeting", "words"]
+        busy.busy = False
+        worker.join(2)
 
 
-def test_factory_builds_a_separate_engine(monkeypatch):
-    import whisperstream.meetings.transcription as mod
+def test_shared_engine_follows_a_swapped_manager():
+    first, second = FakeEngine(), FakeEngine()
+    engine, current = _shared(first)
+    engine.transcribe_chunk_detailed(_audio(1))
+    current["engine"] = second
+    engine.transcribe_chunk_detailed(_audio(1))
+    assert len(first.calls) == 1 and len(second.calls) == 1
 
-    built: list[object] = []
 
-    def fake_make(config, *, logger, config_manager):
-        engine = object()
-        built.append(engine)
-        return engine
+def test_shared_engine_waits_briefly_for_a_missing_manager():
+    manager = FakeEngine()
+    engine, current = _shared(None)
+    threading.Timer(0.1, lambda: current.__setitem__("engine", manager)).start()
+    engine.transcribe_chunk_detailed(_audio(1))
+    assert len(manager.calls) == 1
 
-    monkeypatch.setattr(mod, "make_stt_manager", fake_make)
-    dictation_engine = fake_make(None, logger=None, config_manager=None)
-    meeting_engine = make_meeting_stt_engine(
-        object(), logger=logging.getLogger("x"), config_manager=object()
+
+def test_shared_engine_raises_when_no_manager_arrives():
+    engine, _ = _shared(None, unavailable_timeout_s=0.1)
+    with pytest.raises(RuntimeError):
+        engine.transcribe_chunk_detailed(_audio(1))
+
+
+def test_missing_manager_fails_fast_after_one_timeout_until_it_returns():
+    engine, current = _shared(None, unavailable_timeout_s=0.2)
+    with pytest.raises(RuntimeError):
+        engine.transcribe_chunk_detailed(_audio(1))
+    started = time.monotonic()
+    with pytest.raises(RuntimeError):
+        engine.transcribe_chunk_detailed(_audio(1))
+    assert time.monotonic() - started < 0.1
+    manager = FakeEngine()
+    current["engine"] = manager
+    engine.transcribe_chunk_detailed(_audio(1))
+    current["engine"] = None
+    started = time.monotonic()
+    with pytest.raises(RuntimeError):
+        engine.transcribe_chunk_detailed(_audio(1))
+    assert time.monotonic() - started >= 0.15, "a returned manager restores the wait"
+
+
+def test_shared_engine_shutdown_never_closes_dictations_manager():
+    manager = FakeEngine()
+    engine, _ = _shared(manager)
+    t = _transcriber(engine)
+    t.close()
+    assert manager.shutdown_calls == 0
+
+
+def test_shutdown_releases_a_decode_waiting_for_dictation():
+    manager = FakeEngine()
+    busy = _Busy(True)
+    engine, _ = _shared(manager, busy)
+    errors: list[BaseException] = []
+
+    def run():
+        try:
+            engine.transcribe_chunk_detailed(_audio(1))
+        except BaseException as exc:  # noqa: BLE001 - recorded for the assert
+            errors.append(exc)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    time.sleep(0.05)
+    engine.shutdown()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert errors and isinstance(errors[0], RuntimeError)
+    assert manager.calls == []
+
+
+def test_a_window_lost_to_a_swap_is_retried_on_the_new_manager():
+    old = FakeEngine(errors=[RuntimeError("STT engine has been shut down")])
+    new = FakeEngine(results=[_result(("after", 0.1, 0.2))])
+    engine, current = _shared(old)
+
+    def swap_then_fail(audio, *, sample_rate=16_000):
+        current["engine"] = new
+        return FakeEngine.transcribe_chunk_detailed(old, audio, sample_rate=sample_rate)
+
+    old.transcribe_chunk_detailed = swap_then_fail  # type: ignore[method-assign]
+    t = _transcriber(engine)
+    t.transcribe_window(_audio(2), channel="mic", start=0.0)
+    t.close()
+    assert [w.text for w in t.words()] == ["after"]
+    assert t.failed_windows == 0
+
+
+def test_app_wires_meetings_to_dictations_manager(monkeypatch):
+    from types import SimpleNamespace
+
+    from whisperstream.main import WhisperstreamApp
+
+    manager = FakeEngine(results=[_result(("shared", 0.1, 0.2))])
+    app = SimpleNamespace(
+        stt_engine=manager,
+        _stt_startup_load_done=threading.Event(),
+        logger=logging.getLogger("test.app"),
+        stt_activation_busy=lambda: False,
     )
-    assert meeting_engine is built[-1]
-    assert meeting_engine is not dictation_engine
+    app._meeting_stt_manager = lambda: WhisperstreamApp._meeting_stt_manager(app)
+    assert WhisperstreamApp._meeting_stt_manager(app) is manager
+
+    captured: dict = {}
+
+    class Controller:
+        def __init__(self, **kw):
+            captured.update(kw)
+
+    import whisperstream.meetings.controller as controller_mod
+
+    monkeypatch.setattr(controller_mod, "MeetingController", Controller)
+    app.transcript_store = None
+    app.config = object()
+    app._broadcast = lambda event: None
+    WhisperstreamApp._make_meeting_controller(app)
+    engine = captured["engine_factory"]()
+    assert isinstance(engine, SharedMeetingEngine)
+    assert engine.transcribe_chunk_detailed(_audio(1)).text == "shared"
+    engine.shutdown()
+    assert manager.shutdown_calls == 0
