@@ -28,8 +28,16 @@ import { DownloadDialog } from "./components/DownloadDialog";
 import { EnhancementRecoveryHost } from "./components/EnhancementRecoveryHost";
 import { FeatureSpotlightHost } from "./components/FeatureSpotlightHost";
 import { WhatsNewTourHost } from "./components/WhatsNewTourHost";
-import { launchOverlayGates, stream1TourGate, stream1TourHoldsSpotlight } from "./lib/whatsNew";
+import {
+  launchOverlayGates,
+  stream1TourGate,
+  stream1TourHoldsSpotlight,
+  whatsNew22HoldsSpotlight,
+  whatsNew22Tour,
+  whatsNew22TourGate,
+} from "./lib/whatsNew";
 import { Stream1UpdateTourHost } from "./components/Stream1UpdateTourHost";
+import { WhatsNew22TourHost } from "./components/WhatsNew22TourHost";
 import { stream1Available as catalogHasStream1 } from "./lib/stream1Trial";
 import type { SpotlightNav } from "./lib/spotlightOffers";
 import { OnboardingOverlay } from "./components/onboarding/OnboardingOverlay";
@@ -472,6 +480,13 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   const [whatsNew20ShownThisSession, setWhatsNew20ShownThisSession] = useState(false);
   const markWhatsNew20Shown = useCallback(() => {
     setWhatsNew20ShownThisSession(true);
+    setWhatsNewShownThisSession(true);
+  }, []);
+  // The 2.2 tour waits on the earlier tours, so likewise its own appearance
+  // is tracked apart from theirs.
+  const [whatsNew22ShownThisSession, setWhatsNew22ShownThisSession] = useState(false);
+  const markWhatsNew22Shown = useCallback(() => {
+    setWhatsNew22ShownThisSession(true);
     setWhatsNewShownThisSession(true);
   }, []);
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -2200,8 +2215,19 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     whatsNew20ShownThisSession,
     stream1Available: stream1Offerable,
   });
+  const appPlatform = historyPlatform(dailyCapabilities?.platform);
+  const whatsNew22HasSteps =
+    whatsNew22Tour({ config, lockdown: lockStatus.enabled, platform: appPlatform }).steps.length > 0;
+  const whatsNew22Clear = whatsNew22TourGate({
+    overlaysClear,
+    dismissedOfferIds: config.dismissed_offer_ids ?? [],
+    earlierTourShownThisSession: whatsNewShownThisSession && !whatsNew22ShownThisSession,
+    stream1Available: stream1Offerable,
+    hasSteps: whatsNew22HasSteps,
+  });
   const spotlightClear = launchGates.spotlight
-    && !stream1TourHoldsSpotlight(config.dismissed_offer_ids ?? [], stream1Offerable);
+    && !stream1TourHoldsSpotlight(config.dismissed_offer_ids ?? [], stream1Offerable)
+    && !whatsNew22HoldsSpotlight(config.dismissed_offer_ids ?? [], whatsNew22HasSteps);
 
   return (
     <ExperimentalProvider enabled={experimentalEnabled}>
@@ -2419,6 +2445,19 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
           setStream1Trial((n) => n + 1);
         }}
         onShow={markWhatsNewShown}
+      />
+      {/* What's new in 2.2 (ChatGPT sign-in, then this user's Cohere 2 offer):
+          after the earlier tours, on a later launch. Dev preview:
+          ?forceSpotlight=whats-new-2-2. */}
+      <WhatsNew22TourHost
+        config={config}
+        gatesClear={whatsNew22Clear}
+        lockdownEnabled={lockStatus.enabled}
+        platform={appPlatform}
+        nav={spotlightNav}
+        onResolveOffers={handleResolveOffers}
+        onOpenEnhancement={() => setTab("enhancement")}
+        onShow={markWhatsNew22Shown}
       />
       <FeatureSpotlightHost
         config={config}
