@@ -360,6 +360,65 @@ def receipt_errors(receipt: dict | None, repo: str, number: int, pr: dict, lanes
     return errors
 
 
+# A test step that fails only on test failures reruns just those tests once, in
+# the same tree and environment. Tests that pass on that rerun are flaky: the
+# lane passes and the receipt and PR comment name them. A repeated failure, a
+# collection or load error, a crash or too many failures still fails the lane.
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+MAX_RERUN_TESTS = 5
+
+
+def failed_pytest(text: str) -> list[str]:
+    """Node IDs from pytest's FAILED summary lines; none if anything else went wrong."""
+    if re.search(r"^ERROR |INTERNALERROR", text, re.M):
+        return []
+    return sorted(set(re.findall(r"^FAILED (.+?)(?: - .*)?$", text, re.M)))
+
+
+def failed_vitest(text: str) -> list[str]:
+    """Files with failed Vitest tests; none if a suite failed to load or an error escaped a test."""
+    if re.search(r"Failed Suites|Unhandled (?:Error|Rejection)", text):
+        return []
+    files = re.findall(r"^\s*FAIL\s+(\S+?\.(?:test|spec)\.[cm]?[jt]sx?) > ", text, re.M)
+    # Vitest filters match path substrings, so drop leading ../ (edition tests).
+    return sorted({re.sub(r"^(?:\.\.?/)+", "", path) for path in files})
+
+
+def pytest_rerun(args: list[str], tests: list[str]) -> list[str]:
+    return [*args[:args.index("pytest") + 1], "-q", "-p", "no:cacheprovider", *tests]
+
+
+def vitest_rerun(args: list[str], tests: list[str]) -> list[str]:
+    if "--shell" in args:
+        return [*args[:-1], f"{args[-1]} -- {' '.join(tests)}"]
+    return [*args, "--", *tests]
+
+
+RERUNS = {"pytest": (failed_pytest, pytest_rerun), "test": (failed_vitest, vitest_rerun)}
+
+
+def rerun_failed(label: str, args: list[str], text: str, run: Callable[[list[str]], int], output) -> dict | None:
+    """Rerun a failed test step's failed tests once; None when the failure is not rerunnable."""
+    parse, build = RERUNS[label]
+    # Windows runners write CRLF; a kept carriage return would end the last test ID.
+    tests = parse(ANSI.sub("", text).replace("\r", ""))
+    if not tests or len(tests) > MAX_RERUN_TESTS:
+        output.write(f"No rerun: {len(tests)} rerunnable failed tests (limit {MAX_RERUN_TESTS}; "
+            "only plain test failures rerun).\n")
+        return None
+    rerun = build(args, tests)
+    output.write(f"$ rerun failed tests once: {rerun}\n")
+    output.flush()
+    started = time.monotonic()
+    code = run(rerun)
+    output.write(f"Rerun {'passed (flaky)' if code == 0 else f'failed (exit {code})'}: {', '.join(tests)}\n")
+    return {"tests": tests, "args": rerun, "exit": code, "seconds": round(time.monotonic() - started, 1)}
+
+
+def step_passed(step: dict) -> bool:
+    return step["exit"] == 0 or step.get("rerun", {}).get("exit") == 0
+
+
 def run_lane(lane: str, pr: dict, tree: Path, scratch: Path, log: Path) -> dict:
     # Local resource limits stay active (no CI); each lane gets fresh app data.
     # Lanes run candidate code, so they never inherit the helper's GitHub token.
@@ -369,6 +428,14 @@ def run_lane(lane: str, pr: dict, tree: Path, scratch: Path, log: Path) -> dict:
     env["WHISPERSTREAM_DATA_DIR"] = str(data)
     steps = []
     with log.open("w", encoding="utf-8") as output:
+        def execute(args: list[str], cwd: Path) -> int:
+            output.flush()
+            try:
+                return subprocess.run(args, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT).returncode
+            except OSError as exc:
+                output.write(f"ERROR: {exc}\n")
+                return 127
+
         for label, cwd, args in local_steps(lane, pr, tree, scratch):
             print(f"  {lane}: {label}", flush=True)
             output.write(f"$ [{cwd}] {label}: {'in-process' if callable(args) else args}\n")
@@ -381,29 +448,78 @@ def run_lane(lane: str, pr: dict, tree: Path, scratch: Path, log: Path) -> dict:
                     output.write(f"ERROR: {exc}\n")
                     code = 1
             else:
-                try:
-                    code = subprocess.run(args, cwd=tree / cwd, env=env, stdout=output,
-                        stderr=subprocess.STDOUT).returncode
-                except OSError as exc:
-                    output.write(f"ERROR: {exc}\n")
-                    code = 127
-            steps.append({"step": label, "cwd": cwd, "args": None if callable(args) else args, "exit": code,
-                "seconds": round(time.monotonic() - started, 1)})
-            if code:
+                output.flush()
+                start = log.stat().st_size
+                code = execute(args, tree / cwd)
+            step = {"step": label, "cwd": cwd, "args": None if callable(args) else args, "exit": code,
+                "seconds": round(time.monotonic() - started, 1)}
+            # Exit 1 is a test failure for both runners; other codes are not rerun.
+            if code == 1 and label in RERUNS and not callable(args):
+                output.flush()
+                text = log.read_bytes()[start:].decode("utf-8", "replace")
+                rerun = rerun_failed(label, args, text, lambda again, at=tree / cwd: execute(again, at), output)
+                if rerun:
+                    step["rerun"] = rerun
+            steps.append(step)
+            if not step_passed(step):
                 break
-    return {"status": "fail" if any(step["exit"] for step in steps) else "pass", "steps": steps,
-        "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest()}
+    result = {"status": "pass" if all(step_passed(step) for step in steps) else "fail", "steps": steps}
+    flaky = [test for step in steps if step["exit"] and step_passed(step) for test in step["rerun"]["tests"]]
+    if flaky:
+        result["flaky"] = flaky
+    return {**result, "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest()}
 
 
 def comment_body(receipt: dict) -> str:
     rows = "\n".join(f"| {lane} | {result['status']} | " + "; ".join(
-        f"{step['step']} ({step['seconds']}s)" for step in result["steps"]) + " |"
+        f"{step['step']} ({step['seconds']}s{', flaky, rerun passed' if step.get('rerun', {}).get('exit') == 0 else ''})"
+        for step in result["steps"]) + " |"
         for lane, result in receipt["lanes"].items())
+    flaky = [f"`{test}`" for result in receipt["lanes"].values() for test in result.get("flaky", [])]
+    if flaky:
+        rows += ("\n\nFlaky: failed in the full run, then passed on an isolated rerun of only the failed tests: "
+            + ", ".join(flaky) + ".")
     tools = ", ".join(f"{name} {value}" for name, value in receipt["tools"].items())
     return (f"{COMMENT_MARKER} head={receipt['head']} base={receipt['base']} -->\n"
         f"## Local merge checks\n\nRun by `merge_check.py run --local` for head `{receipt['head']}` "
         f"against `{receipt['base_ref']}` `{receipt['base']}`.\n\n| Lane | Result | Steps |\n| --- | --- | --- |\n"
         f"{rows}\n\nTools: {tools}.\n")
+
+
+def flaky_log_path() -> Path:
+    """Every rerun of a failed test, from any worktree; local and never committed."""
+    common = Path(command("git", "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    return common / "merge-evidence" / "flaky.jsonl"
+
+
+def record_reruns(repo: str, number: int, head: str, lane: str, result: dict) -> None:
+    rows = [{"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "repo": repo, "pr": number,
+        "head": head, "lane": lane, "test": test, "rerun": "pass" if step["rerun"]["exit"] == 0 else "fail"}
+        for step in result["steps"] if "rerun" in step for test in step["rerun"]["tests"]]
+    if rows:
+        path = flaky_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as log:
+            log.writelines(json.dumps(row) + "\n" for row in rows)
+
+
+def print_flaky() -> None:
+    """Tests that failed in a local merge run, most often first, for batch fixing."""
+    path = flaky_log_path()
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] \
+        if path.is_file() else []
+    if not rows:
+        print(f"No failed tests recorded in {path}.")
+        return
+    tests: dict[str, list[dict]] = {}
+    for row in rows:
+        tests.setdefault(row["test"], []).append(row)
+    print(f"Failed tests from local merge runs ({path}):")
+    for test, seen in sorted(tests.items(), key=lambda item: (-len(item[1]), item[0])):
+        flaky = sum(row["rerun"] == "pass" for row in seen)
+        prs = ", ".join(f"#{pr}" for pr in sorted({row["pr"] for row in seen}))
+        print(f"  {len(seen)}x ({flaky} flaky, {len(seen) - flaky} failed again)  {test}  "
+            f"last {seen[-1]['time'][:10]}, PRs {prs}")
 
 
 def run_local(repo: str, number: int, pr: dict, lanes: dict) -> None:
@@ -431,6 +547,7 @@ def run_local(repo: str, number: int, pr: dict, lanes: dict) -> None:
                 continue
             print(f"Run {lane} locally", flush=True)
             receipt["lanes"][lane] = run_lane(lane, pr, tree, scratch, out / f"{lane}.log")
+            record_reruns(repo, number, head, lane, receipt["lanes"][lane])
             print(f"{receipt['lanes'][lane]['status'].upper()} {lane}: {out / (lane + '.log')}", flush=True)
             if receipt["lanes"][lane]["status"] != "pass":
                 break
@@ -465,12 +582,16 @@ def verify_local(repo: str, number: int, pr: dict, lanes: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("plan", "run", "verify", "merge"))
+    parser.add_argument("action", choices=("plan", "run", "verify", "merge", "flaky"),
+        help="flaky lists tests that failed in local runs, most often first")
     parser.add_argument("--pr", type=int, help="Defaults to the current branch's PR")
     parser.add_argument("--all", action="store_true", help="Select every suite, including for release preparation")
     parser.add_argument("--local", action="store_true",
         help="Run lanes on this machine and verify/merge from its receipt instead of GitHub Actions")
     args = parser.parse_args()
+    if args.action == "flaky":
+        print_flaky()
+        return
     repo = json.loads(command("gh", "repo", "view", "--json", "nameWithOwner"))["nameWithOwner"]
     number = args.pr or json.loads(command("gh", "pr", "view", "--json", "number"))["number"]
     pr = context(repo, number)

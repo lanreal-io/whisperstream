@@ -329,6 +329,7 @@ def local(pr, monkeypatch, tmp_path):
     """Run run_local against a fake evidence directory, git and gh."""
     calls = {"git": [], "comments": 0, "lanes": []}
     monkeypatch.setattr(ci, "evidence_dir", lambda *a: tmp_path / "evidence")
+    monkeypatch.setattr(ci, "flaky_log_path", lambda: tmp_path / "flaky.jsonl")
     monkeypatch.setattr(ci, "unchanged", lambda *a: pr)
     monkeypatch.setattr(ci, "tool_versions", lambda: {"os": "test"})
     monkeypatch.setattr(ci.subprocess, "run", lambda *a, **k: None)
@@ -385,6 +386,104 @@ def test_run_lane_stops_at_first_failed_step(pr, monkeypatch, tmp_path):
     assert [(step["step"], step["exit"]) for step in result["steps"]] == [("ok", 0), ("fails", 3)]
     assert "never" not in (tmp_path / "python.log").read_text(encoding="utf-8")
 
+
+
+PYTEST_LOG = """\
+.....F..
+=========================== short test summary info ===========================
+FAILED tests/test_audio.py::test_chunks[two words] - AssertionError: boom
+FAILED tests/test_hud.py::test_order - TimeoutError
+2 failed, 900 passed in 80.0s
+"""
+# Real Vitest 3 output, colour codes included.
+VITEST_LOG = (
+    "\x1b[31m⎯⎯\x1b[39m\x1b[1m\x1b[41m Failed Tests 2 \x1b[49m\x1b[22m\n"
+    "\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m src/sub/a.test.ts\x1b[2m > \x1b[22mgrp\x1b[2m > \x1b[22mfails here\n"
+    "\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m ../private/frontend/updater/u.test.ts\x1b[2m > \x1b[22mchecks\n"
+    "\x1b[2m Test Files \x1b[22m \x1b[1m\x1b[31m2 failed\x1b[39m\x1b[22m\n"
+)
+
+
+def test_failed_test_parsers_read_only_plain_test_failures():
+    assert ci.failed_pytest(PYTEST_LOG) == ["tests/test_audio.py::test_chunks[two words]", "tests/test_hud.py::test_order"]
+    assert ci.failed_pytest(PYTEST_LOG + "ERROR tests/test_x.py - ImportError\n") == []
+    assert ci.failed_vitest(ci.ANSI.sub("", VITEST_LOG)) == ["private/frontend/updater/u.test.ts", "src/sub/a.test.ts"]
+    assert ci.failed_vitest(" Failed Suites 1 \n FAIL  src/b.test.ts [ src/b.test.ts ]\n" + VITEST_LOG) == []
+    assert ci.failed_vitest(VITEST_LOG + " Unhandled Errors \n") == []
+
+
+def test_rerun_commands_target_only_failed_tests():
+    assert ci.pytest_rerun(["uv", "run", "pytest", "tests/", "-q", "-n", "auto"], ["a.py::t"]) == \
+        ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider", "a.py::t"]
+    assert ci.vitest_rerun(["node", "x.mjs", "--shell", "npm test"], ["a.test.ts", "b.test.ts"]) == \
+        ["node", "x.mjs", "--shell", "npm test -- a.test.ts b.test.ts"]
+    assert ci.vitest_rerun(["npm", "test"], ["a.test.ts"]) == ["npm", "test", "--", "a.test.ts"]
+
+
+def flaky_step(tmp_path, rerun_exit):
+    """A fake pytest step: the full run fails one test; a rerun naming it exits rerun_exit."""
+    import sys
+    script = tmp_path / "fake.py"
+    script.write_text("import sys\n"
+        f"if 'tests/t.py::flaky' in sys.argv: raise SystemExit({rerun_exit})\n"
+        "sys.stdout.write('FAILED tests/t.py::flaky\\r\\n'); raise SystemExit(1)\n", encoding="utf-8")
+    return [("pytest", ".", [sys.executable, str(script), "pytest", "tests/"]),
+        ("after", ".", [sys.executable, "-c", "print('after ran')"])]
+
+
+def test_flaky_test_passes_on_isolated_rerun_and_is_recorded(pr, monkeypatch, tmp_path):
+    monkeypatch.setattr(ci, "local_steps", lambda *a: flaky_step(tmp_path, 0))
+    result = ci.run_lane("python", pr, tmp_path, tmp_path, tmp_path / "python.log")
+    assert result["status"] == "pass" and result["flaky"] == ["tests/t.py::flaky"]
+    first = result["steps"][0]
+    assert first["exit"] == 1 and first["rerun"]["exit"] == 0 and first["rerun"]["args"][-1] == "tests/t.py::flaky"
+    assert "after ran" in (tmp_path / "python.log").read_text(encoding="utf-8")
+    body = ci.comment_body({"head": "h", "base": "b", "base_ref": "main", "tools": {}, "lanes": {"python": result}})
+    assert "flaky, rerun passed" in body and "`tests/t.py::flaky`" in body
+
+
+def test_test_failing_again_on_rerun_fails_the_lane(pr, monkeypatch, tmp_path):
+    monkeypatch.setattr(ci, "local_steps", lambda *a: flaky_step(tmp_path, 1))
+    result = ci.run_lane("python", pr, tmp_path, tmp_path, tmp_path / "python.log")
+    assert result["status"] == "fail" and "flaky" not in result
+    assert [step["step"] for step in result["steps"]] == ["pytest"] and result["steps"][0]["rerun"]["exit"] == 1
+
+
+@pytest.mark.parametrize("output,code", [
+    ("".join(f"FAILED tests/t.py::t{i} - boom\n" for i in range(6)), 1),  # too many to be a flake
+    ("ERROR tests/t.py - ImportError\nFAILED tests/t.py::t - boom\n", 1),  # load error
+    ("FAILED tests/t.py::t - boom\n", 2),  # interrupted, not a test failure
+])
+def test_non_flaky_failures_are_not_rerun(pr, monkeypatch, tmp_path, output, code):
+    import sys
+    monkeypatch.setattr(ci, "local_steps", lambda *a: [("pytest", ".", [sys.executable, "-c",
+        f"import sys; sys.stdout.write({output!r}); raise SystemExit({code})", "pytest"])])
+    result = ci.run_lane("python", pr, tmp_path, tmp_path, tmp_path / "python.log")
+    assert result["status"] == "fail" and "rerun" not in result["steps"][0]
+
+
+def test_every_rerun_is_logged_and_summarized_for_batch_fixing(pr, local, monkeypatch, tmp_path, capsys):
+    def lane_result(passed):
+        return {"status": "pass" if passed else "fail", "steps": [
+            {"step": "pytest", "seconds": 1.0, "exit": 1, "rerun": {"tests": ["tests/t.py::a"], "exit": 0 if passed else 1}}]}
+    results = iter([lane_result(True), lane_result(False)])
+    monkeypatch.setattr(ci, "run_lane", lambda lane, *a: next(results))
+    with pytest.raises(ValueError, match="python: fail"):
+        ci.run_local("owner/repo", 1, pr, LOCAL_LANES)
+    rows = [json.loads(line) for line in (tmp_path / "flaky.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(row["lane"], row["test"], row["rerun"], row["pr"], row["head"]) for row in rows] == [
+        ("convention", "tests/t.py::a", "pass", 1, "abc"), ("python", "tests/t.py::a", "fail", 1, "abc")]
+    ci.print_flaky()
+    out = capsys.readouterr().out
+    assert "2x (1 flaky, 1 failed again)  tests/t.py::a" in out and "PRs #1" in out
+
+
+def test_flaky_summary_needs_no_pr(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(ci.sys, "argv", ["merge_check.py", "flaky"])
+    monkeypatch.setattr(ci, "flaky_log_path", lambda: tmp_path / "flaky.jsonl")
+    monkeypatch.setattr(ci, "command", lambda *a: pytest.fail("flaky must not call gh or git"))
+    ci.main()
+    assert "No failed tests recorded" in capsys.readouterr().out
 
 
 def test_conventions_require_nonempty_notices(pr, tmp_path):
