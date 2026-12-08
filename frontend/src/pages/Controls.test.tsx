@@ -200,7 +200,7 @@ describe("Input Style compatibility copy", () => {
 describe("meeting shortcut row", () => {
   it("is hidden where meetings aren't available", () => {
     renderControls(makeConfig());
-    expect(screen.queryByText("Start or End a Meeting")).toBeNull();
+    expect(screen.queryByText("Start meeting")).toBeNull();
   });
 
   it("edits meeting_shortcut through the meeting capture target", () => {
@@ -216,7 +216,7 @@ describe("meeting shortcut row", () => {
         meetingsAvailable
       />,
     );
-    const row = screen.getByText("Start or End a Meeting").closest("div.justify-between") as HTMLElement;
+    const row = screen.getByText("Start meeting").closest("div.justify-between") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: /Not set/ }));
     expect(send).toHaveBeenCalledWith({ type: "shortcut.capture.start", target: "meeting" });
   });
