@@ -288,65 +288,40 @@ def test_python_version_pin_avoids_leaking_compiler_pair():
     build_script._verify_compiler_runtime((major, minor))
 
 
-def test_runtime_preflight_rejects_engine_from_same_version_cache(tmp_path):
-    engine = (
-        tmp_path
-        / "Whisperstream-runtime"
-        / "1.5.0"
-        / "whisperstream-engine.exe"
-    )
+def test_smoke_test_unpacks_into_isolated_profile(monkeypatch, tmp_path):
+    engine = tmp_path / "dist" / "whisperstream-engine.exe"
+    profile = tmp_path / "profile"
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("WHISPERSTREAM_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "real-profile"))
+    calls = []
 
-    with pytest.raises(
-        build_script.BuildEnvironmentPreflightError,
-        match=r"pid=42.*Exit Whisperstream 1\.5\.0 completely",
-    ):
-        build_script._verify_same_version_runtime_not_running(
-            "1.5.0",
-            platform_name="win32",
-            local_app_data=tmp_path,
-            processes=[
-                {"pid": 42, "name": "whisperstream-engine.exe", "exe": str(engine)}
-            ],
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs["env"]))
+        extracted = (
+            Path(kwargs["env"]["USERPROFILE"])
+            / "AppData" / "Local" / "Whisperstream-runtime" / "1.5.0"
         )
+        extracted.mkdir(parents=True)
+        (extracted / engine.name).write_bytes(b"MZ")
+
+    monkeypatch.setattr(build_script.b, "run", fake_run)
+
+    runtime_dir = build_script._run_isolated_smoke_test(engine, profile, "1.5.0")
+
+    assert runtime_dir == profile / "AppData" / "Local" / "Whisperstream-runtime" / "1.5.0"
+    [(argv, env)] = calls
+    assert argv == [str(engine), "--check"]
+    assert env["USERPROFILE"] == str(profile)
+    assert env["WHISPERSTREAM_DATA_DIR"] == str(data_dir)
 
 
-def test_runtime_preflight_allows_other_versions_and_processes(tmp_path):
-    other_engine = (
-        tmp_path
-        / "Whisperstream-runtime"
-        / "1.4.0"
-        / "whisperstream-engine.exe"
-    )
-    same_version_app = (
-        tmp_path / "Whisperstream-runtime" / "1.5.0" / "Whisperstream.exe"
-    )
+def test_smoke_test_fails_when_extraction_is_not_isolated(monkeypatch, tmp_path):
+    engine = tmp_path / "whisperstream-engine.exe"
+    monkeypatch.setattr(build_script.b, "run", lambda argv, **kwargs: None)
 
-    runtime_dir = build_script._verify_same_version_runtime_not_running(
-        "1.5.0",
-        platform_name="win32",
-        local_app_data=tmp_path,
-        processes=[
-            {
-                "pid": 10,
-                "name": "whisperstream-engine.exe",
-                "exe": str(other_engine),
-            },
-            {"pid": 11, "name": "Whisperstream.exe", "exe": str(same_version_app)},
-            {"pid": 12, "name": "python.exe", "exe": str(tmp_path / "python.exe")},
-        ],
-    )
-
-    assert runtime_dir == tmp_path / "Whisperstream-runtime" / "1.5.0"
-
-
-def test_runtime_preflight_is_windows_only():
-    assert (
-        build_script._verify_same_version_runtime_not_running(
-            "1.5.0",
-            platform_name="linux",
-        )
-        is None
-    )
+    with pytest.raises(RuntimeError, match="isolated folder"):
+        build_script._run_isolated_smoke_test(engine, tmp_path / "profile", "1.5.0")
 
 
 def test_build_pipeline_runs_environment_and_sherpa_preflights_before_nuitka(

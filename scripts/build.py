@@ -154,67 +154,6 @@ def _verify_selected_stt_model(
     return directory
 
 
-def _path_is_within(path: Path, directory: Path) -> bool:
-    """Case-insensitive containment check suitable for native Windows paths."""
-    try:
-        path_value = os.path.normcase(str(path.resolve(strict=False)))
-        directory_value = os.path.normcase(str(directory.resolve(strict=False)))
-        return os.path.commonpath((path_value, directory_value)) == directory_value
-    except (OSError, ValueError):
-        return False
-
-
-def _verify_same_version_runtime_not_running(
-    version: str,
-    *,
-    platform_name: str | None = None,
-    local_app_data: Path | None = None,
-    processes: Any | None = None,
-) -> Path | None:
-    """Reject only a running engine from this build version's Nuitka cache."""
-    if (platform_name or sys.platform) != "win32":
-        return None
-
-    if local_app_data is None:
-        local_app_data_value = os.environ.get("LOCALAPPDATA", "").strip()
-        if not local_app_data_value:
-            raise BuildEnvironmentPreflightError(
-                "LOCALAPPDATA is unavailable; cannot verify the Nuitka runtime cache"
-            )
-        local_app_data = Path(local_app_data_value)
-
-    runtime_dir = local_app_data / "Whisperstream-runtime" / version
-    if processes is None:
-        import psutil
-
-        processes = psutil.process_iter(["pid", "name", "exe"])
-
-    collisions: list[tuple[int | str, Path]] = []
-    for process in processes:
-        try:
-            info = process.info if hasattr(process, "info") else process
-            name = str(info.get("name") or "")
-            executable = info.get("exe")
-            if name.casefold() != "whisperstream-engine.exe" or not executable:
-                continue
-            executable_path = Path(str(executable))
-            if _path_is_within(executable_path, runtime_dir):
-                collisions.append((info.get("pid", "unknown"), executable_path))
-        except (OSError, ValueError, TypeError):
-            continue
-
-    if collisions:
-        details = ", ".join(f"pid={pid} path={path}" for pid, path in collisions)
-        raise BuildEnvironmentPreflightError(
-            "the same-version Whisperstream engine is still running from the "
-            f"Nuitka cache ({details}). Exit Whisperstream {version} completely "
-            "and retry the build. Other installed versions do not need to be closed."
-        )
-
-    print(f"[build] runtime cache preflight passed version={version} path={runtime_dir}")
-    return runtime_dir
-
-
 # Nuitka before 4.1 leaks one dict per compiled empty-dict allocation on
 # Python 3.14+ (_Nuitka_AllocatePyDictObject allocates twice). The shipped
 # 1.6.0 engine was built that way and leaked tens of GB in production.
@@ -253,7 +192,6 @@ def _verify_build_environment(version: str) -> None:
     """Run cheap local checks before source stamping or compilation."""
     _verify_compiler_runtime()
     _verify_selected_stt_model()
-    _verify_same_version_runtime_not_running(version)
 
 
 # ---------------------------------------------------------------------------
@@ -445,6 +383,41 @@ def _step_nuitka(
 # Step 2: smoke test + manual sidecar signing
 # ---------------------------------------------------------------------------
 
+def _smoke_test_environment(profile_root: Path, data_dir: Path) -> dict[str, str]:
+    """Environment that unpacks the onefile engine under ``profile_root``.
+
+    On Windows, Nuitka resolves ``{CACHE_DIR}`` through the Local AppData known
+    folder, which ignores ``LOCALAPPDATA`` but expands ``%USERPROFILE%`` from
+    the calling process. A throwaway profile therefore gives the smoke test its
+    own extraction folder, so a running installed engine of the same version
+    neither blocks the build nor supplies stale files. The data directory is
+    pinned explicitly because platformdirs follows the same lookup.
+    """
+    (profile_root / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["USERPROFILE"] = str(profile_root)
+    env["WHISPERSTREAM_DATA_DIR"] = str(data_dir)
+    return env
+
+
+def _run_isolated_smoke_test(engine: Path, profile_root: Path, version: str) -> Path:
+    """Run ``--check`` with an isolated extraction folder and return it."""
+    from whisperstream.config_manager import get_app_dir
+
+    runtime_dir = profile_root / "AppData" / "Local" / "Whisperstream-runtime" / version
+    b.run(
+        [str(engine), "--check"],
+        env=_smoke_test_environment(profile_root, get_app_dir()),
+    )
+    if not (runtime_dir / engine.name).is_file():
+        raise RuntimeError(
+            "the smoke test did not unpack the engine into its isolated folder "
+            f"({runtime_dir}); the Local AppData folder may be redirected away "
+            "from %USERPROFILE% on this machine"
+        )
+    print(f"[build] smoke test used isolated runtime folder {runtime_dir}")
+    return runtime_dir
+
 def _step_smoke_and_sign(cfg, total: int, unsigned: bool = False) -> Path:
     """Step 2: smoke-test the frozen exe, then manually sign it.
 
@@ -463,12 +436,12 @@ def _step_smoke_and_sign(cfg, total: int, unsigned: bool = False) -> Path:
     records = None if provider is None else provider.verify_engine(engine)
     print("")
     print(f"=== Step 2/{total}: Smoke test sidecar ===")
-    b.run([str(engine), "--check"])
-
-    if provider is not None:
-        provider.verify_extracted_engine(
-            engine, Path(os.environ["LOCALAPPDATA"]) / "Whisperstream-runtime" / b.read_tauri_version()
-        )
+    with tempfile.TemporaryDirectory(
+        prefix="whisperstream-smoke-", ignore_cleanup_errors=True
+    ) as profile:
+        runtime_dir = _run_isolated_smoke_test(engine, Path(profile), b.read_tauri_version())
+        if provider is not None:
+            provider.verify_extracted_engine(engine, runtime_dir)
 
     if unsigned:
         print("Signing whisperstream-engine.exe SKIPPED (--unsigned).")
