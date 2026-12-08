@@ -4,7 +4,7 @@ Whisperstream 2.0.0.
 
 Whisperstream can use model files that you download yourself or copy from another installation. Use this guide if an in-app download fails, a model link stops working, or you want to prepare a new computer without connecting Whisperstream to the internet.
 
-You need **one speech-recognition model** to dictate. **Local enhancement is optional** and can use Stream-1 Mini or Customizable. Customizable has two supported Gemma artifacts; you only need one of them.
+You need **one speech-recognition model** to dictate. **Local enhancement is optional** and can use Stream-1 Mini, Stream-1 or Customizable. Customizable has two supported Gemma artifacts; you only need one of them.
 
 This guide covers the exact model files supported by Whisperstream. Paths use Windows examples; see [Restore models on a Mac](model-recovery.md#restore-models-on-a-mac) for Mac folders and the one model that differs. The PDF and Markdown documentation do not include the model weights. Keep a separate backup of the model files and your installer or source revision and build instructions.
 
@@ -19,7 +19,7 @@ the exact supported artifacts for manual recovery.
 
 For Parakeet v2/v3, Qwen and Cohere, Whisperstream first tries the pinned Hugging Face files. If that source remains unavailable after retries, it tries the matching upstream sherpa-onnx GitHub release archive linked below. The app verifies the archive against a checksum shipped with the app before unpacking it, then verifies the required model files before installation. It preserves existing nonempty files. Cancellation, disk errors, checksum mismatches and download-policy failures stop the operation instead of switching sources.
 
-Customizable first downloads Unsloth's pinned Gemma 4 E2B Q4_K_M file. If that source remains unavailable, it automatically tries Google's official pinned QAT Q4_0 file through Hugging Face. These are different artifacts with different checksums and may produce different results. The app verifies the downloaded file and checks the artifact it will actually use. Cancellation, disk errors, checksum or size mismatches and download-policy failures stop the operation instead of switching sources. Stream-1 Mini has no automatic backup. If the automatic sources fail, use the manual recovery steps below. Only the exact supported artifacts listed here are recognized; a similar name does not make another file compatible.
+Customizable first downloads Unsloth's pinned Gemma 4 E2B Q4_K_M file. If that source remains unavailable, it automatically tries Google's official pinned QAT Q4_0 file through Hugging Face. These are different artifacts with different checksums and may produce different results. The app verifies the downloaded file and checks the artifact it will actually use. Cancellation, disk errors, checksum or size mismatches and download-policy failures stop the operation instead of switching sources. Stream-1 Mini and Stream-1 have no automatic backup. If the automatic sources fail, use the manual recovery steps below. Only the exact supported artifacts listed here are recognized; a similar name does not make another file compatible.
 
 ## Choose what to restore
 
@@ -32,6 +32,7 @@ Customizable first downloads Unsloth's pinned Gemma 4 E2B Q4_K_M file. If that s
 | Customizable local cleanup | Google Gemma 4 E2B Instruct | GGUF, Q4_K_M | 3.1 GB |
 | Automatic backup for Customizable | Google Gemma 4 E2B Instruct QAT | GGUF, Q4_0 | 3.35 GB |
 | English dictation cleanup (default) | Stream-1 Mini | GGUF, Q4_K_M | 484 MB |
+| More accurate Chat and Email cleanup (optional) | Stream-1 | GGUF, Q4_K_M | 1.27 GB |
 
 Sizes use decimal MB and GB. Windows may display different numbers. Allow additional space if you download an archive and then extract it. Disk space alone does not determine whether a model will run well on your computer.
 
@@ -60,6 +61,7 @@ Whisperstream\
     gemma-4-E2B-it-Q4_K_M.gguf
     gemma-4-E2B_q4_0-it.gguf
     stream-1-mini-vocabulary-q4_k_m.gguf
+    stream-1-vocabulary-q4_k_m.gguf
 ```
 
 Only create the folders for models you want to install.
@@ -82,9 +84,10 @@ On a Mac, the default base folder is `~/Library/Application Support/Whisperstrea
     gemma-4-E2B-it-Q4_K_M.gguf
     gemma-4-E2B_q4_0-it.gguf
     stream-1-mini-vocabulary-q4_k_m.gguf
+    stream-1-vocabulary-q4_k_m.gguf
 ```
 
-Parakeet v2, Qwen3-ASR, Cohere Transcribe, Gemma 4 E2B, and Stream-1 Mini use the same files and checksums as Windows.
+Parakeet v2, Qwen3-ASR, Cohere Transcribe, Gemma 4 E2B, Stream-1 Mini and Stream-1 use the same files and checksums as Windows.
 
 Parakeet v3 is different on a Mac. It runs on an Apple silicon engine and uses a Core ML version of the model, not the ONNX bundle in this guide. The ONNX files cannot replace it. Whisperstream downloads it from [FluidInference/parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/aed02740059203c4a87495924f685de3722ae9ce) at revision `aed02740059203c4a87495924f685de3722ae9ce` and checks every file before use. It is stored in:
 
@@ -296,6 +299,30 @@ Keep the exact filename, including lowercase `q4_k_m`. The vocabulary revision h
 
 **Use it:** Open Enhancement and choose Local. The speed check runs for Stream-1 Mini. It supports English Chat and Email cleanup. It does not provide speech recognition or Code-profile enhancement.
 
+## Stream-1: local enhancement
+
+Whisperstream's larger dictation cleanup model, fine-tuned from Qwen3.5-2B. It uses the same cleanup prompts as Stream-1 Mini and is optional; Stream-1 Mini remains the default.
+
+**Destination folder**
+
+```text
+%LOCALAPPDATA%\Whisperstream\local-llm\
+```
+
+**Required files**
+
+```text
+stream-1-vocabulary-q4_k_m.gguf
+```
+
+Keep the exact filename, including lowercase `q4_k_m`. Do not rename a Stream-1 Mini file to this name; they are different models. Plain Qwen3.5-2B is not Stream-1. Whisperstream supplies the model's built-in cleanup prompts and settings.
+
+**Pinned source:** [whisperstream/stream-1](https://huggingface.co/whisperstream/stream-1/tree/3cf986bb6a4612484c9b7330c7b24c03cd34e67c)
+
+**Revision:** `3cf986bb6a4612484c9b7330c7b24c03cd34e67c`
+
+**Use it:** Open Enhancement, choose Local, choose **Stream-1** in the model picker, and run its speed check. It supports Chat and Email cleanup. It does not provide speech recognition or Code-profile enhancement.
+
 ## If a model link stops working
 
 Try these options in order:
@@ -310,15 +337,15 @@ If the exact payload is unavailable, choose another supported model for your lan
 
 ## Use one local enhancement model
 
-Stream-1 Mini and Customizable can each be set up alone. Customizable needs one of the supported Gemma files, not both.
+Stream-1 Mini, Stream-1 and Customizable can each be set up alone. Customizable needs one of the supported Gemma files, not both.
 
 1. Copy the GGUF file for the model you want into `local-llm`.
 2. Restart Whisperstream and open **Enhancement**.
-3. Choose **Local**. Turning on local cleanup checks Stream-1 Mini. To use Customizable instead, choose **Customizable** in the model picker; Whisperstream checks only that model.
-4. Select **Start speed check**. Whisperstream reuses the file you copied and checks that model on your computer. It does not download the other model.
+3. Choose **Local**. Turning on local cleanup checks Stream-1 Mini. To use Stream-1 or Customizable instead, choose it in the model picker; Whisperstream checks that model.
+4. Select **Start speed check**. Whisperstream reuses the file you copied and checks that model on your computer. If you chose Stream-1 or Customizable and it is not fast enough, Whisperstream also checks Stream-1 Mini, downloading it if it is missing, so you can compare the two results.
 5. Follow the result to select the model. A passing result lets you use it. A slow-but-usable result requires **Use it anyway**. A model that is too slow has no override.
 
-Each model needs its own speed check on the computer where you will use it. Restoring a GGUF file does not transfer another computer's performance result. A failed download does not mean your computer is too slow, and one model's result does not qualify the other.
+Each model needs its own speed check on the computer where you will use it. Restoring a GGUF file does not transfer another computer's performance result. A failed download does not mean your computer is too slow, and one model's result does not qualify another.
 
 The app supplies the local `llama-server` engine. If the engine itself is missing or damaged, restore or reinstall the official app. Copying more GGUF files will not repair it. If local cleanup cannot run, turn off **AI Enhancement** to keep dictating with your installed speech model.
 
@@ -485,6 +512,14 @@ fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634
 
 ```text
 32bef61bdbc98787ac278d96a2aad120a9fc61f588f1f0a4746441e9d6d89ae7
+```
+
+### Checksums: Stream-1
+
+**`stream-1-vocabulary-q4_k_m.gguf`** (1,274,396,320 bytes)
+
+```text
+b05e4f27b1cd0b274503866387c35eee8328795f1e3ba0c94bd6bda4d3f671e3
 ```
 
 ## Keep a recovery backup

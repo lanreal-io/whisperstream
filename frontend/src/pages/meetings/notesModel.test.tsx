@@ -16,6 +16,7 @@ vi.mock("../../lib/api/meetings", async (loadOriginal) => {
   return {
     ...original,
     getNotesProfiles: vi.fn(),
+    patchMeeting: vi.fn(),
     speakerSuggestions: vi.fn(),
     computerAudioPermissionAction: vi.fn(),
     draftNotes: vi.fn(),
@@ -121,7 +122,7 @@ afterEach(() => {
 describe("notes model helpers", () => {
   it("labels the choice and where notes go", () => {
     expect(choiceLabel(INFO, { provider: "", model: "" })).toBe("Same as Enhancement");
-    expect(choiceLabel(INFO, { provider: "local", model: "" })).toBe("Customizable model");
+    expect(choiceLabel(INFO, { provider: "local", model: "" })).toBe("Customizable model (Gemma)");
     expect(choiceLabel(INFO, { provider: "gemini", model: "gemini-3.8-flash" })).toBe("Gemini 3.8 Flash");
     expect(choiceLabel(INFO, { provider: "gemini", model: "unlisted-id" })).toBe("unlisted-id");
     expect(choiceWhere(INFO, { provider: "", model: "" })).toBe("Cloud");
@@ -249,6 +250,42 @@ function renderDetail(config: Partial<AppConfig> = {}, record: Partial<MeetingRe
   return { onCommitConfig, onToast };
 }
 
+describe("Gemma notes warning", () => {
+  const GEMMA = { drafted_with: { provider: "local", model: "gemma4-e2b-instruct" } };
+  const REC = { provider: "gemini", model: "gemini-3.8-flash", label: "Gemini 3.8 Flash" };
+
+  it("takes the suggestion's slot and offers the recommended model", async () => {
+    mocked.getNotesProfiles.mockResolvedValue(profiles({ suggestion: SUGGESTION, recommended: REC }));
+    renderDetail({}, GEMMA);
+    const banner = await screen.findByTestId("notes-model-warning");
+    await screen.findByRole("button", { name: "Use Gemini 3.8 Flash" });
+    expect(banner.textContent).toContain("Check these notes against the transcript.");
+    expect(screen.queryByTestId("notes-model-suggestion")).toBeNull();
+  });
+
+  it("hides for this meeting only", async () => {
+    mocked.getNotesProfiles.mockResolvedValue(profiles({ recommended: REC }));
+    mocked.patchMeeting.mockResolvedValue({});
+    const { onCommitConfig } = renderDetail({}, GEMMA);
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(mocked.patchMeeting).toHaveBeenCalledWith(DRAFTED.id, { notes_warning_dismissed: true });
+    expect(onCommitConfig).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("notes-model-warning")).toBeNull();
+
+    cleanup();
+    renderDetail({}, { ...GEMMA, notes_warning_dismissed: true });
+    await screen.findByRole("button", { name: /^Notes model, / });
+    expect(screen.queryByTestId("notes-model-warning")).toBeNull();
+  });
+
+  it("does not show for cloud-drafted notes", async () => {
+    mocked.getNotesProfiles.mockResolvedValue(profiles({ recommended: REC }));
+    renderDetail({}, { drafted_with: { provider: "gemini", model: "gemini-3.5-flash-lite" } });
+    await screen.findByRole("button", { name: /^Notes model, / });
+    expect(screen.queryByTestId("notes-model-warning")).toBeNull();
+  });
+});
+
 describe("Notes model suggestion", () => {
   it("does not show without a recommended notes model", async () => {
     renderDetail();
@@ -264,7 +301,7 @@ describe("Notes model suggestion", () => {
     const { onCommitConfig, onToast } = renderDetail();
     const card = await screen.findByTestId("notes-model-suggestion");
     expect(card.textContent).toBe(
-      "Try Gemini 3.8 Flash for meeting notes. It's the recommended notes model. Dictation keeps its own model.Not nowUse for notes",
+      "Try Gemini 3.8 Flash for meeting notes.It's the recommended notes model. Dictation keeps its own model.Not nowUse for notes",
     );
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Use for notes" })));
     expect(onCommitConfig).toHaveBeenCalledWith({ meeting_notes_provider: "gemini", meeting_notes_model: "gemini-3.8-flash" });
@@ -456,6 +493,6 @@ describe("Notes model in the Drafted by bar", () => {
     fireEvent.click(button);
     await act(async () => fireEvent.click(screen.getByRole("menuitemradio", { name: /Customizable model/ })));
     expect(onCommitConfig).toHaveBeenCalledWith({ meeting_notes_provider: "local", meeting_notes_model: "" });
-    expect(onToast).toHaveBeenCalledWith({ message: "Notes model set to Customizable model" });
+    expect(onToast).toHaveBeenCalledWith({ message: "Notes model set to Customizable model (Gemma)" });
   });
 });

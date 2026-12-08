@@ -168,6 +168,22 @@ def test_drafted_with_is_optional_and_round_trips(store):
             store.update_meeting(mid, drafted_with=bad)
 
 
+def test_notes_warning_dismissed_is_optional_and_only_true_is_stored(store):
+    mid = store.create_meeting(title="Sync")
+    assert "notes_warning_dismissed" not in store.get_meeting(mid)
+    store.update_meeting(mid, notes_warning_dismissed=True)
+    store.update_meeting(mid, title="Renamed")
+    assert store.get_meeting(mid)["notes_warning_dismissed"] is True
+    store.update_meeting(mid, notes_warning_dismissed=False)
+    assert "notes_warning_dismissed" not in store.get_meeting(mid)
+    store.update_meeting(mid, notes_warning_dismissed=True)
+    store.update_meeting(mid, notes_warning_dismissed=None)
+    assert "notes_warning_dismissed" not in store.get_meeting(mid)
+    for bad in ("yes", 1, {"x": 1}):
+        with pytest.raises(ValueError):
+            store.update_meeting(mid, notes_warning_dismissed=bad)
+
+
 def test_update_uses_fresh_nonce_each_write(store, tmp_path):
     mid = store.create_meeting(title="Same")
 

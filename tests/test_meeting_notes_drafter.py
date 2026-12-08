@@ -1593,3 +1593,14 @@ def test_connect_refuses_lockdown_a_changed_notice_and_unknown_models(store, loo
         connect.run(notice)
     assert exc.value.code == "lockdown_active"
     assert connect.saved == [] and connect.checked == []
+
+
+def test_new_draft_clears_the_notes_warning_dismissal(store):
+    mid = store.create_meeting(title="Sync")
+    store.update_meeting(mid, notes_warning_dismissed=True)
+    controller = FakeController(store, [])
+    controller.apply_drafted_sections(
+        mid, [], "meeting", overwrite_edited=True,
+        drafted_with={"provider": "local", "model": "gemma4-e2b-instruct"},
+    )
+    assert "notes_warning_dismissed" not in store.get_meeting(mid)

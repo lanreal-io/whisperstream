@@ -40,6 +40,7 @@ from ...transcript_store import (
     MeetingStoreUnavailableError,
     TranscriptIntegrityError,
 )
+from .. import playback_tokens
 from .transcripts import _parse_range_header
 
 _MAX_TITLE_CHARS = 500
@@ -56,6 +57,8 @@ class PatchBody(BaseModel):
     title: Optional[str] = None
     notes: Optional[str] = None
     sections: Optional[list[dict[str, Any]]] = None
+    # Hide (True) or restore (False) the Gemma notes warning for this meeting.
+    notes_warning_dismissed: Optional[bool] = None
 
 
 class RenameBody(BaseModel):
@@ -517,6 +520,8 @@ def register_meeting_routes(
             if sections is None:
                 return _bad_request("invalid_sections")
             changes["sections"] = sections
+        if body.notes_warning_dismissed is not None:
+            changes["notes_warning_dismissed"] = body.notes_warning_dismissed
         return await run_edit(
             request, lambda c: c.update_details(meeting_id, changes), meeting_id
         )
@@ -626,6 +631,17 @@ def register_meeting_routes(
         return StreamingResponse(
             iter_wav_bytes(audio, start, end), status_code=206, media_type="audio/wav", headers=headers,
         )
+
+    @api.get("/api/meetings/{meeting_id}/audio/token")
+    async def meeting_audio_token(meeting_id: str, request: Request):
+        # The app's <audio> element cannot pass loopback admission on its own
+        # (see server/playback_tokens.py). Never log the token.
+        grant, _store, denied = content_gate(request)
+        if denied is not None:
+            return denied
+        if not acceptance_is_current(grant):
+            return blocked_response(request.url.path)
+        return {"token": playback_tokens.mint("meetings", meeting_id)}
 
     @api.get("/api/meetings/{meeting_id}/export.md")
     async def export_meeting(meeting_id: str, request: Request):

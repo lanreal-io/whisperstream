@@ -13,7 +13,7 @@ import type { DevTranscriptEnhancementResult, DevTranscriptExecutionMode, Transc
 import type { EnhancementModel } from "../lib/api/enhancement";
 import type { AppEvent } from "../lib/socket/events";
 import type { LockStatus } from "../lib/useLockdown";
-import { enableTranscriptHistory, purgeTranscripts, clearTranscripts, deleteTranscript, enhanceDevTranscript, listTranscripts, getTranscript, reenhanceTranscript, transcriptAudioUrl, DevTranscriptEnhancementError, TranscriptReenhancementError } from "../lib/api/transcripts";
+import { enableTranscriptHistory, purgeTranscripts, clearTranscripts, deleteTranscript, enhanceDevTranscript, listTranscripts, getTranscript, reenhanceTranscript, transcriptAudioUrl, transcriptPlaybackUrl, DevTranscriptEnhancementError, TranscriptReenhancementError } from "../lib/api/transcripts";
 import { useAudioImport } from "../lib/useAudioImport";
 import { EnhancementIcon } from "../components/EnhancementIcon";
 import { CopyGlyph } from "../components/CopyGlyph";
@@ -2080,6 +2080,9 @@ function CardDetail({
     setShowOriginal(false);
   }
 
+  const recordId = record.id;
+  const loadAudioUrl = useCallback(() => transcriptPlaybackUrl(recordId), [recordId]);
+
   // "Save a copy": open a native Save dialog and write a DECRYPTED, playable
   // WAV to the chosen path. The decrypted bytes come from the same Range-aware
   // audio endpoint the <audio> element already streams, so this adds no new
@@ -2184,7 +2187,7 @@ function CardDetail({
         <div data-testid="waveform-slot">
           <WaveformPlayer
             peaks={record.peaks}
-            audioUrl={transcriptAudioUrl(record.id)}
+            loadAudioUrl={loadAudioUrl}
             durationMs={record.duration_ms}
             onSave={handleSaveAudio}
           />

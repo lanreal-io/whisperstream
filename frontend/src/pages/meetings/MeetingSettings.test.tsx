@@ -111,16 +111,16 @@ describe("MeetingSettings", () => {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("option", { name: /90 days/ }));
     fireEvent.click(screen.getByRole("button", { name: /Keep meeting audio/ }));
-    fireEvent.click(screen.getByRole("option", { name: /Until processed/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Delete after processing/ }));
     expect(onConfigChange.mock.calls.map((c) => c[0])).toEqual([
       { meeting_keep_audio: true, meeting_audio_retention_days: 90 },
       { meeting_keep_audio: false, meeting_audio_retention_days: 0 },
     ]);
   });
 
-  it("shows Until processed when keep_audio is off", () => {
+  it("shows Delete after processing when keep_audio is off", () => {
     renderSettings({ meeting_keep_audio: false, meeting_audio_retention_days: 90 });
-    expect(screen.getByRole("button", { name: /Keep meeting audio/ }).textContent).toContain("Until processed");
+    expect(screen.getByRole("button", { name: /Keep meeting audio/ }).textContent).toContain("Delete after processing");
   });
 
   it("shows audio usage and deletes all audio after confirming", async () => {

@@ -67,6 +67,8 @@ export interface MeetingSummary {
   /** Provider and model of the route that drafted the notes; null (or absent)
    *  for notes drafted before it was recorded. */
   drafted_with?: { provider: string; model: string } | null;
+  /** The Gemma notes warning was hidden for this meeting; a redraft clears it. */
+  notes_warning_dismissed?: boolean;
   notes_status?: NotesStatus;
   speakers: MeetingSpeaker[];
   merges: { source_id: string; target_id: string }[];
@@ -290,7 +292,7 @@ export function getMeeting(id: string): Promise<MeetingRecord> {
 
 export function patchMeeting(
   id: string,
-  patch: { title?: string; notes?: string; sections?: NotesSection[] },
+  patch: { title?: string; notes?: string; sections?: NotesSection[]; notes_warning_dismissed?: boolean },
 ): Promise<unknown> {
   return request(`/api/meetings/${enc(id)}`, {
     method: "PATCH",
@@ -352,6 +354,15 @@ export async function speakerSuggestions(id: string, query = ""): Promise<string
 
 export function meetingAudioUrl(id: string, download = false): string {
   return `${BASE}/api/meetings/${enc(id)}/audio${download ? "?download=1" : ""}`;
+}
+
+/** Playable URL for a meeting's audio. The packaged app's `<audio>` request
+ *  reaches the backend as cross-site with no Origin, so it carries a playback
+ *  token fetched here through an ordinary Origin-checked request. Never log it. */
+export async function meetingPlaybackUrl(id: string): Promise<string> {
+  const res = await request<{ token?: unknown }>(`/api/meetings/${enc(id)}/audio/token`);
+  if (typeof res?.token !== "string") throw new MeetingApiError(null, "invalid_playback_token");
+  return `${meetingAudioUrl(id)}?playback=${encodeURIComponent(res.token)}`;
 }
 
 export function meetingExportUrl(id: string): string {

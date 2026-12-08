@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { HoverTooltip } from "../../components/HoverTooltip";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
@@ -61,6 +61,9 @@ interface MeetingsListProps {
   onEnd: () => void;
   onOpenSettings: () => void;
   onOpenTranscripts: () => void;
+  /** The first-visit setup, shown in place of the empty state until it is
+   *  finished or skipped. */
+  setup?: ReactNode;
 }
 
 export function MeetingsList({
@@ -73,6 +76,7 @@ export function MeetingsList({
   onEnd,
   onOpenSettings,
   onOpenTranscripts,
+  setup,
 }: MeetingsListProps) {
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<MeetingSummary[] | null>(null);
@@ -162,6 +166,15 @@ export function MeetingsList({
       </div>
     </div>
   );
+
+  if (empty && setup) {
+    return (
+      <div className="space-y-4">
+        {header}
+        {setup}
+      </div>
+    );
+  }
 
   if (empty) {
     return (

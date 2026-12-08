@@ -135,7 +135,9 @@ _MEETING_META_FIELDS = ("title", "speakers", "notes", "sections", "profile_id")
 # Optional meta: {"provider", "model"} of the route that drafted the notes.
 # Written only once a draft records it, so meetings drafted earlier keep the
 # exact payload they had.
-_MEETING_OPTIONAL_META_FIELDS = ("drafted_with",)
+# ``notes_warning_dismissed`` is True once the person hid the Gemma notes
+# warning for this meeting; a new draft clears it (stored only when True).
+_MEETING_OPTIONAL_META_FIELDS = ("drafted_with", "notes_warning_dismissed")
 _DRAFTED_WITH_MAX_CHARS = 128
 _UNSET: Any = object()
 _MEETING_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -1225,6 +1227,9 @@ class TranscriptStore:
             )
         ):
             raise ValueError("invalid meeting drafted_with")
+        dismissed = meta.get("notes_warning_dismissed")
+        if dismissed is not None and dismissed is not True:
+            raise ValueError("invalid meeting notes_warning_dismissed")
         return meta
 
     @staticmethod
@@ -1414,6 +1419,7 @@ class TranscriptStore:
         sections: Any = _UNSET,
         profile_id: Any = _UNSET,
         drafted_with: Any = _UNSET,
+        notes_warning_dismissed: Any = _UNSET,
         turns: Any = _UNSET,
         state: Any = _UNSET,
         failure_reason: Any = _UNSET,
@@ -1451,6 +1457,10 @@ class TranscriptStore:
                 "sections": sections,
                 "profile_id": profile_id,
                 "drafted_with": drafted_with,
+                # False clears the field; only True is stored.
+                "notes_warning_dismissed": (
+                    None if notes_warning_dismissed is False else notes_warning_dismissed
+                ),
             }.items()
             if v is not _UNSET
         }

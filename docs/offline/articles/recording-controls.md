@@ -7,7 +7,7 @@ Whisperstream gives **Push to Talk** and **Toggle** separate global shortcuts. Y
 | **Push to Talk** | Hold the shortcut to record, then release it to stop. | Right Shift |
 | **Toggle** | Press once to start recording, then press again to stop. | Not set |
 
-Push to Talk works well for short dictations and precise start and stop control. Toggle is useful for longer dictations when you do not want to hold a key.
+Push to Talk works well for short dictations and precise start and stop control. Toggle is useful for longer dictations when you do not want to hold a key. For hands-free dictation over a longer stretch, see [Dictate hands-free with Always-on](#dictate-hands-free-with-always-on).
 
 On a Mac, shortcuts use the same keys and appear with macOS symbols. Ctrl is Control (⌃) and Alt is Option (⌥), so Ctrl+Alt+V appears as ⌃⌥V. Shortcuts need Accessibility access; see [Allow access on a Mac](/docs#allow-access-on-a-mac).
 
@@ -21,7 +21,7 @@ Open **Controls**, then find **Hotkeys**.
 
 While the field is listening, press Escape to cancel without changing the saved shortcut. To clear a shortcut, select its field and use the × control that appears.
 
-Whisperstream warns about shortcuts that may conflict with the operating system or another Whisperstream action, but it does not block them. If the system or another app responds instead, choose a different combination. When both recording shortcuts are cleared, Controls shows **No recording shortcut is set. Set Push to Talk or Toggle to start dictating.**
+Whisperstream warns about shortcuts that may conflict with the operating system or another Whisperstream action, but it does not block them. If the system or another app responds instead, choose a different combination. When Push to Talk, Toggle and Always-on all have no shortcut, Controls shows **No recording shortcut is set. Set Push to Talk or Toggle to start dictating.**
 
 ## Start a dictation
 
@@ -31,12 +31,31 @@ Whisperstream warns about shortcuts that may conflict with the operating system 
 
 After you stop recording, Whisperstream processes and inserts the final text.
 
+## Dictate hands-free with Always-on
+
+Always-on keeps listening after one press of its shortcut. Each time you pause, Whisperstream transcribes what you said and types it into the focused window, then keeps listening. It is off until you assign a shortcut.
+
+1. Open **Controls** and expand **Advanced**.
+2. Select the shortcut field beside **Always-on** and press the keys you want.
+3. Place the text cursor in the destination, press the shortcut, and start speaking.
+4. Press the shortcut again to stop. Anything you said since the last pause is typed before listening ends.
+
+The recording indicator stays up for the whole session. Only the Always-on shortcut ends it: Push to Talk, Toggle and Escape do nothing while it is listening. Each pause is handled as a separate dictation. If you switch windows mid-session, later text goes to the newly focused window and follows that app's [profile routing](/docs/enhancement/profiles-routing).
+
+To adjust timing, select the gear beside the shortcut to open **Always-on settings**. Changes apply right away, including to a running session.
+
+| Setting | What it controls | Default |
+|---|---|---|
+| **Pause length** | How long to wait after you stop talking before typing, from 0.5 to 5 seconds. | 1.5 seconds |
+| **Streaming** | Types during long speech instead of waiting for a pause. | Off |
+| **Chunk length** | With Streaming on, how often to type during long speech, from 5 to 30 seconds. | 10 seconds |
+
 ## Discard a recording
 
 - During a Push to Talk or Toggle recording, press Escape.
 - During a recording started from the desktop control, select the × (**Cancel dictation**).
 
-Discarding stops the recording without transcribing, inserting, or saving it. Escape does not control a recording started from the desktop control.
+Discarding stops the recording without transcribing, inserting, or saving it. Escape does not control a recording started from the desktop control or an Always-on session.
 
 ## Keep the indicator or recording control visible
 
@@ -48,7 +67,7 @@ For provisional words inside the indicator, see [Live Preview](/docs/dictation/l
 
 ## Reuse the most recent dictation
 
-Assign these actions under **Controls > Hotkeys**, then place the cursor where you want the text and press the shortcut.
+Assign **Paste Last Transcript** under **Controls > Hotkeys** and **Paste Last Transcript (Original)** under **Controls > Advanced**. Then place the cursor where you want the text and press the shortcut.
 
 | Action | What it inserts | New-install default |
 |---|---|---|

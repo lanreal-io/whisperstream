@@ -239,6 +239,8 @@ def public_meeting(record: dict[str, Any], *, include_turns: bool,
         # Provider and model of the route that drafted the notes; null for
         # notes drafted before it was recorded.
         "drafted_with": record.get("drafted_with"),
+        # The person hid the Gemma notes warning for this meeting.
+        "notes_warning_dismissed": record.get("notes_warning_dismissed") is True,
         "notes_status": notes_status,
         "has_speech": has_speech(record),
         "speakers": [_speaker_dict(s) for s in active],

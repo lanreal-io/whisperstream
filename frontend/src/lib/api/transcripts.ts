@@ -454,3 +454,12 @@ export async function importAudioSelections(
 export function transcriptAudioUrl(id: string): string {
   return `${BASE}/api/transcripts/${id}/audio`;
 }
+
+/** Playable URL for the `<audio>` element. The packaged app's media request
+ *  reaches the backend as cross-site with no Origin, so it carries a playback
+ *  token fetched here through an ordinary Origin-checked request. Never log it. */
+export async function transcriptPlaybackUrl(id: string): Promise<string> {
+  const res = await fetchJSON<{ token?: unknown }>(`${BASE}/api/transcripts/${id}/audio/token`);
+  if (typeof res?.token !== "string") throw new Error("invalid_playback_token");
+  return `${transcriptAudioUrl(id)}?playback=${encodeURIComponent(res.token)}`;
+}

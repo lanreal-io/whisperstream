@@ -30,7 +30,7 @@ export interface NotesModelChoice {
   model: string;
 }
 
-export const CUSTOMIZABLE_LABEL = "Customizable model";
+export const CUSTOMIZABLE_LABEL = "Customizable model (Gemma)";
 const SAME_LABEL = "Same as Enhancement";
 
 export function notesModelChoice(config: Pick<AppConfig, "meeting_notes_provider" | "meeting_notes_model">): NotesModelChoice {
@@ -187,7 +187,7 @@ export function NotesModelPicker({
 }
 
 /** What "Same as Enhancement" uses now: a model label, or the device model. */
-function enhancementCurrent(info: NotesModelInfo): string {
+export function enhancementCurrent(info: NotesModelInfo): string {
   if (info.lockdown || info.enhancement.kind === "local") return CUSTOMIZABLE_LABEL;
   const { provider, model } = info.enhancement;
   return model ? cloudModelLabel(info, provider, model) : providerLabel(provider);

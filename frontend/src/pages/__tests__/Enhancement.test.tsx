@@ -1086,20 +1086,21 @@ describe("Enhancement — Stream-1 Mini local picker", () => {
     expect(screen.queryByText("Run the speed check again")).toBeNull();
   });
 
-  it("explains each model only in the open panel, with Recommended on Stream-1 Mini in the list", async () => {
+  it("explains each model only in the open panel, with Fastest on Stream-1 Mini in the list", async () => {
     globalThis.fetch = makeFetchMock(200, catalog({ installed_ids: ["stream-1-mini"] }));
     renderEnhancement({
       enhancement_local_model: "stream-1-mini",
       enhancement_local_gpu_verdicts: { "stream-1-mini": "viable" },
     });
     const { trigger, panel } = await openPicker();
-    expect(trigger).not.toHaveTextContent("Recommended");
+    expect(trigger).not.toHaveTextContent("Fastest");
 
     const [mini, custom] = within(panel).getAllByRole("option");
-    expect(mini).toHaveTextContent("Stream-1 MiniRecommended");
+    expect(mini).toHaveTextContent("Stream-1 MiniFastest");
     expect(mini).toHaveTextContent("Fast enhancement for Chat and Email");
     expect(custom).toHaveAccessibleName(/^Customizable\s*Write your own prompts\. Built on Gemma 4\.\s*2\.9 GB$/);
-    expect(custom).not.toHaveTextContent("Recommended");
+    expect(custom).not.toHaveTextContent("Fastest");
+    expect(custom).not.toHaveTextContent("Best quality");
     expect(custom.querySelector('[data-model-chip="pen"]')).not.toBeNull();
     // A missing model shows its size as the only trailing meta and keeps its
     // download action visible at rest.

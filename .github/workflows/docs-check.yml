@@ -37,6 +37,9 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # docs:check compares with the validated target to find edited inputs.
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -50,7 +53,10 @@ jobs:
         run: npm ci
 
       - name: Validate bundled documentation and source links
-        run: npm --prefix docs/offline/toolchain run docs:check
+        shell: bash
+        env:
+          BASE_SHA: ${{ inputs.ci_base_sha }}
+        run: npm --prefix docs/offline/toolchain run docs:check -- ${BASE_SHA:+--base "$BASE_SHA"}
 
       - name: Verify complete bundle inventory
         run: node scripts/check-offline-docs.mjs
