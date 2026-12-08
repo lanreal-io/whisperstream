@@ -19,6 +19,13 @@ LINKS = {
     "anthropic": [("Anthropic privacy policy", "https://www.anthropic.com/legal/privacy")],
     "ollama": [("Ollama cloud documentation", "https://docs.ollama.com/cloud")],
 }
+# OpenAI through a ChatGPT plan: the account's consumer terms govern, not the
+# API services agreement (legal review, 2026-12-08).
+PLAN_LINKS = [("OpenAI privacy policy", "https://openai.com/policies/privacy-policy/"), ("OpenAI Terms of Use", "https://openai.com/policies/terms-of-use/")]
+
+
+def links_for(target: ConsentTarget) -> list[tuple[str, str]]:
+    return PLAN_LINKS if target.auth == "chatgpt" else LINKS.get(target.provider, [])
 
 
 MEETING_NOTES_DISCLOSURE_VERSION = "meeting-notes-v3"
@@ -82,7 +89,11 @@ def disclosure_lines(target: ConsentTarget) -> list[str]:
     label = LABELS[target.provider]
     local = is_loopback_endpoint(target.endpoint)
     scheme = urlsplit(target.endpoint).scheme.upper()
-    if target.provider in {"gemini", "openai", "anthropic"}:
+    plan = target.auth == "chatgpt"
+    if plan:
+        destination = ("Requests go to OpenAI over HTTPS using your signed-in ChatGPT account. "
+                       "They count toward your ChatGPT plan's usage.")
+    elif target.provider in {"gemini", "openai", "anthropic"}:
         destination = f"Requests go to {label} over HTTPS."
     elif target.provider == "ollama":
         if local:
@@ -117,19 +128,33 @@ def disclosure_lines(target: ConsentTarget) -> list[str]:
             "Under Google's unpaid-service data terms, prompts and responses may improve Google's products and be reviewed by people. Do not send personal, sensitive or confidential information under those terms. Different data terms apply in the EEA, Switzerland and the UK.",
             "Paid-service terms exclude product-improvement use of prompts and responses, but allow limited safety and legal retention. Check the terms for your account before continuing.",
         ]
-    lines += [
-        "Saved keys",
-        ("On Mac, saved API keys are stored in macOS Keychain. macOS may ask you to allow access when saving or using them."
-         if platform.system() == "Darwin" else
-         "On Windows, saved API keys are encrypted for your Windows user account. Apps running as that user may be able to decrypt them."),
-        "Your choice",
-        (f"Allowing this connection covers any {label} model you choose. Switching to another provider requires another privacy review."
-         if target.covers_any_model else
-         "Allowing this connection covers the endpoint and model shown above. Changing either requires another privacy review.")
-        + " Turning Enhancement off also stops prompt tests and connection checks.",
-        "Whisperstream privacy policy: bundled PRIVACY.pdf",
-    ]
-    lines += [f"{label}: {url}" for label, url in LINKS.get(target.provider, [])]
+    choice_tail = " Turning Enhancement off also stops prompt tests and connection checks."
+    if plan:
+        lines += [
+            "Your ChatGPT plan",
+            "OpenAI handles these requests under your ChatGPT account's terms and data controls. Check them before continuing.",
+            "Saved sign-in",
+            ("Your ChatGPT sign-in (email, plan and access tokens) is stored in macOS Keychain. Sign out removes it from this device."
+             if platform.system() == "Darwin" else
+             "Your ChatGPT sign-in (email, plan and access tokens) is encrypted for your Windows user account. Apps running as that user may be able to decrypt it. Sign out removes it from this device."),
+            "Your choice",
+            "Allowing this connection covers any OpenAI model you choose through your ChatGPT plan. "
+            "Switching to an API key or another provider requires another privacy review." + choice_tail,
+        ]
+    else:
+        lines += [
+            "Saved keys",
+            ("On Mac, saved API keys are stored in macOS Keychain. macOS may ask you to allow access when saving or using them."
+             if platform.system() == "Darwin" else
+             "On Windows, saved API keys are encrypted for your Windows user account. Apps running as that user may be able to decrypt them."),
+            "Your choice",
+            (f"Allowing this connection covers any {label} model you choose. Switching to another provider requires another privacy review."
+             if target.covers_any_model else
+             "Allowing this connection covers the endpoint and model shown above. Changing either requires another privacy review.")
+            + choice_tail,
+        ]
+    lines.append("Whisperstream privacy policy: bundled PRIVACY.pdf")
+    lines += [f"{label}: {url}" for label, url in links_for(target)]
     return lines
 
 
@@ -143,6 +168,7 @@ def consent_context(target: ConsentTarget) -> dict:
         "provider": target.provider, "endpoint": target.endpoint, "model": target.model,
         "recipient_identity": target.identity, "context_token": token,
         "has_consent": has_target_consent(target), "dialog_body_text": body,
-        "lines": lines, "links": [{"label": label, "url": url} for label, url in LINKS.get(target.provider, [])],
+        "lines": lines, "links": [{"label": label, "url": url} for label, url in links_for(target)],
+        **({"auth": target.auth} if target.auth else {}),
         "legal_identity": identity,
     }

@@ -3,6 +3,7 @@ import { type DictationStateEvent, type TranscriptionPreviewEvent, type SttFailu
 import { type TranscriptBakeoffEvent, parseTranscriptBakeoffEvent } from "./bakeoffEvents";
 import { type MeetingEvent, parseMeetingEvent } from "./meetingEvents";
 import { isPlainRecord } from "./validation";
+import type { ChatGptSessionStatus } from "../api/openaiSignIn";
 
 
 /** The closed provider identity the backend's timeout observer publishes.
@@ -96,6 +97,8 @@ export type AppEvent =
       recording_id: number;
       provider: EnhancementTimeoutProvider;
     }
+  // Sign in with ChatGPT status changes (content-free; no tokens).
+  | ({ type: "enhancement.openai_session" } & ChatGptSessionStatus)
   | { type: "download.progress"; downloaded: number; total: number; speed_bps: number; kind?: string; model_id?: string; engine?: "kokoro" | "supertonic" }
   | { type: "download.complete"; kind?: string; model_id?: string; engine?: "kokoro" | "supertonic" }
   | { type: "download.error"; message: string; reason?: string; restored?: boolean; kind?: string; model_id?: string; engine?: "kokoro" | "supertonic" }

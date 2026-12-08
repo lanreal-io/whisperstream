@@ -17,6 +17,8 @@ export function useRecipientPermission({ recipientKey, isLockdown, activeProvide
     recipientPermission?.key === recipientKey && recipientPermission.allowed
   );
   const recipientError = recipientPermission?.key === recipientKey ? recipientPermission.error : undefined;
+  /** The backend answered for this exact recipient (allowed or not). */
+  const recipientResolved = recipientPermission?.key === recipientKey;
   const permissionContext = JSON.stringify([recipientKey, isLockdown, activeProvider, [...acknowledgedProviders].sort()]);
   const priorContext = useRef("");
 
@@ -39,5 +41,5 @@ export function useRecipientPermission({ recipientKey, isLockdown, activeProvide
     // Provider-history refresh is only an invalidation signal, never permission.
   }, [isLockdown, activeProvider, recipientKey, configSaveRevision, permissionContext]);
 
-  return { hasRecipientConsent, recipientError, setRecipientPermission };
+  return { hasRecipientConsent, recipientError, recipientResolved, setRecipientPermission };
 }

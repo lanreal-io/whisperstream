@@ -146,6 +146,30 @@ def test_notes_recommendation_is_optional_and_at_most_one_per_provider():
         manifest.validate_manifest(document, app_version="1.0.0")
 
 
+def test_plan_recommendation_is_optional_and_at_most_one_per_provider():
+    document = _document()
+    document["providers"]["openai"][0]["plan_recommended"] = True
+    parsed = manifest.validate_manifest(document, app_version="1.0.0")
+    assert parsed["openai"][0]["plan_recommended"] is True
+
+    document["providers"]["openai"].append({"id": "gpt-other", "label": "GPT Other", "plan_recommended": True})
+    with pytest.raises(manifest.ManifestValidationError):
+        manifest.validate_manifest(document, app_version="1.0.0")
+
+    document["providers"]["openai"].pop()
+    document["providers"]["openai"][0]["plan_recommended"] = "yes"
+    with pytest.raises(manifest.ManifestValidationError):
+        manifest.validate_manifest(document, app_version="1.0.0")
+
+
+def test_bundled_catalog_recommends_gpt_6_luna_on_a_chatgpt_plan():
+    # Owner request 2026-12-08: the plan picks GPT-6 Luna; API-key users keep
+    # the dictation recommendation.
+    catalog = manifest.load_bundled_manifest(app_version="2.0.0")
+    assert [r["id"] for r in catalog["openai"] if r.get("plan_recommended")] == ["gpt-6-luna"]
+    assert [r["id"] for r in catalog["openai"] if r.get("recommended")] == ["gpt-5.6-luna"]
+
+
 def test_bundled_catalog_recommends_gemini_4_hydrogen_for_notes_only():
     # Owner pick 2026-11-13 (tuning phase 2): Hydrogen for notes; dictation's
     # recommendation is unchanged and no other provider recommends a notes model.

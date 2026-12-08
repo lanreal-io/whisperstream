@@ -114,6 +114,8 @@ interface DataLeavesDialogProps {
   /** Secondary action (glass pill, left): revert dropdown to the previous
    *  selection. Same path as Esc and backdrop click. */
   onCancel: () => void;
+  /** OpenAI through Sign in with ChatGPT: requests use the person's plan. */
+  chatgptPlan?: boolean;
 }
 
 export function DataLeavesDialog({
@@ -122,6 +124,7 @@ export function DataLeavesDialog({
   customHost,
   onContinue,
   onCancel,
+  chatgptPlan = false,
 }: DataLeavesDialogProps) {
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -213,6 +216,11 @@ export function DataLeavesDialog({
           <li className="list-disc marker:text-steel/50">
             Prompt tests send your sample and the instructions being tested.
           </li>
+          {chatgptPlan && provider === "openai" && (
+            <li className="list-disc marker:text-steel/50">
+              Requests count toward your ChatGPT plan&apos;s usage.
+            </li>
+          )}
           <li className="list-disc marker:text-steel/50">
             The server may forward your text to other services.
           </li>

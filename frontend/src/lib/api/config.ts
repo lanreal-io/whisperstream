@@ -199,6 +199,8 @@ export interface AppConfig {
   enhancement_ollama_model: string;
   enhancement_gemini_model: string;
   enhancement_openai_model: string;
+  /** How OpenAI requests are paid: an API key, or the signed-in ChatGPT plan. */
+  enhancement_openai_auth?: "api_key" | "chatgpt";
   enhancement_anthropic_model: string;
   /** Backend-keyed thinking preferences for exact provider/endpoint/model identities. */
   enhancement_thinking_levels?: Record<string, string>;

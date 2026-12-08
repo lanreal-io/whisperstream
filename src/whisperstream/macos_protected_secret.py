@@ -74,6 +74,8 @@ def allow_keychain_interaction() -> Iterator[None]:
 def _purpose_label(purpose: ProtectedSecretPurpose) -> str:
     if purpose is ProtectedSecretPurpose.TRANSCRIPT_DATA_KEY:
         return "Whisperstream transcript encryption key"
+    if purpose is ProtectedSecretPurpose.OAUTH_SESSION:
+        return "Whisperstream ChatGPT sign-in"
     return "Whisperstream AI provider API key"
 
 

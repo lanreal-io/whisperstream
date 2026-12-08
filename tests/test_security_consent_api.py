@@ -268,3 +268,42 @@ def test_retired_notes_provider_endpoints_are_gone(runtime):
     assert "/api/meetings/notes-consent" in paths and "/api/meetings/notes-profiles" in paths
     assert not paths & {"/api/meetings/notes-provider", "/api/meetings/notes-provider-notice"}
     assert client.post("/api/meetings/notes-provider", json={}).status_code in {404, 405}
+
+
+def test_api_key_consent_does_not_admit_chatgpt_plan_requests(runtime):
+    """Legal review 2026-12-08: a plan connection shows its own notice."""
+    app, client, _ = runtime
+    app.config.enhancement_provider = "openai"
+    app.config.enhancement_openai_model = "gpt-6-luna"
+    app.config.enhancement_openai_auth = "api_key"
+    key_context, _ = accept(client, provider="openai", auth="api_key")
+    assert "openai" in client.get("/api/byok-consent").json()["acknowledged_providers"]
+    assert "ChatGPT" not in key_context["dialog_body_text"]
+
+    app.config.enhancement_openai_auth = "chatgpt"
+    assert "openai" not in client.get("/api/byok-consent").json()["acknowledged_providers"]
+    plan = client.post("/api/byok-consent/context", json={"provider": "openai"}).json()
+    assert plan["has_consent"] is False and plan["auth"] == "chatgpt"
+    assert plan["recipient_identity"] != key_context["recipient_identity"]
+    assert "count toward your ChatGPT plan's usage" in plan["dialog_body_text"]
+    assert "Sign out removes it from this device." in plan["dialog_body_text"]
+    assert [link["label"] for link in plan["links"]] == ["OpenAI privacy policy", "OpenAI Terms of Use"]
+
+    _, record = accept(client, provider="openai", auth="chatgpt")
+    assert "openai" in client.get("/api/byok-consent").json()["acknowledged_providers"]
+    app.config.enhancement_openai_model = "gpt-5.6-luna"
+    assert "openai" in client.get("/api/byok-consent").json()["acknowledged_providers"]
+    app.config.enhancement_openai_auth = "api_key"
+    assert "openai" in client.get("/api/byok-consent").json()["acknowledged_providers"]
+
+
+def test_existing_consent_identities_are_unchanged_without_a_plan():
+    import hashlib
+    import json
+    from whisperstream.enhancement_security import DISCLOSURE_VERSION, ConsentTarget
+    target = ConsentTarget("openai", "https://api.openai.com/v1", "gpt-6-luna")
+    legacy = hashlib.sha256(json.dumps(
+        [DISCLOSURE_VERSION, "openai", "https://api.openai.com/v1", "gpt-6-luna"], ensure_ascii=True,
+    ).encode()).hexdigest()
+    assert target.identity == legacy
+    assert ConsentTarget("openai", "https://api.openai.com/v1", "gpt-6-luna", "chatgpt").identity != legacy

@@ -34,6 +34,7 @@
       {
         "id": "gpt-6-luna",
         "label": "GPT-6 Luna",
+        "plan_recommended": true,
         "minimum_app_version": "2.0.0"
       }
     ],

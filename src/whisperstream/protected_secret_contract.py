@@ -55,6 +55,7 @@ class ProtectionAvailability(StrEnum):
 class ProtectedSecretPurpose(StrEnum):
     API_KEY = "api-key"
     TRANSCRIPT_DATA_KEY = "transcript-data-key"
+    OAUTH_SESSION = "oauth-session"
 
 
 class ProtectedSecretError(RuntimeError):

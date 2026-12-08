@@ -73,10 +73,17 @@ class ConsentTarget:
     provider: str
     endpoint: str
     model: str = ""
+    # How the request is authorized, when that changes the recipient terms:
+    # "chatgpt" for OpenAI through a ChatGPT plan. Empty for every other
+    # connection, so their identities (and recorded consents) are unchanged
+    # and a plan connection never shares consent with the API-key path.
+    auth: str = ""
 
     @property
     def identity(self) -> str:
         payload = [DISCLOSURE_VERSION, self.provider, self.endpoint, self.model]
+        if self.auth:
+            payload.append(self.auth)
         return hashlib.sha256(json.dumps(payload, ensure_ascii=True).encode()).hexdigest()
 
     @property
@@ -87,7 +94,8 @@ class ConsentTarget:
 def consent_target(config, *, provider: str | None = None) -> ConsentTarget:
     selected = (provider or config.effective_provider() or "").lower()
     if selected in _NAMED_ENDPOINTS:
-        return ConsentTarget(selected, _NAMED_ENDPOINTS[selected], getattr(config, f"enhancement_{selected}_model"))
+        auth = "chatgpt" if selected == "openai" and getattr(config, "enhancement_openai_auth", "") == "chatgpt" else ""
+        return ConsentTarget(selected, _NAMED_ENDPOINTS[selected], getattr(config, f"enhancement_{selected}_model"), auth)
     if selected == "custom":
         endpoint = normalize_endpoint(config.enhancement_custom_base_url)
         model = config.enhancement_custom_model

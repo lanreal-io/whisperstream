@@ -88,6 +88,8 @@ export interface EnhancementModel {
   recommended?: boolean;
   /** The catalog's model for meeting notes (cloud providers). */
   notes_recommended?: boolean;
+  /** The recommended model when OpenAI runs on a ChatGPT plan. */
+  plan_recommended?: boolean;
   /** Local GGUF catalog metadata (only present for provider="local"). */
   disk_mb?: number;
   ram_mb?: number;

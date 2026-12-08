@@ -184,8 +184,11 @@ class LLMEnhancer:
         local_runtime_provider: Optional[Callable[[], object]] = None,
         simulated_tps_provider: Optional[Callable[[], Optional[float]]] = None,
         local_model_metadata: Mapping[str, object] | None = None,
+        chatgpt_session_provider: Optional[Callable[[], object]] = None,
     ) -> None:
         self._config = config
+        # Sign in with ChatGPT session, read at call time like the supervisor.
+        self._chatgpt_session_provider = chatgpt_session_provider
         self._logger = logger or logging.getLogger(__name__)
         self._timeout_seconds = _resolve_timeout_seconds(
             getattr(config, "enhancement_timeout_seconds", 5.0)
@@ -396,6 +399,28 @@ class LLMEnhancer:
                   else MAX_VOCABULARY_BYTES)
         return index.select(text, byte_budget=budget)
 
+    def _chatgpt_session(self):
+        provider = self._chatgpt_session_provider
+        return provider() if provider is not None else None
+
+    def _uses_chatgpt(self) -> bool:
+        """True when OpenAI requests go through the signed-in ChatGPT plan."""
+        cfg = self._config
+        return (
+            (cfg.effective_provider() or "").lower() == "openai"
+            and getattr(cfg, "enhancement_openai_auth", "api_key") == "chatgpt"
+        )
+
+    def credential_available(self) -> bool:
+        """Whether the effective provider has its credential (key or sign-in)."""
+        return self._credential_available()
+
+    def _credential_available(self) -> bool:
+        if self._uses_chatgpt():
+            session = self._chatgpt_session()
+            return bool(session is not None and session.is_signed_in())
+        return not self._requires_api_key() or bool(self._config.active_api_key())
+
     def _requires_api_key(self) -> bool:
         """Return True if the current provider requires a non-empty API key."""
         # Both ollama and local run on-device / on-prem; no cloud key needed.
@@ -416,8 +441,8 @@ class LLMEnhancer:
         # Disabled
         if not cfg.enhancement_enabled:
             return "disabled"
-        # Key required but missing
-        if self._requires_api_key() and not cfg.active_api_key():
+        # Key (or ChatGPT sign-in) required but missing
+        if not self._credential_available():
             return "no_api_key"
         # Very short transcript (no LLM work to do)
         if (len(text.split()) <= _SHORT_INPUT_WORD_THRESHOLD
@@ -929,6 +954,15 @@ class LLMEnhancer:
 
         async def transport(_request: EnhancementRequest) -> str:
             try:
+                if self._uses_chatgpt():
+                    return await self._call_chatgpt(
+                        text,
+                        system_prompt,
+                        serving_contract=serving_contract,
+                        prompt_key=prompt_key,
+                        profile_mode=profile_mode,
+                        **vocabulary_kwargs,
+                    )
                 if provider == "anthropic":
                     return await self._call_anthropic(
                         text,
@@ -959,7 +993,7 @@ class LLMEnhancer:
             transport,
             credential_available=(
                 kind is EnhancementProviderKind.OLLAMA
-                or bool(self._config.active_api_key())
+                or self._credential_available()
             ),
             endpoint_available=endpoint_available,
             lockdown=bool(getattr(self._config, "lockdown_mode", False)),
@@ -1012,6 +1046,21 @@ class LLMEnhancer:
         if provider == "local" or target.provider != provider:
             raise EnhancementAdmissionError("provider_dispatch_mismatch")
         hinted_system = f"{system_prompt}\n\n{json_object_hint}"
+        if self._uses_chatgpt():
+            # The Responses API takes the schema directly and has no output
+            # token cap, so max_tokens and the json_object retry do not apply.
+            from .openai_chatgpt_responses import build_payload, stream_response
+
+            payload = build_payload(
+                cfg.enhancement_openai_model, system_prompt, user_content,
+                thinking=thinking_options(cfg), json_schema=json_schema,
+            )
+            async with httpx.AsyncClient(
+                timeout=timeout_seconds, trust_env=False, follow_redirects=False,
+            ) as client:
+                return await self._chatgpt_request(
+                    lambda token: stream_response(client, token, payload)
+                )
         async with httpx.AsyncClient(
             timeout=timeout_seconds, trust_env=False, follow_redirects=False,
         ) as client:
@@ -1212,6 +1261,65 @@ class LLMEnhancer:
         from .enhancement_response import parse_openai
         return parse_openai(data)
 
+    async def _chatgpt_request(self, send):
+        """Run *send(access_token)* and keep the session's status current."""
+        import asyncio
+
+        from .openai_chatgpt_responses import EXPIRED, MODEL_UNAVAILABLE, ChatGptPlanFailure
+        from .openai_chatgpt_session import ChatGptSessionError
+
+        session = self._chatgpt_session()
+        if session is None:
+            raise ChatGptPlanFailure(EXPIRED)
+        try:
+            # A refresh is a blocking token request; keep it off the loop.
+            token = await asyncio.to_thread(session.access_token)
+        except ChatGptSessionError as error:
+            raise ChatGptPlanFailure(EXPIRED) from error
+        try:
+            result = await send(token)
+        except ChatGptPlanFailure as failure:
+            self._logger.warning("ChatGPT plan request refused code=%s", failure.error_code)
+            if failure.error_code == EXPIRED:
+                session.mark_expired()
+            elif failure.error_code != MODEL_UNAVAILABLE:
+                session.note_problem(failure.error_code)
+            raise
+        session.note_success()
+        return result
+
+    async def _call_chatgpt(
+        self,
+        text: str,
+        system_prompt: str,
+        *,
+        serving_contract: str | None = None,
+        prompt_key: str = "",
+        profile_mode: str = "chat",
+        vocabulary: list[str] | None = None,
+    ) -> str:
+        """Call the Responses API with the signed-in ChatGPT plan."""
+        # TRANSCRIPT DATA - DO NOT LOG (text, system_prompt, response).
+        from .enhancement_security import EnhancementAdmissionError, require_enhancement_admission
+        from .enhancement_thinking import thinking_options
+        from .openai_chatgpt_responses import build_payload, stream_response
+
+        cfg = self._config
+        target = require_enhancement_admission(cfg)
+        if target.provider != "openai":
+            raise EnhancementAdmissionError("provider_dispatch_mismatch")
+        model = cfg.enhancement_openai_model
+        request_policy = resolve_model_policy(
+            "openai", {"prompt_key": prompt_key, "serving_contract": serving_contract},
+            model_id=model,
+        )
+        user_content = request_policy.user_content(
+            text, profile_mode=profile_mode,
+        ) + vocabulary_section(vocabulary or [])
+        payload = build_payload(model, system_prompt, user_content, thinking=thinking_options(cfg))
+        client = self._get_client()
+        return await self._chatgpt_request(lambda token: stream_response(client, token, payload))
+
     async def _call_anthropic(
         self,
         text: str,
@@ -1289,7 +1397,9 @@ class LLMEnhancer:
         if not cfg.enhancement_enabled:
             return (False, "Enhancement is disabled")
 
-        if self._requires_api_key() and not cfg.active_api_key():
+        if self._uses_chatgpt() and not self._credential_available():
+            return (False, "Sign-in needed")
+        if self._requires_api_key() and not self._credential_available():
             return (False, "API key is not set")
 
         try:
@@ -1302,6 +1412,15 @@ class LLMEnhancer:
             from .enhancement_response import AnthropicWorkspaceFailure, ConnectionCheckResult
             if isinstance(exc, AnthropicWorkspaceFailure):
                 return ConnectionCheckResult(False, "Anthropic workspace settings need attention.", exc.error_code)
+            from .openai_chatgpt_responses import ChatGptPlanFailure
+            if isinstance(exc, ChatGptPlanFailure):
+                message = {
+                    "expired": "Sign-in needed",
+                    "usage_limit": "Usage limit reached",
+                    "not_eligible": "Plan not supported",
+                    "model_unavailable": "Model not on your plan",
+                }.get(exc.error_code, "Connection failed. Check your settings and try again.")
+                return ConnectionCheckResult(False, message, f"chatgpt_{exc.error_code}")
             # Provider exceptions can contain request URLs or echoed input.
             message = str(exc) if isinstance(exc, ProviderTransportFailure) else "Connection failed. Check your settings and try again."
             return (False, message)

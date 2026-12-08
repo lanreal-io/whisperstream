@@ -52,7 +52,11 @@ def register_enhancement_execution_routes(
             return blocked_response(request.url.path)
         result = {"connected": connected, "message": message}
         error_code = getattr(check, "error_code", None)
-        if error_code in {"workspace_required", "workspace_invalid", "workspace_unavailable"}:
+        if error_code in {
+            "workspace_required", "workspace_invalid", "workspace_unavailable",
+            "chatgpt_expired", "chatgpt_usage_limit", "chatgpt_not_eligible",
+            "chatgpt_model_unavailable",
+        }:
             result["error_code"] = error_code
         broadcast(
             {"type": "enhancement.status", **result},
@@ -96,7 +100,11 @@ def register_enhancement_execution_routes(
         # need no cloud key). Surface a clear, structured error so the UI
         # shows the "Connect a model" hint rather than echoing raw text.
         requires_key = provider not in ("local", "ollama")
-        if requires_key and not (cfg.active_api_key() or "").strip():
+        if provider == "openai" and getattr(cfg, "enhancement_openai_auth", "api_key") == "chatgpt":
+            has_credential = current_enhancer().credential_available() is True
+        else:
+            has_credential = bool((cfg.active_api_key() or "").strip())
+        if requires_key and not has_credential:
             return JSONResponse(
                 status_code=400,
                 content={

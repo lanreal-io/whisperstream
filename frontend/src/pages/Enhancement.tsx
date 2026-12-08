@@ -4,7 +4,10 @@ import { buildBenchmarkVerdictPatch } from "./enhancement/benchmarkVerdictPatch"
 import { useRecipientPermission } from "./enhancement/useRecipientPermission";
 import { useSavedEnhancementConnection } from "./enhancement/useSavedEnhancementConnection";
 import { isWorkspaceError, WORKSPACE_ERRORS } from "./enhancement/useAnthropicWorkspace";
-import { ConnectionControls, customHostFromConfig, inputBase, inputBaseStyle, onInputBlur, onInputFocus, useConnectionControls } from "./enhancement/ConnectionControls";
+import { ConnectionControls, customHostFromConfig, inputBase, inputBaseStyle, onInputBlur, onInputFocus, openAiAuthOf, useConnectionControls } from "./enhancement/ConnectionControls";
+import { useChatGptSession } from "./enhancement/useChatGptSession";
+import { chatGptStatusMessage } from "./enhancement/ChatGptConnect";
+import { ChatGptPlanNoticeDialog, ChatGptSignOutDialog } from "./enhancement/ChatGptDialogs";
 import { type AppConfig, saveConfig } from "../lib/api/config";
 import { type AppEvent } from "../lib/socket/events";
 import { type LockStatus } from "../lib/useLockdown";
@@ -89,6 +92,8 @@ interface EnhancementProps {
   advancedCapabilities: AdvancedCapabilityReport;
 }
 
+const CHATGPT_NOTICE_SEEN_KEY = "ws-chatgpt-plan-notice-seen";
+
 export function Enhancement({
   config,
   onConfigChange,
@@ -146,6 +151,29 @@ export function Enhancement({
   });
   const { activeProvider, workspace, providerModels } = connection;
   const { storedKey, localApiKey } = connection.credential;
+  // Sign in with ChatGPT: one session for the app; for OpenAI on the ChatGPT
+  // plan it stands in for the stored key in every credential gate below.
+  const chatgpt = useChatGptSession(subscribe);
+  const usesChatGptPlan = activeProvider === "openai" && openAiAuthOf(config) === "chatgpt";
+  const credentialReady = usesChatGptPlan ? chatgpt.status.state === "signed_in" : !!storedKey.trim();
+  const [chatGptSignOutOpen, setChatGptSignOutOpen] = useState(false);
+  const [chatGptNoticeOpen, setChatGptNoticeOpen] = useState(false);
+  const previousChatGptStateRef = useRef(chatgpt.status.state);
+  useEffect(() => {
+    const previous = previousChatGptStateRef.current;
+    previousChatGptStateRef.current = chatgpt.status.state;
+    if (previous === "pending" && chatgpt.status.state === "signed_in") {
+      // OpenAI asks for this notice once, after the first successful sign-in.
+      try {
+        if (!localStorage.getItem(CHATGPT_NOTICE_SEEN_KEY)) {
+          localStorage.setItem(CHATGPT_NOTICE_SEEN_KEY, "1");
+          setChatGptNoticeOpen(true);
+        }
+      } catch {
+        setChatGptNoticeOpen(true);
+      }
+    }
+  }, [chatgpt.status.state]);
   const localOllamaEndpoint = connection.ollamaEndpoint;
   const localOllamaModel = connection.ollamaModel;
   const localCustomBaseUrl = connection.customBaseUrl;
@@ -172,12 +200,13 @@ export function Enhancement({
   // A named provider's model change keeps its permission, so only the
   // recipient decides the permission lookup.
   const permissionKey = JSON.stringify(permissionRequest(recipientRequest));
-  const { hasRecipientConsent, recipientError, setRecipientPermission } = useRecipientPermission({
+  const { hasRecipientConsent, recipientError, recipientResolved, setRecipientPermission } = useRecipientPermission({
     recipientKey: permissionKey, isLockdown, activeProvider, configSaveRevision, acknowledgedProviders, setStatus,
   });
   const draftsPending = connection.draftsPending;
   const probeSignature = JSON.stringify([
     connectionSignature, recipientKey, localApiKey,
+    usesChatGptPlan ? chatgpt.status.state : "",
     activeProvider === "anthropic" ? workspace.draft : "", draftsPending,
   ]);
   currentConnectionSignatureRef.current = probeSignature;
@@ -185,9 +214,16 @@ export function Enhancement({
     && hasRecipientConsent && config.enhancement_enabled && !isLockdown;
   // Invalidated evidence disappears on the first draft render, before effects
   // or a debounced save. Local readiness remains owned by its supervisor.
+  const chatGptMessage = usesChatGptPlan && !isLockdown ? chatGptStatusMessage(chatgpt.status) : null;
   const status: StatusState = isLockdown && activeProvider !== "local"
     ? { kind: "idle" }
-    : activeProvider !== "local" && !connectionAdmitted ? { kind: "not-checked" } : rawStatus;
+    : chatGptMessage
+      ? {
+          kind: "plan",
+          message: chatGptMessage,
+          tone: chatgpt.status.state === "pending" || chatgpt.status.problem === "usage_limit" ? "gold" : "rose",
+        }
+      : activeProvider !== "local" && !connectionAdmitted ? { kind: "not-checked" } : rawStatus;
   const workspaceError = workspaceFailure?.signature === probeSignature ? workspaceFailure.message : undefined;
 
   const reviewCurrentRecipient = () => {
@@ -195,6 +231,24 @@ export function Enhancement({
     connection.flushDrafts();
     onRequestPrivacyModal(activeProvider);
   };
+
+  // A change that outdates this provider's permission (a new model or
+  // endpoint) opens the privacy notice itself, once per new recipient, instead
+  // of leaving cleanup paused behind a button. Provider switches run their own
+  // consent flow.
+  const consentedProviderRef = useRef<string | null>(null);
+  const promptedRecipientRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (hasRecipientConsent) {
+      consentedProviderRef.current = activeProvider;
+      return;
+    }
+    if (!recipientResolved || recipientError || draftsPending || isLockdown) return;
+    if (consentedProviderRef.current !== activeProvider) return;
+    if (promptedRecipientRef.current === permissionKey) return;
+    promptedRecipientRef.current = permissionKey;
+    reviewCurrentRecipient();
+  }, [hasRecipientConsent, recipientResolved, recipientError, draftsPending, isLockdown, activeProvider, permissionKey]);
 
   // ---- Local model state ----
   const [localBundledModels, setLocalBundledModels] = useState<LocalModel[]>([]);
@@ -483,7 +537,7 @@ export function Enhancement({
     const provider = config.enhancement_provider || "local";
     if (provider === "local") return; // local provider needs no connection check; local-badge effect below owns the badge
     const isOllamaProvider = provider === "ollama";
-    const hasKey = !!storedKey;
+    const hasKey = credentialReady;
     if (!config.enhancement_enabled) {
       setStatus({ kind: "idle" });
       return;
@@ -601,7 +655,7 @@ export function Enhancement({
       } else {
         // existing cloud path — unchanged
         const isOllamaProvider = provider === "ollama";
-        const hasKey = !!storedKey.trim();
+        const hasKey = credentialReady;
         // Consent-gate ordering per
         // PRIVACY.md §6.5: "explicitly select a provider AND supply a
         // valid credential" before the blocking dialog.
@@ -784,12 +838,34 @@ export function Enhancement({
       onConfigChange({ enhancement_provider: "local" });
       return;
     }
+    let pickConfig = config;
+    if (
+      newProvider === "openai"
+      && openAiAuthOf(config) !== "chatgpt"
+      && !config.enhancement_openai_api_key_fingerprint
+      && !config.enhancement_openai_api_key
+    ) {
+      onConfigChange({ enhancement_openai_auth: "chatgpt" });
+      pickConfig = { ...config, enhancement_openai_auth: "chatgpt" };
+      // Seat the plan's model before the privacy notice records consent for
+      // it, so a stale API-key model never carries over to the plan.
+      const stored = config.enhancement_openai_model ?? "";
+      void getEnhancementModels("openai").then(({ bundled }) => {
+        const plan = bundled.find((m) => m.plan_recommended);
+        if (plan && plan.id !== stored) onConfigChange({ enhancement_openai_model: plan.id });
+      }).catch(() => {});
+    }
     if (MODEL_INDEPENDENT_PROVIDERS.has(newProvider)) {
-      // A provider that already holds consent switches without asking again.
-      // The backend decides; any lookup failure falls back to the notice.
-      void Promise.resolve().then(() => getBYOKConsentContext(consentRequest(config, newProvider))).then((context) => {
-        if (context?.has_consent === true) onConfigChange(consentConfigPatch(context));
-        else askForProvider(newProvider);
+      // A provider that already holds consent (for this connection method)
+      // switches without asking again. The backend decides; any lookup
+      // failure falls back to the notice.
+      void Promise.resolve().then(() => getBYOKConsentContext(consentRequest(pickConfig, newProvider))).then((context) => {
+        if (context?.has_consent === true) {
+          const patch = consentConfigPatch(context);
+          // Switching to the plan: keep the plan's model seated above.
+          if (pickConfig !== config) delete patch.enhancement_openai_model;
+          onConfigChange(patch);
+        } else askForProvider(newProvider);
       }).catch(() => askForProvider(newProvider));
       return;
     }
@@ -1266,7 +1342,7 @@ export function Enhancement({
   const connectionState: "connected" | "unconfigured" | "failed" = (() => {
     if (currentProvider === "local") return "connected";
     if (isOllama) return status.kind === "error" ? "failed" : "connected";
-    if (!storedKey) return "unconfigured";
+    if (!credentialReady) return "unconfigured";
     if (status.kind === "error") return "failed";
     return "connected";
   })();
@@ -1570,7 +1646,15 @@ export function Enhancement({
         summaryModelLabel={summaryModelLabel}
         reduceMotion={!!reduceMotion}
         expanded={connectionRenderedExpanded}
-        onToggleExpanded={() => setConnectionExpanded((v) => !v)}
+        // Without the current recipient's consent the card stays open, so Done
+        // goes to the privacy review that lets it close.
+        onToggleExpanded={() => {
+          if (connectionRenderedExpanded && !hasRecipientConsent && connectionState !== "unconfigured") {
+            reviewCurrentRecipient();
+            return;
+          }
+          setConnectionExpanded((v) => !v);
+        }}
         customHost={customHost}
         ollamaEndpoint={ollamaEndpoint}
         controls={(
@@ -1581,6 +1665,8 @@ export function Enhancement({
             setStatus={setStatus}
             onProviderPicked={requestProviderPick}
             workspaceError={workspaceError}
+            chatgpt={chatgpt}
+            onRequestSignOut={() => setChatGptSignOutOpen(true)}
             local={{
               options: localModelOptions,
               value: currentLocalModelId,
@@ -1644,7 +1730,6 @@ export function Enhancement({
           </p>
           <SecondaryButton onClick={reviewCurrentRecipient} className="shrink-0 text-[12px] px-4 py-2">Review privacy notice</SecondaryButton>
         </div>}
-        <p className="text-[11px] text-steel">Checks use fixed test text, not your transcripts or profile instructions.</p>
         {!config.enhancement_enabled && <p className="text-[11px] text-steel">Turn on Enhancement to test prompts or check the connection.</p>}
       </div>}
 
@@ -1884,10 +1969,25 @@ export function Enhancement({
       {/* Data-leaves warning — friendly heads-up that precedes the binding
           PrivacyModal whenever the user picks a non-local provider for the
           first time this session. */}
+      <ChatGptSignOutDialog
+        open={chatGptSignOutOpen}
+        onCancel={() => setChatGptSignOutOpen(false)}
+        onConfirm={() => {
+          setChatGptSignOutOpen(false);
+          void chatgpt.signOut().then(() => onConsentChanged?.());
+        }}
+      />
+      <ChatGptPlanNoticeDialog
+        open={chatGptNoticeOpen}
+        email={chatgpt.status.email}
+        onClose={() => setChatGptNoticeOpen(false)}
+      />
+
       <DataLeavesDialog
         open={dataLeavesCandidate !== null}
         provider={dataLeavesCandidate?.provider ?? "gemini"}
         customHost={customHost}
+        chatgptPlan={openAiAuthOf(config) === "chatgpt" || !config.enhancement_openai_api_key_fingerprint}
         onContinue={handleDataLeavesContinue}
         onCancel={handleDataLeavesCancel}
       />

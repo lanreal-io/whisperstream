@@ -501,7 +501,7 @@ describe("Enhancement recipient admission", () => {
     vi.mocked(api_consent.getBYOKConsentContext).mockResolvedValue({ has_consent: true, matches_config: false } as api_consent.BYOKConsentContext);
     const check = vi.spyOn(api_enhancement, "checkEnhancement");
     renderEnhancement({ enhancement_provider: "openai", enhancement_enabled: true, enhancement_openai_api_key: "test-key", enhancement_openai_model: "new-model" });
-    await waitFor(() => expect(api_consent.getBYOKConsentContext).toHaveBeenCalledWith({ provider: "openai" }));
+    await waitFor(() => expect(api_consent.getBYOKConsentContext).toHaveBeenCalledWith({ provider: "openai", auth: "api_key" }));
     expect(screen.getByRole("button", { name: "Review privacy notice" })).toBeInTheDocument();
     expect(check).not.toHaveBeenCalled();
   });
@@ -515,6 +515,21 @@ describe("Enhancement recipient admission", () => {
     expect(screen.queryByText("Connection settings changed. Review the privacy notice before sending text.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Review privacy notice" })).toBeNull();
     expect(api_consent.getBYOKConsentContext).toHaveBeenCalledOnce();
+  });
+
+  it("opens the privacy notice itself when switching OpenAI to the ChatGPT plan outdates permission", async () => {
+    vi.mocked(api_consent.getBYOKConsentContext).mockImplementation(async ({ auth }) => (
+      { has_consent: auth === "api_key", matches_config: true } as api_consent.BYOKConsentContext
+    ));
+    vi.spyOn(api_enhancement, "checkEnhancement").mockResolvedValue({ connected: true, message: "Connected" });
+    const onRequestPrivacyModal = vi.fn();
+    const base = { enhancement_provider: "openai", enhancement_enabled: true, enhancement_openai_api_key: "test-key", enhancement_openai_model: "gpt-6-luna" } as Partial<AppConfig>;
+    const view = renderEnhancement({ ...base, enhancement_openai_auth: "api_key" }, { onRequestPrivacyModal });
+    await waitFor(() => expect(api_consent.getBYOKConsentContext).toHaveBeenCalledWith({ provider: "openai", auth: "api_key" }));
+    expect(onRequestPrivacyModal).not.toHaveBeenCalled();
+    view.rerender(enhancementElement({ ...base, enhancement_openai_auth: "chatgpt" }, { onRequestPrivacyModal }));
+    await waitFor(() => expect(onRequestPrivacyModal).toHaveBeenCalledWith("openai"));
+    expect(onRequestPrivacyModal).toHaveBeenCalledOnce();
   });
 
   it("invalidates permission immediately when an endpoint is typed before debounce", async () => {

@@ -4,6 +4,9 @@ export type StatusState =
   | { kind: "checking" }
   | { kind: "connected" }
   | { kind: "error"; message: string }
+  // Sign in with ChatGPT states: gold while signing in or limited, rose when
+  // the person must sign in again or use another plan.
+  | { kind: "plan"; message: string; tone: "gold" | "rose" }
   | { kind: "ollama-loading" }
   | { kind: "local-standby"; model?: string; port?: number; message?: string }
   | { kind: "local-loading"; model?: string; port?: number; message?: string }
@@ -15,6 +18,7 @@ export function labelFor(s: StatusState): string {
     case "checking":      return "Checking…";
     case "connected":     return "Connected";
     case "error":         return s.message;
+    case "plan":          return s.message;
     case "ollama-loading": return "Loading model...";
     case "local-standby": return "Standby";
     case "local-loading": return "Loading";
@@ -26,6 +30,7 @@ export function labelFor(s: StatusState): string {
 export function dotClassFor(s: StatusState): string {
   if (s.kind === "not-checked" || s.kind === "checking") return "bg-steel/50";
   if (s.kind === "connected" || s.kind === "local-ready") return "bg-mint";
+  if (s.kind === "plan") return s.tone === "gold" ? "bg-gold" : "bg-rose";
   if (s.kind === "ollama-loading" || s.kind === "local-standby" || s.kind === "local-loading") return "bg-gold";
   return "bg-rose"; // error
 }
@@ -33,6 +38,7 @@ export function dotClassFor(s: StatusState): string {
 export function labelClassFor(s: StatusState): string {
   if (s.kind === "not-checked" || s.kind === "checking") return "text-steel";
   if (s.kind === "connected" || s.kind === "local-ready") return "text-mint";
+  if (s.kind === "plan") return s.tone === "gold" ? "text-gold-deep" : "text-rose";
   if (s.kind === "ollama-loading" || s.kind === "local-standby" || s.kind === "local-loading") return "text-gold-deep";
   return "text-rose"; // error
 }
@@ -43,6 +49,7 @@ export function ariaLabelFor(s: StatusState): string | undefined {
     case "checking":      return "Checking connection";
     case "connected":     return "Cloud provider connected";
     case "error":         return `Error: ${s.message}`;
+    case "plan":          return s.message;
     case "ollama-loading": return "Ollama model loading";
     case "local-standby": return "Local model standby";
     case "local-loading": return "Local model loading";
@@ -68,6 +75,8 @@ export function tooltipFor(s: StatusState, providerName?: string): string | unde
     case "connected":
       return providerName ? `Connected to ${providerName}.` : "Connected.";
     case "error":
+      return s.message;
+    case "plan":
       return s.message;
     default:
       return undefined;

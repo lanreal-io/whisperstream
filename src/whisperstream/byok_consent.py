@@ -102,11 +102,15 @@ def _covers_recipient(record: Dict[str, Any], target: ConsentTarget) -> bool:
 
     Named providers match on provider and endpoint, so a model change within
     the provider keeps consent; records from before that rule (which also name
-    the model) count too. Ollama and Custom need the exact provider, endpoint
-    and model identity. Records are never rewritten.
+    the model) count too, for the same connection method (API key or
+    ChatGPT plan). Ollama and Custom need the exact provider, endpoint and
+    model identity. Records are never rewritten.
     """
     if target.covers_any_model:
-        return record.get("recipient_endpoint") == target.endpoint
+        # The connection method still separates OpenAI's API key from a
+        # ChatGPT plan at the same endpoint; records without one are API key.
+        return (record.get("recipient_endpoint") == target.endpoint
+                and record.get("recipient_auth", "") == target.auth)
     return record.get("recipient_identity") == target.identity
 
 
@@ -162,6 +166,7 @@ def record_consent(
             "processing_model": target.model,
             "model_scope": "any" if target.covers_any_model else "exact",
             "disclosure_version": DISCLOSURE_VERSION,
+            **({"recipient_auth": target.auth} if target.auth else {}),
         })
     if legal_identity is not None:
         record.update(legal_identity)
@@ -221,6 +226,7 @@ def record_meeting_notes_consent(
         "processing_model": target.model,
         "model_scope": "any" if target.covers_any_model else "exact",
         "disclosure_version": MEETING_NOTES_DISCLOSURE_VERSION,
+        **({"recipient_auth": target.auth} if target.auth else {}),
         **legal_identity,
     }
     with _lock:

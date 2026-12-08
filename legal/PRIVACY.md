@@ -1,8 +1,8 @@
 # Whisperstream Privacy Policy
 
-**Version 1.2**
+**Version 1.3**
 
-**Effective 2026-11-13**
+**Effective 2026-12-08**
 
 This Privacy Policy explains how Lanreal Technologies Inc. ("Lanreal,"
 "we," "us," or "our") collects, uses, shares, and retains personal
@@ -695,7 +695,8 @@ default. They are drafted in one of two ways:
   explains that the full transcript, including what other people said, is
   sent. For Google Gemini, OpenAI and Anthropic, these permissions cover any
   model from that provider, so choosing a different model from the same
-  provider does not ask again, but changing the provider does. For an Ollama
+  provider does not ask again, but changing the provider does, and so does
+  switching OpenAI between an API key and your ChatGPT plan. For an Ollama
   server or other self-specified endpoint, they cover only the endpoint and
   model you accepted, and changing either asks again. Each request re-checks
   these conditions.
@@ -897,7 +898,8 @@ When you enable AI cleanup, it can run on a Large Language Model hosted
 processed locally and **does not leave your device**. Alternatively,
 under Bring Your Own Key, you may configure the feature to route your
 transcribed text to a third-party cloud provider that you select, using
-credentials where the selected integration requires them. This Section 6 describes that optional
+credentials where the selected integration requires them or, for OpenAI, a
+sign-in with your ChatGPT account. This Section 6 describes that optional
 cloud path: the providers you may select, what is transmitted, and your
 relationship with the provider. The on-device option involves no
 transmission of transcribed text and is covered by the default-state
@@ -918,6 +920,17 @@ with the provider you engage.
    `https://platform.openai.com/docs/guides/your-data`. Review the agreement,
    data-processing terms and controls applicable to your own account; consumer
    ChatGPT terms do not by themselves describe your API arrangement.
+
+   Instead of an API key, you can connect OpenAI by signing in with your
+   ChatGPT account. Requests then use your ChatGPT plan: they count toward
+   your plan's usage limits, and OpenAI may refuse them when a limit is
+   reached or your plan is not eligible. OpenAI handles those requests under
+   the terms, privacy policy and data controls that apply to your ChatGPT
+   account (for example `https://openai.com/policies/terms-of-use/` and, for
+   a business workspace, your organization's agreement), not under an API
+   account you may also have. Review those terms and your account's data
+   controls before sending dictation. Section 6.2 describes what the sign-in
+   itself exchanges with OpenAI.
 
 2. **Anthropic, PBC** (Delaware, USA) -- a cloud-based Large Language
    Model provider. Users outside North America may contract with a
@@ -968,8 +981,8 @@ selected:
   term from your Dictionary. Explicit sample previews below
   are separate requests and can include shorter text.
 - **An API key or credential, where required,** supplied for the selected
-  provider, as an `Authorization` or equivalent request header to authenticate
-  the request. An Ollama server may use a separate sign-in managed by Ollama;
+  provider, or the access token from your ChatGPT sign-in, as an
+  `Authorization` or equivalent request header to authenticate the request. An Ollama server may use a separate sign-in managed by Ollama;
   that sign-in is not a credential supplied to Whisperstream.
 - **The selected model identifier,** so the provider can route the request.
 - **Matching Boost terms from your Dictionary,** when a saved Boost word is
@@ -1002,6 +1015,25 @@ prompt you have configured, or any other user content. The probe
 is covered by the same consent you give when you first enable the
 feature under Section 6.5, and the Software will not send a probe
 to any provider for which that consent has not been recorded.
+
+**Signing in with ChatGPT.** When you choose to sign in, the Software opens
+OpenAI's sign-in page (`auth.openai.com`) in your browser. You enter your
+OpenAI credentials there, with OpenAI; the Software never receives your
+password. OpenAI returns you to a temporary listener on your own device
+(`127.0.0.1`) that closes when sign-in finishes, fails or times out. During
+sign-in the Software sends OpenAI the name "Whisperstream", the client
+identifier OpenAI issued to this installation, and an installation identifier.
+The installation identifier is a random value created on your device, not
+derived from your account, name, email or hardware; OpenAI asks for it so it
+can associate plan usage with this installation, and the Software reuses it on
+later sign-ins until you sign out. Signing out deletes it, and a later sign-in
+creates a new one. OpenAI returns sign-in tokens, including your account email
+address and plan type, which the Software stores as described in Section 6.4
+and shows in its settings. To keep the sign-in working, the Software also sends
+the stored refresh token to OpenAI's sign-in service to obtain new access
+tokens, retrieves OpenAI's public signing keys to verify the sign-in, and asks
+`api.openai.com` which models your account offers. Signing out asks OpenAI to
+revoke the refresh token. None of this is sent to Lanreal.
 
 **Meeting notes.** Drafting meeting notes with your selected provider is a
 separate request that needs its own meeting-notes permission in addition to the
@@ -1042,10 +1074,19 @@ your login Keychain that is not set to synchronize through iCloud Keychain.
 Neither protection isolates the value from processes acting with that user's
 authority.
 
+If you sign in with ChatGPT instead, the Software stores the resulting sign-in
+session (access, refresh and identity tokens, with your account email address
+and plan type) with the same protection: on Windows it is DPAPI-encrypted in
+`openai-chatgpt.json` in the application data directory, and on macOS it is a
+login Keychain item labelled "Whisperstream ChatGPT sign-in". The installation
+identifier and OpenAI's client identifier described in Section 6.2 are stored
+unencrypted in that same file because they are not secrets. The session is
+never written to the configuration file.
+
 The stored credential is transmitted only to the provider you
 selected, only over HTTPS with certificate verification enabled, and
-only as a request header on the post-processing requests described in
-Section 6.2. The Software does not transmit the credential to Lanreal,
+only as part of the requests described in Section 6.2 (for a ChatGPT
+sign-in, this includes refreshing and revoking the sign-in with OpenAI). The Software does not transmit the credential to Lanreal,
 to any service provider or recipient listed in Section 5, or to any recipient
 other than the provider you selected. Lanreal does not receive, store,
 or have any ability to recover your credential.
@@ -1055,7 +1096,8 @@ or have any ability to recover your credential.
 - **Enabling.** The optional post-processing feature is disabled by
   default in every new installation. To enable it, you must
   explicitly select a provider or endpoint and supply a valid credential
-  where that integration requires one, through the Software's settings interface. Before
+  where that integration requires one (or, for OpenAI, sign in with your
+  ChatGPT account), through the Software's settings interface. Before
   the feature begins transmitting transcribed text, the Software
   will display a blocking consent dialog that identifies the
   provider you selected, describes what data will leave your
@@ -1073,12 +1115,21 @@ or have any ability to recover your credential.
   the "remove key" control in the same settings interface. This
   removes the protected credential (the encrypted Windows copy or the
   macOS Keychain item) in its entirety.
+- **Signing out of ChatGPT.** Use "Sign out" in the same settings
+  interface. The Software asks OpenAI to revoke the sign-in and deletes the
+  stored session, including the account email address and plan type, and the
+  random installation identifier. While Lockdown Mode is on, Sign out deletes
+  the same data from your device without contacting OpenAI; the sign-in then
+  stops working on OpenAI's side when its tokens expire.
 - **Lockdown Mode override.** While Lockdown Mode (Section 3.6) is on,
   all of the cloud providers and self-specified endpoints listed in
   Section 6.1 are disabled and AI cleanup is forced to the on-device
   model, so no transcribed text leaves your device through the cleanup
   pipeline or meeting notes drafting, regardless of any provider you may have
-  configured.
+  configured. Lockdown Mode also blocks signing in with ChatGPT, account model
+  listing and the sign-out request to OpenAI, and cancels a sign-in in
+  progress; a stored ChatGPT sign-in is kept but unused until Lockdown Mode is
+  off or you sign out.
 
 ### 6.6 Relationship to Section 5 (service providers and other recipients)
 
@@ -1317,7 +1368,9 @@ its retention practices. We distinguish those roles when handling your request.
   delete the `%LOCALAPPDATA%\Whisperstream\` directory. On macOS it is a
   login Keychain item labelled "Whisperstream AI provider API key";
   deleting the app or its data directory does not remove it, and you can
-  delete it in Keychain Access. Lanreal does not
+  delete it in Keychain Access. A ChatGPT sign-in session is retained the
+  same way until you sign out (Section 6.5); on macOS its Keychain item is
+  labelled "Whisperstream ChatGPT sign-in". Lanreal does not
   retain, store, or have any visibility into this credential.
 - **Diagnostic archives and logs:** the support ZIP is assembled in backend
   memory and streamed to your selected download destination, with no
@@ -1445,7 +1498,7 @@ the Software does, but also what it does not do.
   not profile you, score you, rank you, or make any automated
   decision that produces legal or similarly significant effects
   within the meaning of GDPR Article 22.
-- **No cookies or tracking technologies.** The Software does not use cookies, web beacons, pixel tags, local storage tokens, browser fingerprinting, or any other tracking technology to identify you, track your behaviour, or build a profile about you. The local communication between the Software's frontend and backend processes (over the loopback interface) does not use persistent cookies or session identifiers.
+- **No cookies or tracking technologies.** The Software does not use cookies, web beacons, pixel tags, local storage tokens, browser fingerprinting, or any other tracking technology to identify you, track your behaviour, or build a profile about you. The local communication between the Software's frontend and backend processes (over the loopback interface) does not use persistent cookies or session identifiers. The random installation identifier sent to OpenAI when you sign in with ChatGPT (Section 6.2) exists only because OpenAI's sign-in requires it; Lanreal does not receive it or use it to identify or track you.
 
 ## 10. Your Rights
 
@@ -1680,8 +1733,8 @@ cleanup. In particular:
   and repeated failed unlock attempts trigger escalating delays.
   Lanreal never receives your password or your recovery code.
 - For the optional cloud post-processing feature described in
-  Section 6, credentials (API keys) that you supply are protected at
-  rest. On Windows they are encrypted using user-scoped DPAPI
+  Section 6, credentials (API keys and any ChatGPT sign-in session) are
+  protected at rest. On Windows they are encrypted using user-scoped DPAPI
   (`CryptProtectData`) and stored under
   `%LOCALAPPDATA%\Whisperstream\`. Windows normally limits decryption to
   the protecting user's credentials on that computer; a roaming profile can
@@ -1695,7 +1748,7 @@ cleanup. In particular:
 - When the optional cloud post-processing feature is enabled, each
   request to the provider you selected travels over HTTPS with
   certificate verification enabled. Your credential is transmitted
-  only as a request header on those requests, and only to the
+  only as part of the requests described in Section 6.2, and only to the
   provider you selected. The Software does not transmit the
   credential to Lanreal, to any service provider or recipient listed in Section 5,
   or to any other recipient.
