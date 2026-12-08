@@ -1,9 +1,10 @@
 """Meeting transcription worker and live transcript.
 
-A meeting owns its own STT engine, built by ``make_meeting_stt_engine`` as a
-second, independent manager instance. Every ``SupervisedSttManager`` holds its
-own lock and worker child, so a meeting decode never queues dictation behind
-it. Dictation's manager is never shared with or touched by a meeting.
+A meeting decodes on dictation's own STT manager through
+``SharedMeetingEngine``: one worker child serves both, and dictation goes first.
+No meeting decode starts while dictation records or processes; windows wait on
+the capture session's dispatch thread and catch up afterwards. A meeting never
+shuts the shared manager down.
 
 The capture session hands each committed window of one channel (16 kHz mono
 float32 with its absolute start time) to ``MeetingTranscriber.transcribe_window``
@@ -25,14 +26,14 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
 from ..chunking import CHUNK_OVERLAP_SECONDS
 from ..stt_contracts import DetailedTranscriptionResult
-from ..stt_factory import make_stt_manager
 from .alignment import (
     DecodedWindow,
     merge_window_words,
@@ -40,9 +41,6 @@ from .alignment import (
     timed_words_from_result,
 )
 from .model import COMPUTER, MIC, MeetingPayload, TimedWord, Turn
-
-if TYPE_CHECKING:
-    from ..config_manager import ConfigManager, WhisperstreamConfig
 
 MEETING_TRANSCRIPT_EVENT = "meeting.transcript"
 SAMPLE_RATE = 16_000
@@ -108,19 +106,80 @@ class MeetingTurnStore(Protocol):
 Broadcast = Callable[[dict[str, Any]], None]
 
 
-def make_meeting_stt_engine(
-    config: "WhisperstreamConfig",
-    *,
-    logger: logging.Logger,
-    config_manager: "ConfigManager",
-) -> MeetingSttEngine:
-    """Build a second STT manager dedicated to one meeting.
+class SharedMeetingEngine:
+    """A meeting's view of dictation's STT manager, with dictation first.
 
-    Uses the same backend selection as dictation but a new manager instance,
-    hence its own worker child and lock. Loads the model eagerly, so call it
-    off the event loop. The caller closes it via ``MeetingTranscriber.close``.
+    No meeting decode starts while ``dictation_busy()`` is true (recording or
+    processing); the meeting's window dispatch waits and its backlog catches up
+    afterwards. A decode already in flight when dictation starts is not
+    interrupted, so dictation waits for at most one meeting window.
+
+    ``manager()`` is read on every decode, so a model swap during a meeting
+    applies to later windows. While dictation has no manager (a swap in
+    progress, a startup load) the decode waits up to ``unavailable_timeout_s``
+    and then raises, which fails the window like any decode error. After one
+    such timeout later decodes fail at once until a manager returns, so a
+    missing model never stalls the meeting's window dispatch.
+    ``shutdown`` only ends this view; the shared manager belongs to dictation.
     """
-    return make_stt_manager(config, logger=logger, config_manager=config_manager)
+
+    def __init__(
+        self,
+        *,
+        manager: Callable[[], MeetingSttEngine | None],
+        dictation_busy: Callable[[], bool],
+        logger: logging.Logger,
+        poll_s: float = 0.05,
+        unavailable_timeout_s: float = 30.0,
+    ) -> None:
+        self._manager = manager
+        self._dictation_busy = dictation_busy
+        self._logger = logger
+        self._poll_s = poll_s
+        self._unavailable_timeout_s = unavailable_timeout_s
+        self._closed = threading.Event()
+        self._unavailable = False
+
+    def transcribe_chunk_detailed(
+        self, audio: np.ndarray, *, sample_rate: int = SAMPLE_RATE
+    ) -> DetailedTranscriptionResult:
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        self._yield_to_dictation()
+        engine = self._current_manager()
+        return engine.transcribe_chunk_detailed(audio, sample_rate=sample_rate)
+
+    def shutdown(self) -> None:
+        self._closed.set()
+
+    def _yield_to_dictation(self) -> None:
+        if not self._dictation_busy():
+            return
+        started = time.perf_counter()
+        while self._dictation_busy():
+            if self._closed.wait(self._poll_s):
+                raise RuntimeError("meeting STT view closed")
+        self._logger.info(
+            "meeting stt yielded to dictation duration_ms=%d",
+            int((time.perf_counter() - started) * 1000),
+        )
+
+    def _current_manager(self) -> MeetingSttEngine:
+        timeout = 0.0 if self._unavailable else self._unavailable_timeout_s
+        deadline = time.monotonic() + timeout
+        while True:
+            if self._closed.is_set():
+                raise RuntimeError("meeting STT view closed")
+            engine = self._manager()
+            if engine is not None:
+                self._unavailable = False
+                return engine
+            if time.monotonic() >= deadline or self._closed.wait(self._poll_s):
+                self._unavailable = True
+                raise RuntimeError("no STT manager available")
 
 
 def _turn_dicts(turns: tuple[Turn, ...]) -> list[dict[str, Any]]:
@@ -450,5 +509,5 @@ __all__ = [
     "MeetingTranscriber",
     "MeetingTurnStore",
     "MeetingWindowConsumer",
-    "make_meeting_stt_engine",
+    "SharedMeetingEngine",
 ]

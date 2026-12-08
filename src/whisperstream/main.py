@@ -1055,17 +1055,32 @@ class WhisperstreamApp:
 
     def _make_meeting_controller(self):
         from .meetings.controller import MeetingController
-        from .meetings.transcription import make_meeting_stt_engine
+        from .meetings.transcription import SharedMeetingEngine
 
+        # Meetings decode on dictation's own worker, dictation first; they
+        # never load a second copy of the model.
         return MeetingController(
             store=lambda: getattr(self, "transcript_store", None),
             config=lambda: self.config,
             broadcast=self._broadcast,
-            engine_factory=lambda: make_meeting_stt_engine(
-                self.config, logger=self.logger, config_manager=self.config_manager
+            engine_factory=lambda: SharedMeetingEngine(
+                manager=self._meeting_stt_manager,
+                dictation_busy=self.stt_activation_busy,
+                logger=self.logger,
             ),
             logger=self.logger,
         )
+
+    def _meeting_stt_manager(self):
+        """Return dictation's live STT manager for a meeting decode, or ``None``.
+
+        Waits (bounded) for an in-flight startup load, like held dictation
+        audio, but publishes no dictation state: a meeting is not dictating.
+        """
+        done = getattr(self, "_stt_startup_load_done", None)
+        if self.stt_engine is None and done is not None and not done.is_set():
+            done.wait(STARTUP_STT_WAIT_SECONDS)
+        return self.stt_engine
 
     def _resume_pending_meetings(self) -> None:
         """Queue crash-interrupted meetings for processing, off the caller's thread."""
