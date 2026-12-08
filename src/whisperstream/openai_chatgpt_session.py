@@ -58,6 +58,9 @@ SIGNED_IN = "signed_in"
 EXPIRED = "expired"
 FAILED = "failed"
 
+# Error kind raised while Lockdown blocks contact with OpenAI.
+LOCKDOWN = "lockdown"
+
 # Problems a signed-in session can report after a request.
 USAGE_LIMIT = "usage_limit"
 NOT_ELIGIBLE = "not_eligible"
@@ -119,6 +122,16 @@ class SessionStatus:
         }
 
 
+def _grants_plan_usage(tokens: dict[str, Any], *, required: bool) -> bool:
+    """True when the token response grants plan usage. ``required`` treats a
+    missing ``scope`` as a refusal (sign-in); a refresh may omit it to keep
+    the original grant."""
+    scope = tokens.get("scope")
+    if not isinstance(scope, str):
+        return not required
+    return REQUIRED_SCOPE in scope.split()
+
+
 class ChatGptSessionManager:
     def __init__(
         self,
@@ -146,9 +159,23 @@ class ChatGptSessionManager:
         self._timer: threading.Timer | None = None
         self._jwks: dict[str, Any] | None = None
         self._status = SessionStatus()
+        self._egress_blocked: Callable[[], bool] = lambda: False
         session = store.load_session()
         if session is not None:
             self._status = SessionStatus(SIGNED_IN, email=session.email, plan=session.plan)
+
+    # ---- Lockdown -----------------------------------------------------------
+
+    def set_egress_guard(self, blocked: Callable[[], bool]) -> None:
+        """Install the Lockdown predicate. While it holds, nothing here
+        contacts OpenAI: token, key, revocation and callback exchanges refuse."""
+        self._egress_blocked = blocked
+
+    def _blocked(self) -> bool:
+        try:
+            return bool(self._egress_blocked())
+        except Exception:  # noqa: BLE001 - an unreadable state fails closed
+            return True
 
     # ---- status -------------------------------------------------------------
 
@@ -302,6 +329,14 @@ class ChatGptSessionManager:
                 return 400, {"Content-Type": "text/html; charset=utf-8"}, _DONE_PAGE.format(
                     title="This sign-in link has expired", body="Go back to Whisperstream and try again."
                 )
+        if self._blocked():
+            # Lockdown came on while the browser was open: drop the attempt
+            # without exchanging the code.
+            self.cancel()
+            return 200, {"Content-Type": "text/html; charset=utf-8"}, _DONE_PAGE.format(
+                title="Sign-in stopped",
+                body="Lockdown is on, so Whisperstream didn't connect to OpenAI. You can close this tab.",
+            )
         if query.get("error"):
             reason = "denied" if query.get("error") == "access_denied" else "failed"
             self._finish_failed(reason)
@@ -338,6 +373,13 @@ class ChatGptSessionManager:
             return 200, {"Content-Type": "text/html; charset=utf-8"}, _DONE_PAGE.format(
                 title="Sign-in didn't finish", body="You can close this tab and go back to Whisperstream."
             )
+        if not _grants_plan_usage(tokens, required=True):
+            # OpenAI enables plan usage only when the token response itself
+            # grants the scope; a valid ID token alone is not enough.
+            self._finish_failed("scope")
+            return 200, {"Content-Type": "text/html; charset=utf-8"}, _DONE_PAGE.format(
+                title="Sign-in didn't finish", body="You can close this tab and go back to Whisperstream."
+            )
         try:
             claims = self._validate_id_token(tokens.get("id_token", ""), client_id, attempt.nonce)
         except ChatGptSessionError:
@@ -362,6 +404,8 @@ class ChatGptSessionManager:
     # ---- token endpoint -----------------------------------------------------
 
     def _post_token(self, fields: dict[str, str]) -> dict[str, Any]:
+        if self._blocked():
+            raise ChatGptSessionError(LOCKDOWN)
         try:
             with self._http_factory() as client:
                 response = client.post(TOKEN_URL, data=fields)
@@ -408,6 +452,8 @@ class ChatGptSessionManager:
     def _load_jwks(self, *, force: bool = False) -> dict[str, Any]:
         if self._jwks is not None and not force:
             return self._jwks
+        if self._blocked():
+            raise ChatGptSessionError(LOCKDOWN)
         try:
             with self._http_factory() as client:
                 discovery = client.get(DISCOVERY_URL).json()
@@ -477,12 +523,17 @@ class ChatGptSessionManager:
                     "resource": RESOURCE,
                 })
             except ChatGptSessionError as error:
+                if error.kind == LOCKDOWN:
+                    raise
                 if error.kind in ("network",) or error.kind.startswith("http_5"):
                     if self._clock() < session.expires_at:
                         return session.access_token
                     raise
                 self.mark_expired()
                 raise ChatGptSessionError(EXPIRED) from error
+            if not _grants_plan_usage(tokens, required=False):
+                self.mark_expired()
+                raise ChatGptSessionError(EXPIRED)
             refreshed = StoredSession(
                 client_id=session.client_id,
                 access_token=str(tokens["access_token"]),
@@ -530,6 +581,8 @@ class ChatGptSessionManager:
         self._set_status(SessionStatus(SIGNED_OUT))
 
     def _revoke(self, session: StoredSession) -> None:
+        if self._blocked():
+            return
         try:
             with self._http_factory() as client:
                 endpoint = client.get(DISCOVERY_URL).json().get("revocation_endpoint")

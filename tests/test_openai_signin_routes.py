@@ -151,3 +151,11 @@ def test_account_models_refused_in_lockdown(env):
     client, mgr, store, state, *_ = env
     state["locked"] = True
     assert client.get("/api/enhancement/openai/models").status_code == 403
+
+
+def test_status_under_lockdown_ends_a_pending_sign_in(env):
+    client, mgr, store, state, *_ = env
+    assert client.post("/api/enhancement/openai/sign-in").json()["state"] == "pending"
+    state["locked"] = True
+    body = client.get("/api/enhancement/openai/sign-in").json()
+    assert body["state"] == "signed_out" and body["locked"] is True
