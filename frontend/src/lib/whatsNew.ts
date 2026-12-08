@@ -124,8 +124,9 @@ export function stream1TourSteps(meetingsAvailable: boolean): WhatsNewStep[] {
 export interface Stream1TourGateInput {
   overlaysClear: boolean;
   dismissedOfferIds: readonly string[];
-  /** Either tour already appeared in this app session. */
-  tourShownThisSession: boolean;
+  /** The 2.0 tour appeared in this app session. The Stream-1 tour's own
+   *  appearance must not count, or it would close itself as it opens. */
+  whatsNew20ShownThisSession: boolean;
   /** The backend lists Stream-1 as available. Undefined while unknown. */
   stream1Available: boolean | undefined;
 }
@@ -136,7 +137,7 @@ export interface Stream1TourGateInput {
 export function stream1TourGate({
   overlaysClear,
   dismissedOfferIds,
-  tourShownThisSession,
+  whatsNew20ShownThisSession,
   stream1Available,
 }: Stream1TourGateInput): boolean {
   return (
@@ -144,7 +145,7 @@ export function stream1TourGate({
     stream1Available === true &&
     dismissedOfferIds.includes(WHATS_NEW_ID) &&
     !dismissedOfferIds.includes(STREAM_1_TOUR_ID) &&
-    !tourShownThisSession
+    !whatsNew20ShownThisSession
   );
 }
 

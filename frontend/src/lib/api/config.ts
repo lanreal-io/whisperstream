@@ -38,6 +38,8 @@ export interface AppConfig {
   meeting_notes_model?: string;
   /** True once the first-meeting consent reminder was shown. */
   meeting_consent_shown?: boolean;
+  /** True once the first-visit Meetings setup was finished or skipped. */
+  meeting_setup_done?: boolean;
   /** `"automatic"` follows Whisperstream's recommended speech model for
    *  `language`; `"manual"` pins the exact artifact encoded by `stt_backend` +
    *  `parakeet_model` for as long as it supports the selected language. The

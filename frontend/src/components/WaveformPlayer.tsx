@@ -19,8 +19,11 @@ interface WaveformPlayerProps {
   /** Normalized waveform peaks (0..1), ~150-200 values. May be null/empty for
    *  records whose audio has no precomputed peaks; we render a flat strip. */
   peaks: number[] | null;
-  /** transcriptAudioUrl(id) — the <audio> element fetches this directly. */
-  audioUrl: string;
+  /** Resolves the playable URL (with its playback token) for the <audio>
+   *  element. Called on mount, and again when loading fails (for example the
+   *  backend restarted while the window stayed open); keep it stable per
+   *  recording (useCallback), since a new function reloads the audio. */
+  loadAudioUrl: () => Promise<string>;
   /** Total clip length in ms (plaintext metadata; used for bar/seek math). */
   durationMs: number;
   /** Opens a native Save dialog and writes a decrypted, playable WAV. When
@@ -150,7 +153,11 @@ function SaveSpinner() {
 /** Short pauses between kept spans are played, not skipped. */
 const SEGMENT_JOIN_S = 0.6;
 
-export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, seekRequest, segments, actions }: WaveformPlayerProps) {
+/** A load error fetches a fresh URL at most this often, so a recording that
+ *  cannot load does not retry in a loop. */
+const URL_REFRESH_MIN_GAP_MS = 5_000;
+
+export function WaveformPlayer({ peaks, loadAudioUrl, durationMs, onSave, barColor, seekRequest, segments, actions }: WaveformPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
@@ -161,6 +168,55 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, 
   const [dragging, setDragging] = useState(false);
   const [stripWidth, setStripWidth] = useState(0);
   const [saving, setSaving] = useState(false);
+
+  // Playable URL. Fetched per recording; a load error (an expired token after
+  // a backend restart) fetches a fresh one and resumes where playback was.
+  const [audioSrc, setAudioSrc] = useState<string | undefined>(undefined);
+  const loadUrlRef = useRef(loadAudioUrl);
+  loadUrlRef.current = loadAudioUrl;
+  const playingRef = useRef(false);
+  const resumeRef = useRef<{ time: number; play: boolean } | null>(null);
+  const lastRefreshRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    setAudioSrc(undefined);
+    loadAudioUrl().then(
+      (url) => {
+        if (live) setAudioSrc(url);
+      },
+      () => {
+        /* backend unreachable: the play button retries */
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [loadAudioUrl]);
+
+  const refreshSource = (resume: { time: number; play: boolean }) => {
+    const el = audioRef.current;
+    if (!el || refreshInFlightRef.current) return;
+    const now = Date.now();
+    if (now - lastRefreshRef.current < URL_REFRESH_MIN_GAP_MS) return;
+    lastRefreshRef.current = now;
+    refreshInFlightRef.current = true;
+    const loader = loadUrlRef.current;
+    loader().then(
+      (url) => {
+        refreshInFlightRef.current = false;
+        if (loadUrlRef.current !== loader || audioRef.current !== el) return;
+        resumeRef.current = resume;
+        el.src = url;
+        el.load();
+        setAudioSrc(url);
+      },
+      () => {
+        refreshInFlightRef.current = false;
+      },
+    );
+  };
 
   // Prefer the element's own duration once metadata loads (the durationMs prop
   // is the persisted clip length and is the authoritative fallback before load).
@@ -191,8 +247,14 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, 
     const el = audioRef.current;
     if (!el) return;
     const onTime = () => setCurrentTime(el.currentTime);
-    const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
+    const onPlay = () => {
+      playingRef.current = true;
+      setPlaying(true);
+    };
+    const onPause = () => {
+      playingRef.current = false;
+      setPlaying(false);
+    };
     const onEnded = () => {
       setPlaying(false);
       setCurrentTime(0);
@@ -201,13 +263,28 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, 
       if (Number.isFinite(el.duration) && el.duration > 0) {
         setAudioDuration(el.duration);
       }
+      const resume = resumeRef.current;
+      if (resume) {
+        resumeRef.current = null;
+        el.currentTime = resume.time;
+        if (resume.play) {
+          el.play().catch(() => {
+            /* leave the button in the paused state */
+          });
+        }
+      }
+    };
+    const onError = () => {
+      refreshSource({ time: el.currentTime, play: playingRef.current });
     };
     el.addEventListener("timeupdate", onTime);
     el.addEventListener("play", onPlay);
     el.addEventListener("pause", onPause);
     el.addEventListener("ended", onEnded);
     el.addEventListener("loadedmetadata", onMeta);
+    el.addEventListener("error", onError);
     return () => {
+      el.removeEventListener("error", onError);
       el.removeEventListener("timeupdate", onTime);
       el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onPause);
@@ -313,6 +390,10 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, 
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
+    if (!audioSrc) {
+      refreshSource({ time: 0, play: true });
+      return;
+    }
     if (el.paused) {
       el.play().catch(() => {
         /* autoplay/permission edge — leave the button in the paused state */
@@ -367,7 +448,7 @@ export function WaveformPlayer({ peaks, audioUrl, durationMs, onSave, barColor, 
         boxShadow: "var(--shadow-glass-sm)",
       }}
     >
-      <audio ref={audioRef} src={audioUrl} preload="metadata" />
+      <audio ref={audioRef} src={audioSrc} preload="metadata" />
 
       {/* Row 1: waveform = scrubber, full width (LOCKED contract unchanged) */}
       <div

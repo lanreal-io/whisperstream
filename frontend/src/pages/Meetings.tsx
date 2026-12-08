@@ -23,6 +23,7 @@ import type { LockStatus } from "../lib/useLockdown";
 import { LiveMeeting } from "./meetings/LiveMeeting";
 import { MeetingDetail, type MeetingDetailProps } from "./meetings/MeetingDetail";
 import { MeetingSettings } from "./meetings/MeetingSettings";
+import { MeetingSetup } from "./meetings/MeetingSetup";
 import { MeetingsList } from "./meetings/MeetingsList";
 import { meetingTitle } from "./meetings/meetingFormat";
 import { ProcessingView } from "./meetings/ProcessingView";
@@ -157,7 +158,7 @@ export function Meetings({
         patch.meeting_capture_computer = choice.computer;
       }
       // The toggle is the audio retention picker's on/off: off is "Until
-      // processed"; on keeps the chosen window (Forever after Until processed).
+      // processed"; on keeps the chosen window (Forever after Delete after processing).
       if ((config.meeting_keep_audio ?? true) !== choice.keepAudio) {
         patch.meeting_keep_audio = choice.keepAudio;
         if (!choice.keepAudio) patch.meeting_audio_retention_days = 0;
@@ -256,6 +257,11 @@ export function Meetings({
           onEnd={() => void handleEnd()}
           onOpenSettings={() => setView({ view: "settings" })}
           onOpenTranscripts={() => onNavigate("transcripts")}
+          setup={
+            config.meeting_setup_done ? undefined : (
+              <MeetingSetup config={config} onCommitConfig={onCommitConfig} subscribe={subscribe} />
+            )
+          }
         />
       );
     }

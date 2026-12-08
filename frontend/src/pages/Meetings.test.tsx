@@ -162,9 +162,16 @@ describe("Meetings list", () => {
 
   it("shows the first-meeting empty state", async () => {
     mocked.listMeetings.mockResolvedValue({ items: [], next_cursor: null, decryptable: true, availability: "empty" });
-    renderMeetings(IDLE);
+    renderMeetings(IDLE, { config: { ...CONFIG, meeting_setup_done: true } as AppConfig });
     expect(await screen.findByText("No meetings yet")).toBeTruthy();
     expect(screen.getByText("Stays on this device")).toBeTruthy();
+  });
+
+  it("shows the first-visit setup instead of the empty state until it is done", async () => {
+    mocked.listMeetings.mockResolvedValue({ items: [], next_cursor: null, decryptable: true, availability: "empty" });
+    renderMeetings(IDLE);
+    expect(await screen.findByText("Set up meetings")).toBeTruthy();
+    expect(screen.queryByText("No meetings yet")).toBeNull();
   });
 
   it("searches titles and notes through the API", async () => {

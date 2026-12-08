@@ -315,7 +315,10 @@ def local_steps(lane: str, pr: dict, tree: Path, scratch: Path) -> list[tuple[st
         ],
         "docs": [
             ("npm ci", "docs/offline/toolchain", [npm, "ci"]),
-            ("docs check", ".", [npm, "--prefix", "docs/offline/toolchain", "run", "docs:check"]),
+            # Only inputs this PR edits must match the bundle: a release's app
+            # PR ships the bundle before its articles arrive with the site PR.
+            ("docs check", ".", [npm, "--prefix", "docs/offline/toolchain", "run", "docs:check", "--",
+                "--base", pr["base"]["sha"]]),
             ("bundle inventory", ".", ["node", "scripts/check-offline-docs.mjs"]),
         ],
     }[lane]

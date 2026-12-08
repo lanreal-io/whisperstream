@@ -789,6 +789,12 @@ def test_api_edit_routes(api, ready_meeting):
     assert detail["title"] == "Renamed" and detail["notes"] == "my notes" and detail["sections"] == sections
     assert client.patch(base, json={"sections": [{"id": "x"}]}).status_code == 400
 
+    assert detail["notes_warning_dismissed"] is False
+    assert client.patch(base, json={"notes_warning_dismissed": True}).status_code == 200
+    assert client.get(base).json()["notes_warning_dismissed"] is True
+    assert client.patch(base, json={"notes_warning_dismissed": False}).status_code == 200
+    assert client.get(base).json()["notes_warning_dismissed"] is False
+
     assert client.post(f"{base}/speakers/rename", json={"speaker_id": "s1", "name": "Ana"}).status_code == 200
     assert client.post(f"{base}/speakers/rename", json={"speaker_id": "zz", "name": "A"}).status_code == 404
     assert client.post(f"{base}/speakers/merge", json={"source_id": "s2", "target_id": "s1"}).status_code == 200

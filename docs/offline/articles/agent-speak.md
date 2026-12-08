@@ -20,6 +20,8 @@ After you select **Connect**, Agent Speak stays on while Codex hook trust is pen
 
 To stop Agent Speak for a while without disconnecting anything, open **Agents > General** and turn off the **Agents** switch. Summaries, speech, and replies stop for every coding agent, and **Connections** shows each agent as **Paused**. Your connections, Codex hook trust, and voice and summary settings are kept. Turn the switch back on to resume with the same agents.
 
+To pause or resume from any app, set an **On/off shortcut** in **Agents > General**, under the **Agents** switch. It has no shortcut until you set one. Each press shows **Agents on** or **Agents paused** in the HUD. If an agent still needs attention after you resume, the HUD also shows **Check Codex** or **Check Claude**; open **Connections** to fix it. The shortcut works only after setup is complete and does nothing while Lockdown Mode is effective.
+
 Pausing does not stop Codex or Claude Code themselves. To remove one agent's connection instead, use **Disconnect** in **Connections**.
 
 ## View responses and dictate replies

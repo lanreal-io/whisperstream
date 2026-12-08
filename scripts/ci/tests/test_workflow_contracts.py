@@ -31,5 +31,6 @@ def test_public_python_dependencies():
 def test_docs_checks_do_not_deploy():
     source = (ROOT / ".github/workflows/docs-check.yml").read_text()
     assert "npm --prefix docs/offline/toolchain run docs:check" in source
+    assert '--base "$BASE_SHA"' in source and "fetch-depth: 0" in source
     assert "node scripts/check-offline-docs.mjs" in source
     assert "secrets." not in source

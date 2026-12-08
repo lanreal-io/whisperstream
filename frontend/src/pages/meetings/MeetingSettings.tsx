@@ -61,7 +61,7 @@ const COMPUTER_DEVICE_LABEL = "Default output device";
 /** Meeting audio retention is one picker over two config fields: "Until
  *  processed" is meeting_keep_audio=false; the rest set
  *  meeting_audio_retention_days (0 = Forever). Labels are locked copy. */
-const UNTIL_PROCESSED = "processed";
+export const UNTIL_PROCESSED = "processed";
 const AUDIO_WINDOWS: { days: number; label: string }[] = [
   { days: 0, label: "Forever" },
   { days: 365, label: "1 year" },
@@ -86,7 +86,7 @@ function audioRetentionOptions(config: AppConfig): DropdownOption<string>[] {
     : [...AUDIO_WINDOWS, { days, label: `${days} ${days === 1 ? "day" : "days"}` }];
   return [
     ...windows.map((w) => ({ value: String(w.days), label: w.label })),
-    { value: UNTIL_PROCESSED, label: "Until processed", dividerBefore: true },
+    { value: UNTIL_PROCESSED, label: "Delete after processing", dividerBefore: true },
   ];
 }
 

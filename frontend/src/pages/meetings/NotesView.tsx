@@ -5,7 +5,7 @@ import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import type { MeetingRecord, NoteItem, NotesModelInfo, NotesProfile, NotesSection, NotesSectionId } from "../../lib/api/meetings";
 import { NotesModelPicker, type NotesModelChoice } from "./notesModel";
-import { CheckGlyph, ChevronGlyph, LinkGlyph, MicGlyph, PlusGlyph, SparkleGlyph } from "./icons";
+import { CheckGlyph, ChevronGlyph, LinkGlyph, MicGlyph, PlusGlyph, SparkleGlyph, WarnGlyph } from "./icons";
 import { NotesProfileMenu, profileWhere } from "./NotesProfileMenu";
 import { CHANGED_LABEL, SECTION_ORDER, SECTION_TITLES, hasDraftedNotes } from "./meetingClipboard";
 import { formatClock, noteSpeakerNames, providerLabel, renderNoteText, resolveSpeakerId, spkFill, spkInk, spkVar, storeNoteText } from "./meetingFormat";
@@ -57,10 +57,24 @@ interface NotesViewProps {
     onConnectProvider: (target: { provider: string; model: string; label: string }) => void;
   };
   onOpenSettings: () => void;
-  /** A better notes model to offer once notes are drafted (never applied by itself). */
-  suggestion?: { label: string; busy?: boolean } | null;
+  /** One banner above drafted notes: the Gemma reliability warning (with the
+   *  recommended model when one can be offered), or a better notes model to
+   *  offer. Never applied by itself. */
+  suggestion?: NotesBannerContent | null;
   onUseSuggestion?: () => void;
   onDismissSuggestion?: () => void;
+  /** Copies a self-contained notes prompt with the transcript for another AI.
+   *  Absent when there is no transcript to copy. */
+  onCopyPrompt?: () => void;
+}
+
+/** Quiet frost text button for "Copy a prompt" in the Notes card and bar. */
+function CopyPromptLink({ onClick, children }: { onClick: () => void; children: string }) {
+  return (
+    <button type="button" onClick={onClick} className="underline underline-offset-2 cursor-pointer" style={{ color: frostInk }}>
+      {children}
+    </button>
+  );
 }
 
 const ORDER: NotesSectionId[] = SECTION_ORDER;
@@ -199,6 +213,11 @@ export function NotesView(props: NotesViewProps) {
               </PrimaryButton>
             )}
           </div>
+          {props.onCopyPrompt && (
+            <div className="mt-3 text-[11.5px] text-steel">
+              Prefer another AI? <CopyPromptLink onClick={props.onCopyPrompt}>Copy a prompt with the transcript</CopyPromptLink>
+            </div>
+          )}
           {blockedTip && (
             <div className="mt-3.5 text-[11.5px] text-steel">
               <button type="button" onClick={props.onManageProfiles} className="underline underline-offset-2 cursor-pointer" style={{ color: frostInk }}>
@@ -246,24 +265,28 @@ export function NotesView(props: NotesViewProps) {
             </>
           )}
         </span>
-        {(changedProfile || changedModel) && !drafting &&
-          (blockedTip ? (
-            <HoverTooltip content={blockedTip} side="bottom-left">
-              <SecondaryButton type="button" disabled className={smallButton}>
+        <span className="flex items-center gap-3 shrink-0">
+          {props.onCopyPrompt && !drafting && (
+            <CopyPromptLink onClick={props.onCopyPrompt}>Copy AI prompt</CopyPromptLink>
+          )}
+          {(changedProfile || changedModel) && !drafting &&
+            (blockedTip ? (
+              <HoverTooltip content={blockedTip} side="bottom-left">
+                <SecondaryButton type="button" disabled className={smallButton}>
+                  Redraft
+                </SecondaryButton>
+              </HoverTooltip>
+            ) : (
+              <SecondaryButton type="button" onClick={props.onDraft} className={smallButton}>
                 Redraft
               </SecondaryButton>
-            </HoverTooltip>
-          ) : (
-            <SecondaryButton type="button" onClick={props.onDraft} className={smallButton}>
-              Redraft
-            </SecondaryButton>
-          ))}
+            ))}
+        </span>
       </div>
 
       {!drafting && props.suggestion && (
-        <NotesModelSuggestion
-          label={props.suggestion.label}
-          busy={!!props.suggestion.busy}
+        <NotesModelBanner
+          content={props.suggestion}
           onUse={() => props.onUseSuggestion?.()}
           onDismiss={() => props.onDismissSuggestion?.()}
         />
@@ -285,37 +308,52 @@ export function NotesView(props: NotesViewProps) {
   );
 }
 
-/** Offers the catalog's recommended notes model where notes are read. One
- *  action sets only the notes model; dictation is untouched. */
-export function NotesModelSuggestion({
-  label,
-  busy,
+export type NotesBannerContent =
+  /** Notes drafted by Gemma; `label` is the model to offer, absent under Lockdown. */
+  | { kind: "gemma"; label?: string; busy?: boolean }
+  /** A better notes model for a route on an older one (Flash-Lite). */
+  | { kind: "upgrade"; label: string; busy?: boolean };
+
+/** The one banner slot above drafted notes. Gold warns (Gemma drafted these),
+ *  frost offers an upgrade. One action sets only the notes model; dictation is
+ *  untouched. */
+export function NotesModelBanner({
+  content,
   onUse,
   onDismiss,
 }: {
-  label: string;
-  busy: boolean;
+  content: NotesBannerContent;
   onUse: () => void;
   onDismiss: () => void;
 }) {
+  const warn = content.kind === "gemma";
+  const busy = !!content.busy;
   return (
     <div
       role="region"
-      aria-label="Notes model suggestion"
-      data-testid="notes-model-suggestion"
+      aria-label={warn ? "Notes model warning" : "Notes model suggestion"}
+      data-testid={warn ? "notes-model-warning" : "notes-model-suggestion"}
       className="flex items-center gap-3 px-3.5 py-2.5"
       style={{
-        background: "color-mix(in srgb, var(--color-frost) 9%, transparent)",
-        border: "1px solid color-mix(in srgb, var(--color-frost) 32%, transparent)",
+        background: warn ? "var(--surface-caution)" : "color-mix(in srgb, var(--color-frost) 9%, transparent)",
+        border: warn
+          ? "1px solid color-mix(in srgb, var(--color-gold) 40%, transparent)"
+          : "1px solid color-mix(in srgb, var(--color-frost) 32%, transparent)",
         borderRadius: "var(--radius-row)",
       }}
     >
-      <span className="shrink-0" style={{ color: frostInk }}>
-        <SparkleGlyph size={15} />
+      <span className="shrink-0 self-start mt-0.5" style={{ color: warn ? "var(--color-gold-deep)" : frostInk }}>
+        {warn ? <WarnGlyph size={15} /> : <SparkleGlyph size={15} />}
       </span>
       <p className="flex-1 min-w-0 text-[12px] leading-[1.55] text-steel">
-        <b className="font-medium text-slate">Try {label} for meeting notes.</b> It's the recommended notes model.
-        Dictation keeps its own model.
+        <b className="block font-medium text-slate">
+          {warn ? "Check these notes against the transcript." : `Try ${content.label} for meeting notes.`}
+        </b>
+        <span className="block text-[11.5px] leading-[1.5] mt-px [text-wrap:pretty]">
+          {warn
+            ? "Gemma drafted them, and it isn't reliable for meeting notes yet."
+            : "It's the recommended notes model. Dictation keeps its own model."}
+        </span>
       </p>
       <span className="flex items-center gap-1.5 shrink-0">
         <button
@@ -326,9 +364,11 @@ export function NotesModelSuggestion({
         >
           Not now
         </button>
-        <SecondaryButton type="button" onClick={onUse} disabled={busy} className={smallButton}>
-          Use for notes
-        </SecondaryButton>
+        {content.label && (
+          <SecondaryButton type="button" onClick={onUse} disabled={busy} className={smallButton}>
+            {warn ? `Use ${content.label}` : "Use for notes"}
+          </SecondaryButton>
+        )}
       </span>
     </div>
   );

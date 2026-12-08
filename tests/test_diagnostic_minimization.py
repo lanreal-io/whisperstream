@@ -149,6 +149,9 @@ def test_rest_diagnostic_paths_template_transcript_ids() -> None:
     assert _safe_rest_log_path("/api/transcripts/record-secret-92/audio") == (
         "/api/transcripts/{record_id}/audio"
     )
+    assert _safe_rest_log_path("/api/transcripts/record-secret-92/audio/token") == (
+        "/api/transcripts/{record_id}/audio/token"
+    )
     assert _safe_rest_log_path(
         "/api/dev/transcripts/record-secret-92/enhance"
     ) == "/api/dev/transcripts/{record_id}/enhance"

@@ -1146,6 +1146,8 @@ class MeetingController:
             changes: dict[str, Any] = {"sections": sections, "profile_id": profile_id}
             if drafted_with is not None:
                 changes["drafted_with"] = dict(drafted_with)
+                # A new draft earns a fresh look at the notes warning.
+                changes["notes_warning_dismissed"] = None
             store.update_meeting(meeting_id, **changes)
         self._emit_changed(meeting_id)
 

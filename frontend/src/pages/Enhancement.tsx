@@ -17,7 +17,7 @@ import { PROVIDER_HELP, PROVIDERS, PROVIDER_DISPLAY, isLocalOllamaEndpoint } fro
 import { type EnhancementModel, getEnhancementModels, checkEnhancement, getLlamaStatus, getEnhancementDiskFree, deleteLocalModel, activateLocalCandidate, startLocalLLMDownload, cancelLocalLLMDownload } from "../lib/api/enhancement";
 import { consentRequest, enhancementErrorMessage } from "../lib/enhancementConsent";
 import { type LocalModel, formatModelSizeShort, localModelDownloadLabel, localModelCapabilities } from "./enhancement/localModels";
-import { AUTO_BENCHMARK_MODEL_ID, getLocalGpuVerdict, LOCAL_MODEL_FIRST_PARTY, LOCAL_MODEL_DISPLAY_LABEL, LOCAL_MODEL_DESCRIPTION, LOCAL_MODEL_DESCRIPTION_HOVER } from "../lib/localModels";
+import { AUTO_BENCHMARK_MODEL_ID, getLocalGpuVerdict, LOCAL_MODEL_BADGE, LOCAL_MODEL_FIRST_PARTY, LOCAL_MODEL_DISPLAY_LABEL, LOCAL_MODEL_DESCRIPTION, LOCAL_MODEL_DESCRIPTION_HOVER } from "../lib/localModels";
 import { errorType } from "../lib/logCapture";
 import { getSystemInfo } from "../lib/api/system";
 import { subscribeToDownloadEvents } from "../lib/socket/downloads";
@@ -1257,9 +1257,9 @@ export function Enhancement({
         // A too-slow model stays deletable: the speed check downloads before
         // measuring, so it would otherwise be stuck on disk.
         actionWhenDisabled: unviable && installed,
-        ...(m.recommended
+        ...(LOCAL_MODEL_BADGE[m.id]
           ? {
-              badge: { label: "Recommended", tone: "frost" as const },
+              badge: { label: LOCAL_MODEL_BADGE[m.id], tone: "frost" as const },
               badgeInOptionsOnly: true,
               badgeInline: true,
             }

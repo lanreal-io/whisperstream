@@ -31,6 +31,15 @@ export const LOCAL_MODEL_FIRST_PARTY: Record<string, boolean> = {
   "gemma4-e2b-instruct": false,
 };
 
+/** Tier badge per first-party model, shown only in the open picker panel.
+ *  Mirrors the speech picker's Fastest / Best quality pair; Customizable stays
+ *  unlabeled. "Best quality" rests on the published Stream-1 benchmark
+ *  (whisperstream.io/stream-1-benchmark). Stream-1 Mini remains the default. */
+export const LOCAL_MODEL_BADGE: Record<string, string> = {
+  "stream-1-mini": "Fastest",
+  "stream-1": "Best quality",
+};
+
 /** One short line per model, shown only in the open picker panel and the
  *  speed-check intro card (design.md "Open panel rows"). */
 export const LOCAL_MODEL_DESCRIPTION: Record<string, string> = {

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -101,16 +102,41 @@ const inputs = Object.fromEntries(inputNames.map(name => [name, "sha256:" + dige
 )]));
 const receiptPath = path.join(output,"manifest.json");
 if (process.argv.includes("--check")) {
+  // --base <commit> requires freshness only for the inputs a change edits. A
+  // release's app PR carries a bundle built from articles that reach main
+  // later with the site PR, so main's articles may trail its bundle; that is
+  // expected, while editing an input without regenerating the bundle is not.
+  // Without --base every input must match the receipt.
+  const baseIndex = process.argv.indexOf("--base");
+  const base = baseIndex === -1 ? null : process.argv[baseIndex + 1];
+  if (baseIndex !== -1 && !base) throw new Error("--base needs a commit");
   const receipt = JSON.parse(fs.readFileSync(receiptPath,"utf8"));
-  if (JSON.stringify(receipt.inputs) !== JSON.stringify(inputs)) throw new Error("Offline documentation is stale. Run npm --prefix docs/offline/toolchain run docs:offline");
   for (const [name, hash] of Object.entries(receipt.files)) {
     const bytes = fs.readFileSync(path.join(output,name));
     const actual = name.endsWith(".md") ? digest(bytes.toString("utf8").replace(/\r\n?/g,"\n")) : digest(bytes);
     if ("sha256:" + actual !== hash) throw new Error(`Modified or missing output: ${name}`);
   }
+  const stale = [...new Set([...Object.keys(receipt.inputs), ...Object.keys(inputs)])]
+    .filter(name => receipt.inputs[name] !== inputs[name]).sort();
+  let edited = null;
+  if (base) {
+    const diff = spawnSync("git", ["diff", "--name-only", "--no-renames", base, "--"], {cwd:root, encoding:"utf8"});
+    if (diff.status !== 0) throw new Error(`Cannot compare with ${base}: ${(diff.stderr || "").trim()}`);
+    edited = new Set(diff.stdout.split("\n").filter(Boolean));
+  }
+  const required = edited ? stale.filter(name => edited.has(name)) : stale;
+  if (required.length) throw new Error(`Offline documentation is stale for ${required.join(", ")}. Run npm --prefix docs/offline/toolchain run docs:offline`);
+  // Markdown drift compares the bundle with Markdown rendered from the current
+  // inputs, so it applies only where every input of that file is current. A
+  // stale toolchain input or a stale article affects the README's list too.
+  const staleArticles = new Set(stale.filter(name => name.startsWith("docs/offline/articles/")));
+  const toolchainStale = stale.length > staleArticles.size;
   for (const [name, body] of markdownFiles) {
+    const article = articles.find(a => a.source === name);
+    if (toolchainStale || (article ? staleArticles.has(article.input) : stale.length > 0)) continue;
     if (read(`frontend/src/assets/documentation/markdown/${name}`) !== body) throw new Error(`Markdown drift: ${name}`);
   }
+  if (stale.length) console.log(`The bundle is ahead of ${stale.length} inputs this change does not edit (expected while a release's articles await the site PR): ${stale.join(", ")}`);
   console.log(`Offline documentation current: ${articles.length} articles, ${markdownFiles.size} Markdown files; PDF checksum verified.`);
   process.exit(0);
 }

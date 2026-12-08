@@ -16,6 +16,7 @@ From the repository root:
 npm --prefix docs/offline/toolchain ci
 npm --prefix docs/offline/toolchain run docs:offline
 npm --prefix docs/offline/toolchain run docs:check
+npm --prefix docs/offline/toolchain run docs:check -- --base origin/main
 node scripts/check-offline-docs.mjs
 ```
 
@@ -25,7 +26,14 @@ The check commands validate inputs, local chapter links, Markdown output and
 the complete output inventory against the generated manifest; they do not need
 to launch a browser. Frontend prebuild runs the dependency-free inventory guard.
 
-Commit changed inputs and generated outputs together. Inspect the PDF after
+Commit changed inputs and generated outputs together. For an app release, the
+article edits and their bundle go in the release's site PR, and the app PR
+carries a byte-identical copy of the generated bundle, so `main` can briefly
+have a bundle newer than its articles; `check-offline-docs.mjs` therefore
+checks only the bundle against its manifest, and `docs:check --base <commit>`
+requires freshness only for the inputs changed since that commit. To change the
+toolchain or fonts during that window, regenerate with the site PR's articles
+checked out temporarily, then restore the older articles. Inspect the PDF after
 content or style changes, and preserve [font licensing](fonts/OFL.txt). Changes
 to user-visible help must match the selected app release and its legal terms.
 

@@ -1,4 +1,8 @@
-// Dependency-free app-build guard. Regeneration belongs to the offline documentation toolchain.
+// Dependency-free app-build guard: the committed bundle matches its own receipt.
+// It deliberately ignores receipt.inputs. During a release the bundle is
+// generated from the site PR's articles and merges first, so main's articles
+// can trail it; npm --prefix docs/offline/toolchain run docs:check owns that
+// source-freshness check on the branch that edits the articles.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -21,7 +25,6 @@ function unlabel(name, hash) {
   if (!hash.startsWith("sha256:")) throw new Error(`Offline documentation receipt has an unlabelled hash: ${name}`);
   return hash.slice("sha256:".length);
 }
-for (const [name, hash] of Object.entries(receipt.inputs)) check(name, unlabel(name, hash));
 for (const [name, hash] of Object.entries(receipt.files)) check(`${bundle}/${name}`, unlabel(name, hash));
 const actual = fs.readdirSync(path.join(root, bundle), { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile())

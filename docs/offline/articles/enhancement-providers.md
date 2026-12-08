@@ -4,7 +4,7 @@ AI Enhancement optionally cleans a completed dictation before Whisperstream inse
 
 | Provider | Where cleanup runs | What you configure |
 | --- | --- | --- |
-| Local | On this computer | Stream-1 Mini (default) or Customizable (Gemma 4 E2B), with a model-specific speed check |
+| Local | On this computer | Stream-1 Mini (default), Stream-1, or Customizable (Gemma 4 E2B), each with its own speed check |
 | Ollama | Where the selected Ollama model runs: this computer, another computer, or Ollama Cloud | **Endpoint** and exact **Model** name |
 | Gemini | Google Gemini | **API key** and **Model** |
 | OpenAI | OpenAI | **API key** and **Model** |
@@ -47,14 +47,29 @@ Open **Enhancement** and expand **Advanced**. These settings apply to the provid
 
 ## Set up Local enhancement
 
-Choose **Local** when cleanup must remain on this computer. Stream-1 Mini is the default: Whisperstream's own cleanup model for English Chat and Email, with built-in prompts. Choose Customizable (Gemma 4 E2B) in the model picker when you want to write your own prompts. Customizable automatically uses the verified official Google Gemma backup if its primary download source is unavailable. A manually restored, verified Google Gemma artifact is also supported. The two Gemma artifacts may produce different results; the speed check measures the one in use. Local cleanup does not need an API key. Code profiles produce original text with Stream-1 Mini. Local enhancement works the same way on Windows and Mac.
+Choose **Local** when cleanup must remain on this computer. Local cleanup does not need an API key and works the same way on Windows and Mac. Choose a model in the model picker:
+
+- **Stream-1 Mini** (default): fast cleanup for English Chat and Email, with built-in prompts.
+- **Stream-1**: more accurate cleanup for English Chat and Email, with the same built-in prompts. It is a larger download and needs more memory than Stream-1 Mini.
+- **Customizable** (Gemma 4 E2B): lets you write your own prompts. It automatically uses the verified official Google Gemma backup if its primary download source is unavailable. A manually restored, verified Google Gemma artifact is also supported. The two Gemma artifacts may produce different results; the speed check measures the one in use.
+
+Code profiles produce original text with Stream-1 Mini and Stream-1.
 
 1. Select **Local** under **Provider**.
-2. The Local setup guide checks Stream-1 Mini. An existing file is reused; a missing one is downloaded first. Choose **Start speed check**. To use Customizable instead, choose it in the model picker; Whisperstream then checks only that model.
-3. Follow the result shown to finish setup.
-4. Turn on **AI Enhancement** if it is still off.
+2. Keep Stream-1 Mini, or choose another model in the model picker. While AI Enhancement is off, the picker only records your choice.
+3. When the speed check appears, choose **Start speed check**. Whisperstream reuses model files you already have and downloads missing ones first.
+4. Follow the result shown to finish setup.
+5. Turn on **AI Enhancement** if it is still off.
 
-After setup, cleanup runs on this computer. Each model needs its own speed check. If one model cannot be downloaded, you can check and use the other independently. See [Install and recover models offline](/docs/reference/model-recovery) for exact files, manual installation, and single-model setup.
+### Read the speed check result
+
+Each model needs its own speed check. If you choose Stream-1 or Customizable, Whisperstream also prepares Stream-1 Mini as a fallback, downloading it if needed, and checks it only when your chosen model runs slowly. The result card then shows both results and lets you choose, for example **Use Stream-1 Mini**, **Use Stream-1 anyway**, or **Keep enhancement off**. Whisperstream does not switch models on its own. A model that is too slow on this computer cannot be selected. Downloads the outcome leaves unused are removed.
+
+### Switch local models
+
+With AI Enhancement on, choosing a model that has passed its speed check takes effect right away; you do not need to turn enhancement off and on. A model that has not been checked runs its speed check first.
+
+If a model cannot be downloaded, see [Install and recover models offline](/docs/reference/model-recovery) for exact files, manual installation, and single-model setup.
 
 ## Set up Gemini
 

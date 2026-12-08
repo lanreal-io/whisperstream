@@ -465,6 +465,13 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   // for the next launch so two launch overlays never chain back to back.
   const [whatsNewShownThisSession, setWhatsNewShownThisSession] = useState(false);
   const markWhatsNewShown = useCallback(() => setWhatsNewShownThisSession(true), []);
+  // The Stream-1 tour waits only on the 2.0 tour. Its own appearance must not
+  // feed its gate, or it closes itself as it opens.
+  const [whatsNew20ShownThisSession, setWhatsNew20ShownThisSession] = useState(false);
+  const markWhatsNew20Shown = useCallback(() => {
+    setWhatsNew20ShownThisSession(true);
+    setWhatsNewShownThisSession(true);
+  }, []);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [dailyCapabilities, setDailyCapabilities] = useState<DailyUseCapabilityReport | null>(null);
   const [advancedCapabilities, setAdvancedCapabilities] = useState<AdvancedCapabilityReport | null>(null);
@@ -2134,7 +2141,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   const stream1TourClear = stream1TourGate({
     overlaysClear,
     dismissedOfferIds: config.dismissed_offer_ids ?? [],
-    tourShownThisSession: whatsNewShownThisSession,
+    whatsNew20ShownThisSession,
     stream1Available: stream1Offerable,
   });
   const spotlightClear = launchGates.spotlight
@@ -2339,7 +2346,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         gatesClear={launchGates.tour}
         onResolveOffer={handleResolveOffer}
         onStartDictating={() => setTab("home")}
-        onShow={markWhatsNewShown}
+        onShow={markWhatsNew20Shown}
       />
       {/* Stream-1 update tour (meetings, then Stream-1): after the 2.0 tour,
           on a later launch, only when the backend lists Stream-1. Dev preview:

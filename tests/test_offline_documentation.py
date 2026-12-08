@@ -7,10 +7,13 @@ from whisperstream.model_sources import MODEL_SOURCES
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# The shipped copy: during a release it can lead docs/offline/articles/, whose
+# edits land with the site PR after the app ships.
+RECOVERY = ROOT / "frontend/src/assets/documentation/markdown/model-recovery.md"
 
 
 def test_recovery_matches_all_seven_runtime_payloads():
-    page = (ROOT / "docs/offline/articles/model-recovery.md").read_text(encoding="utf-8")
+    page = RECOVERY.read_text(encoding="utf-8")
     # Seven exact payloads cover six public choices: Google QAT is Gemma's
     # internal download fallback, and still needs its own recovery checksum.
     models = [
@@ -58,7 +61,7 @@ def test_complete_article_bundle_and_markdown_links():
 
 
 def test_documented_github_backups_match_runtime_catalog():
-    page = (ROOT / "docs/offline/articles/model-recovery.md").read_text(encoding="utf-8")
+    page = RECOVERY.read_text(encoding="utf-8")
     models = {
         ModelId.PARAKEET_V2_INT8.value, ModelId.PARAKEET_V3_INT8.value,
         ModelId.QWEN3_ASR_06B_INT8.value, ModelId.COHERE_TRANSCRIBE_INT8.value,

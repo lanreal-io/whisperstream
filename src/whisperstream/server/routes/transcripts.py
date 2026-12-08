@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from ...history_security_contract import HistoryFailure, HistoryRecordRef, SecurityAvailability
 from ...transcript_store import TranscriptIntegrityError
 from ...access_log import log_access
+from .. import playback_tokens
 
 def _parse_range_header(
     range_header: str | None, total: int
@@ -367,6 +368,18 @@ def register_transcript_record_routes(
         note_activity()
         broadcast({"type": "transcripts.changed"})
         return {"purged": purged}
+
+    @api.get("/api/transcripts/{id}/audio/token")
+    async def get_transcript_audio_token(id: str, request: Request):  # noqa: A002 - matches the store API
+        # The app's <audio> element cannot pass loopback admission on its own
+        # (see server/playback_tokens.py). Never log the token.
+        grant = request_grant(request)
+        if not acceptance_is_current(grant):
+            return blocked_response(request.url.path)
+        locked_resp = locked_response()
+        if locked_resp is not None:
+            return locked_resp
+        return {"token": playback_tokens.mint("transcripts", id)}
 
     @api.get("/api/transcripts/{id}/audio")
     async def get_transcript_audio(id: str, request: Request):  # noqa: A002 - matches the store API

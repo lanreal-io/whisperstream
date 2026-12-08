@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Stream1UpdateTourHost } from "./Stream1UpdateTourHost";
-import { STREAM_1_BENCHMARK_URL, STREAM_1_TOUR_ID, WHATS_NEW_ID } from "../lib/whatsNew";
+import { STREAM_1_BENCHMARK_URL, STREAM_1_TOUR_ID, WHATS_NEW_ID, stream1TourGate } from "../lib/whatsNew";
 import type { AppConfig } from "../lib/api/config";
 
 vi.mock("framer-motion", async () => {
@@ -109,5 +109,44 @@ describe("Stream1UpdateTourHost", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Try now" }));
     expect(onResolveOffer).not.toHaveBeenCalled();
+  });
+});
+
+/** App's wiring: the gate is recomputed from session state that the host's own
+ *  onShow updates, so a gate that counts the tour's own appearance closes it. */
+function AppWiredHost({ whatsNew20Shown = false }: { whatsNew20Shown?: boolean }) {
+  const [, setAnyTourShown] = useState(false);
+  const markShown = useCallback(() => setAnyTourShown(true), []);
+  const config = cfg([WHATS_NEW_ID]);
+  const gatesClear = stream1TourGate({
+    overlaysClear: true,
+    dismissedOfferIds: config.dismissed_offer_ids ?? [],
+    whatsNew20ShownThisSession: whatsNew20Shown,
+    stream1Available: true,
+  });
+  return (
+    <Stream1UpdateTourHost
+      config={config}
+      gatesClear={gatesClear}
+      lockdownEnabled={false}
+      meetingsAvailable
+      onResolveOffers={() => {}}
+      onTryStream1={() => {}}
+      onShow={markShown}
+    />
+  );
+}
+
+describe("Stream1UpdateTourHost with App wiring", () => {
+  it("stays open after reporting that it showed", async () => {
+    render(<AppWiredHost />);
+    await act(async () => {});
+    expect(screen.queryByText("Record meetings and get notes")).not.toBeNull();
+  });
+
+  it("waits for a later launch when the 2.0 tour showed this session", async () => {
+    render(<AppWiredHost whatsNew20Shown />);
+    await act(async () => {});
+    expect(screen.queryByText("Record meetings and get notes")).toBeNull();
   });
 });

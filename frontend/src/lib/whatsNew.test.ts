@@ -12,7 +12,7 @@ describe("stream1TourGate", () => {
   const base = {
     overlaysClear: true,
     dismissedOfferIds: [WHATS_NEW_ID] as string[],
-    tourShownThisSession: false,
+    whatsNew20ShownThisSession: false,
     stream1Available: true as boolean | undefined,
   };
 
@@ -22,7 +22,7 @@ describe("stream1TourGate", () => {
 
   it("waits for the 2.0 tour and never shares its launch", () => {
     expect(stream1TourGate({ ...base, dismissedOfferIds: [] })).toBe(false);
-    expect(stream1TourGate({ ...base, tourShownThisSession: true })).toBe(false);
+    expect(stream1TourGate({ ...base, whatsNew20ShownThisSession: true })).toBe(false);
   });
 
   it("stays hidden without Stream-1, once resolved, or while overlays hold", () => {

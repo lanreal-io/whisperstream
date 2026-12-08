@@ -2605,3 +2605,16 @@ def test_meeting_audio_retention_round_trips(tmp_path):
     loaded = WhisperstreamConfig.from_dict(conf.to_dict())
     assert loaded.meeting_audio_retention_days == 30
     assert loaded.meeting_keep_audio is False
+
+
+def test_meeting_setup_done_defaults_false_and_round_trips():
+    assert WhisperstreamConfig().meeting_setup_done is False
+    conf = WhisperstreamConfig.from_dict({"meeting_setup_done": True})
+    assert WhisperstreamConfig.from_dict(conf.to_dict()).meeting_setup_done is True
+
+
+def test_meeting_setup_done_rejects_non_bool():
+    conf = WhisperstreamConfig()
+    conf.meeting_setup_done = "yes"
+    with pytest.raises(ValueError):
+        conf.validate()

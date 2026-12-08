@@ -21,6 +21,9 @@ SPEC.loader.exec_module(ci)
     (["src/whisperstream/server/app.py"], {"convention", "python", "frontend"}),
     (["frontend/src/api/client.ts"], {"convention", "python", "frontend"}),
     (["docs/offline/toolchain/src/lib/docs.ts"], {"convention", "docs"}),
+    # A release's app PR carries only the generated bundle and its PDF pin.
+    (["frontend/src/assets/documentation/manifest.json", "scripts/generated-assets.json"],
+     {"convention", "frontend"}),
     (["migrations/20261012.sql"], {"convention", "docs"}),
     (["pyproject.toml"], {"convention", "python", "frontend"}),
     (["unknown.toml"], set(ci.LANES)),
@@ -450,3 +453,8 @@ def test_python_lane_builds_native_mac_worker_only_on_macos(pr, monkeypatch, tmp
     labels = [label for label, _cwd, _args in ci.local_steps("python", pr, tmp_path, tmp_path)]
     assert ("macos stt worker" in labels) is builds_worker
     assert labels[-1] == "pytest"
+
+
+def test_docs_lane_checks_freshness_against_the_target(pr, tmp_path):
+    steps = {label: args for label, _cwd, args in ci.local_steps("docs", pr, tmp_path, tmp_path)}
+    assert steps["docs check"][-2:] == ["--base", pr["base"]["sha"]]

@@ -20,7 +20,7 @@ describe("WaveformPlayer segments", () => {
   }
 
   it("skips to the next kept span and stops after the last", () => {
-    render(<WaveformPlayer peaks={[]} audioUrl="/a.wav" durationMs={60_000} segments={[{ start: 10, end: 12 }, { start: 30, end: 35 }]} />);
+    render(<WaveformPlayer peaks={[]} loadAudioUrl={() => Promise.resolve("/a.wav")} durationMs={60_000} segments={[{ start: 10, end: 12 }, { start: 30, end: 35 }]} />);
     const audio = document.querySelector("audio") as HTMLAudioElement;
     let t = 0;
     Object.defineProperty(audio, "currentTime", { get: () => t, set: (v: number) => (t = v), configurable: true });

@@ -354,6 +354,39 @@ describe("Copy and export", () => {
     expect(onToast).toHaveBeenCalledWith({ message: "Transcript copied with speaker names and timestamps" });
   });
 
+  it("copies a prompt for another AI from the Drafted by bar", async () => {
+    const { onToast } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Copy AI prompt" }));
+    await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
+    const text = clipboard.writeText.mock.calls[0][0] as string;
+    expect(text).toContain("## Action items");
+    expect(text).toContain("Meeting: Onboarding flow review");
+    expect(text).toContain("Priya [00:14]\nI would push for November");
+    expect(onToast).toHaveBeenCalledWith({ message: "Prompt copied. Paste it into any AI chat." });
+  });
+
+  it("offers the prompt under Draft notes before a draft, with the profile's style", async () => {
+    const config = { ...CONFIG, profiles: [{ id: "meeting", name: "Meeting notes", prompt: "Keep points short." }] } as unknown as AppConfig;
+    render(
+      <MeetingDetail
+        record={record({ sections: [], notes_status: "none" })}
+        state={READY_STATE}
+        config={config}
+        subscribe={bus().subscribe}
+        onBack={vi.fn()}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onToast={vi.fn()}
+        onNavigate={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDeleted={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Prefer another AI\?/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy a prompt with the transcript" }));
+    await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
+    expect(clipboard.writeText.mock.calls[0][0] as string).toContain("Style preferences. They shape the wording only, never the sections above:\nKeep points short.");
+  });
+
   it("exports Markdown and audio through the export routes", async () => {
     mocked.fetchMeetingFile.mockResolvedValue(new Blob(["x"]));
     vi.mocked(saveBlob).mockResolvedValue("saved");
@@ -847,6 +880,7 @@ describe("No speech", () => {
     expect(screen.getByText(/· 8 sec$/)).toBeTruthy();
     expect(screen.queryByText(/0 speakers/)).toBeNull();
     expect((screen.getByRole("button", { name: "Copy transcript" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /Copy a prompt|Copy AI prompt/ })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
     expect(screen.getByText("No speech was recorded")).toBeTruthy();
   });

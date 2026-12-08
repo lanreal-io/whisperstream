@@ -21,6 +21,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .. import _build_flags
+from . import playback_tokens
 from ..audio_limits import MAX_UPLOAD_REQUEST_BYTES
 from ..byok_consent import ConsentStorageError
 from ..eula import AcceptanceGrant
@@ -99,7 +100,7 @@ _FRONTEND_LOG_MAX_REQUEST_BYTES = 256 * 1_024
 
 
 _TRANSCRIPT_REST_PATH_RE = re.compile(
-    r"^/api/transcripts/[^/]+(?P<audio>/audio)?$"
+    r"^/api/transcripts/[^/]+(?P<audio>/audio(?:/token)?)?$"
 )
 
 
@@ -210,6 +211,16 @@ class _LoopbackAdmissionMiddleware:
             site not in {b"same-origin", b"same-site", b"none"}
             for site in fetch_sites
         )
+        # The packaged page is a different site from loopback, so its own
+        # <audio> elements land here too; they carry a playback token.
+        if (
+            browser_without_origin
+            and scope["type"] == "http"
+            and playback_tokens.admits_media_request(
+                scope.get("method", ""), scope.get("path", ""), scope.get("query_string", b"")
+            )
+        ):
+            browser_without_origin = False
         if not valid_host or not valid_origin or browser_without_origin:
             if scope["type"] == "websocket":
                 self.logger.warning("websocket rejected reason=origin_policy")

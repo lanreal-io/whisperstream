@@ -479,6 +479,8 @@ class WhisperstreamConfig:
     # Unknown values (including the removed "sherpa") normalize to "auto".
     meeting_diarizer: str = "auto"
     meeting_consent_shown: bool = False
+    # The first-visit Meetings setup was finished or skipped.
+    meeting_setup_done: bool = False
     setup_completed: bool = False
     hotword_score: float = 1.5
     beam_width: int = 4
@@ -863,6 +865,7 @@ class WhisperstreamConfig:
             ("meeting_keep_audio", True),
             ("meeting_auto_draft_notes", False),
             ("meeting_consent_shown", False),
+            ("meeting_setup_done", False),
         ):
             merged[_meeting_key] = _normalized_bool(_meeting_key, _meeting_default)
         if "meeting_diarizer" in merged:
@@ -1412,6 +1415,7 @@ class WhisperstreamConfig:
             "meeting_keep_audio",
             "meeting_auto_draft_notes",
             "meeting_consent_shown",
+            "meeting_setup_done",
         ):
             if not isinstance(getattr(self, _meeting_key), bool):
                 raise ValueError(

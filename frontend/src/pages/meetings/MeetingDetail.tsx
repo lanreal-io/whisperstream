@@ -16,6 +16,7 @@ import {
   getNotesProfiles,
   meetingAudioUrl,
   meetingExportUrl,
+  meetingPlaybackUrl,
   MeetingApiError,
   mergeSpeakers,
   patchMeeting,
@@ -35,6 +36,7 @@ import { saveBlob } from "../../lib/saveBlob";
 import type { AppEvent } from "../../lib/socket/events";
 import { ExportGlyph, NoteGlyph, TrashGlyph, WaveGlyph } from "./icons";
 import { EditableTitle } from "./EditableTitle";
+import { aiNotesPrompt } from "./aiPrompt";
 import { copyRich, hasDraftedNotes, notesHtml, notesMarkdown, transcriptPlainText } from "./meetingClipboard";
 import { DeleteAudioDialog, DeleteMeetingDialog, MergeSpeakersDialog, NotesConsentDialog, RedraftConfirmDialog } from "./MeetingDialogs";
 import {
@@ -57,7 +59,7 @@ import {
   spkVar,
 } from "./meetingFormat";
 import { failureText } from "./MeetingsList";
-import { NoSpeechCard, NotesView, type NotesProblem } from "./NotesView";
+import { NoSpeechCard, NotesView, type NotesBannerContent, type NotesProblem } from "./NotesView";
 import {
   choiceLabel,
   notesModelChoice,
@@ -148,6 +150,7 @@ export function MeetingDetail({
   onDeleting,
 }: MeetingDetailProps) {
   const id = record.id;
+  const loadAudioUrl = useCallback(() => meetingPlaybackUrl(id), [id]);
   const [view, setView] = useState<"notes" | "transcript">("notes");
   const [profiles, setProfiles] = useState<NotesProfile[] | null>(null);
   const [notesModel, setNotesModel] = useState<NotesModelInfo | null>(null);
@@ -266,6 +269,52 @@ export function MeetingDetail({
       setSuggestionBusy(false);
     }
   };
+  // Notes Gemma drafted carry a reliability warning until hidden for this
+  // meeting; it takes the suggestion's slot (never both) and offers the
+  // recommended notes model, connecting it in place when there is no key.
+  const [gemmaWarningHidden, setGemmaWarningHidden] = useState(false);
+  const recommended = notesModel && !notesModel.lockdown ? notesModel.recommended : null;
+  const recommendedConnected = !!recommended && !!notesModel?.providers.some((p) => p.id === recommended.provider);
+  const showGemmaWarning =
+    record.drafted_with?.provider === "local" && !record.notes_warning_dismissed && !gemmaWarningHidden;
+  const applyRecommended = async () => {
+    if (!recommended) return;
+    if (!recommendedConnected) {
+      connectProvider.open(recommended);
+      return;
+    }
+    setSuggestionBusy(true);
+    try {
+      await chooseNotesModel({ provider: recommended.provider, model: recommended.model });
+    } catch (err) {
+      console.error(`[Meetings] notes model change failed error_type=${errorType(err)}`);
+      onToast({ message: "Couldn't change the notes model. Try again." });
+    } finally {
+      setSuggestionBusy(false);
+    }
+  };
+  const dismissGemmaWarning = () => {
+    setGemmaWarningHidden(true);
+    patchMeeting(id, { notes_warning_dismissed: true }).catch((err) => {
+      console.error(`[Meetings] notes warning dismiss failed error_type=${errorType(err)}`);
+    });
+  };
+  const notesBanner: NotesBannerContent | null = showGemmaWarning
+    ? {
+        kind: "gemma",
+        // No offer once notes already use the recommended model.
+        label:
+          recommended &&
+          !suggestionHidden &&
+          !(config.meeting_notes_provider === recommended.provider && config.meeting_notes_model === recommended.model)
+            ? recommended.label
+            : undefined,
+        busy: suggestionBusy,
+      }
+    : showSuggestion && suggestion
+      ? { kind: "upgrade", label: suggestion.label, busy: suggestionBusy }
+      : null;
+
   const dismissSuggestion = () => {
     if (!suggestion || !onCommitConfig) return;
     setSuggestionHidden(true);
@@ -532,6 +581,15 @@ export function MeetingDetail({
       console.error(`[Meetings] copy transcript failed error_type=${errorType(err)}`);
     }
   };
+  const copyAiPrompt = async () => {
+    const style = config.profiles?.find((p) => p.id === selectedProfileId)?.prompt;
+    try {
+      await navigator.clipboard.writeText(aiNotesPrompt(record, names, style));
+      onToast({ message: "Prompt copied. Paste it into any AI chat." });
+    } catch (err) {
+      console.error(`[Meetings] copy prompt failed error_type=${errorType(err)}`);
+    }
+  };
   const copyTurn = async (index: number) => {
     const t = record.turns[index];
     if (!t) return;
@@ -663,9 +721,10 @@ export function MeetingDetail({
               : undefined
           }
           onOpenSettings={onOpenSettings}
-          suggestion={showSuggestion && suggestion ? { label: suggestion.label, busy: suggestionBusy } : null}
-          onUseSuggestion={() => void acceptSuggestion()}
-          onDismissSuggestion={dismissSuggestion}
+          suggestion={notesBanner}
+          onUseSuggestion={() => void (notesBanner?.kind === "gemma" ? applyRecommended() : acceptSuggestion())}
+          onDismissSuggestion={notesBanner?.kind === "gemma" ? dismissGemmaWarning : dismissSuggestion}
+          onCopyPrompt={noSpeech || !record.turns.length ? undefined : () => void copyAiPrompt()}
         />
       ) : noSpeech ? (
         <NoSpeechCard onOpenSettings={onOpenSettings} />
@@ -692,7 +751,7 @@ export function MeetingDetail({
           {record.has_audio && (
             <WaveformPlayer
               peaks={peaks}
-              audioUrl={meetingAudioUrl(id)}
+              loadAudioUrl={loadAudioUrl}
               durationMs={record.duration_ms ?? durationS * 1000}
               barColor={barColor}
               seekRequest={seek}
