@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { getBYOKConsentContext, recordBYOKConsent, type BYOKConsentContext } from "./api/consent";
 import { type AppConfig } from "./api/config";
-import { consentRequest, consentConfigPatch, enhancementErrorMessage } from "./enhancementConsent";
+import { consentRequest, consentConfigPatch, enhancementErrorMessage, permissionRequest } from "./enhancementConsent";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -29,5 +29,13 @@ describe("recipient consent API", () => {
   });
   it("binds named providers to their configured model", () => {
     expect(consentRequest({ enhancement_provider: "openai", enhancement_openai_model: "selected-model" } as AppConfig)).toEqual({ provider: "openai", model: "selected-model" });
+  });
+  it("keys named-provider permission by recipient only, Ollama and Custom by model too", () => {
+    expect(permissionRequest({ provider: "openai", model: "a" })).toEqual({ provider: "openai" });
+    expect(permissionRequest({ provider: "gemini", model: "a" })).toEqual({ provider: "gemini" });
+    expect(permissionRequest({ provider: "ollama", endpoint: "http://127.0.0.1:11434", model: "a" }))
+      .toEqual({ provider: "ollama", endpoint: "http://127.0.0.1:11434", model: "a" });
+    expect(permissionRequest({ provider: "custom", endpoint: "https://example.com/v1", model: "a" }))
+      .toEqual({ provider: "custom", endpoint: "https://example.com/v1", model: "a" });
   });
 });

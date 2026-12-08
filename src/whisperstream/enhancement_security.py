@@ -22,6 +22,11 @@ _NAMED_ENDPOINTS = {
     "anthropic": "https://api.anthropic.com/v1",
 }
 DISCLOSURE_VERSION = "recipient-v2-vocabulary"
+# Named providers are one recipient at a fixed endpoint whatever model is
+# chosen, so their consent covers every model (legal review 2026-12-08).
+# Ollama and Custom keep model binding: there the model can route text to
+# another service.
+MODEL_INDEPENDENT_PROVIDERS = frozenset(_NAMED_ENDPOINTS)
 
 
 def normalize_endpoint(endpoint: str, *, local_only: bool = False) -> str:
@@ -73,6 +78,10 @@ class ConsentTarget:
     def identity(self) -> str:
         payload = [DISCLOSURE_VERSION, self.provider, self.endpoint, self.model]
         return hashlib.sha256(json.dumps(payload, ensure_ascii=True).encode()).hexdigest()
+
+    @property
+    def covers_any_model(self) -> bool:
+        return self.provider in MODEL_INDEPENDENT_PROVIDERS
 
 
 def consent_target(config, *, provider: str | None = None) -> ConsentTarget:

@@ -21,11 +21,12 @@ LINKS = {
 }
 
 
-MEETING_NOTES_DISCLOSURE_VERSION = "meeting-notes-v2"
+MEETING_NOTES_DISCLOSURE_VERSION = "meeting-notes-v3"
 # Earlier notice versions whose records still admit drafting (legal review
 # 2026-12-08: v2 adds the provider-terms line, no new data, recipient or
-# purpose, so v1 holders are not asked again).
-MEETING_NOTES_ACCEPTED_VERSIONS = frozenset({"meeting-notes-v1", MEETING_NOTES_DISCLOSURE_VERSION})
+# purpose, so v1 holders are not asked again; v3 says a named provider's
+# permission covers any of its models, no new data, recipient or purpose).
+MEETING_NOTES_ACCEPTED_VERSIONS = frozenset({"meeting-notes-v1", "meeting-notes-v2", MEETING_NOTES_DISCLOSURE_VERSION})
 
 
 def meeting_notes_disclosure_lines(target: ConsentTarget) -> list[str]:
@@ -50,7 +51,9 @@ def meeting_notes_disclosure_lines(target: ConsentTarget) -> list[str]:
         "If those terms let the provider use what you send or have people review it, "
         "don't send personal, sensitive or confidential meetings.",
         "Meeting audio stays on this device.",
-        "Allowing this covers the endpoint and model shown. Changing either asks again.",
+        (f"Allowing this covers any {label} model you choose for notes. Switching to another provider asks again."
+         if target.covers_any_model else
+         "Allowing this covers the endpoint and model shown. Changing either asks again."),
     ]
 
 
@@ -120,7 +123,10 @@ def disclosure_lines(target: ConsentTarget) -> list[str]:
          if platform.system() == "Darwin" else
          "On Windows, saved API keys are encrypted for your Windows user account. Apps running as that user may be able to decrypt them."),
         "Your choice",
-        "Allowing this connection covers the endpoint and model shown above. Changing either requires another privacy review. Turning Enhancement off also stops prompt tests and connection checks.",
+        (f"Allowing this connection covers any {label} model you choose. Switching to another provider requires another privacy review."
+         if target.covers_any_model else
+         "Allowing this connection covers the endpoint and model shown above. Changing either requires another privacy review.")
+        + " Turning Enhancement off also stops prompt tests and connection checks.",
         "Whisperstream privacy policy: bundled PRIVACY.pdf",
     ]
     lines += [f"{label}: {url}" for label, url in LINKS.get(target.provider, [])]

@@ -15,7 +15,8 @@ import { type StatusState, mapLlamaStateToStatus, tooltipFor, ariaLabelFor, dotC
 import { useReducedMotion, motion } from "framer-motion";
 import { PROVIDERS, PROVIDER_DISPLAY } from "./enhancement/providerMetadata";
 import { getEnhancementModels, checkEnhancement, getLlamaStatus, getEnhancementDiskFree, deleteLocalModel, activateLocalCandidate, startLocalLLMDownload, cancelLocalLLMDownload } from "../lib/api/enhancement";
-import { consentRequest, enhancementErrorMessage } from "../lib/enhancementConsent";
+import { consentConfigPatch, consentRequest, enhancementErrorMessage, MODEL_INDEPENDENT_PROVIDERS, permissionRequest } from "../lib/enhancementConsent";
+import { getBYOKConsentContext } from "../lib/api/consent";
 import { type LocalModel, formatModelSizeShort, localModelDownloadLabel, localModelCapabilities } from "./enhancement/localModels";
 import { AUTO_BENCHMARK_MODEL_ID, getLocalGpuVerdict, LOCAL_MODEL_BADGE, LOCAL_MODEL_FIRST_PARTY, LOCAL_MODEL_DISPLAY_LABEL, LOCAL_MODEL_DESCRIPTION, LOCAL_MODEL_DESCRIPTION_HOVER } from "../lib/localModels";
 import { errorType } from "../lib/logCapture";
@@ -168,8 +169,11 @@ export function Enhancement({
     ...(activeProvider === "ollama" ? { endpoint: localOllamaEndpoint, model: localOllamaModel } : {}),
   };
   const recipientKey = JSON.stringify(recipientRequest);
+  // A named provider's model change keeps its permission, so only the
+  // recipient decides the permission lookup.
+  const permissionKey = JSON.stringify(permissionRequest(recipientRequest));
   const { hasRecipientConsent, recipientError, setRecipientPermission } = useRecipientPermission({
-    recipientKey, isLockdown, activeProvider, configSaveRevision, acknowledgedProviders, setStatus,
+    recipientKey: permissionKey, isLockdown, activeProvider, configSaveRevision, acknowledgedProviders, setStatus,
   });
   const draftsPending = connection.draftsPending;
   const probeSignature = JSON.stringify([
@@ -502,7 +506,7 @@ export function Enhancement({
         if (result.connected) {
           setStatus({ kind: "connected" });
         } else if (result.error_code === "consent_required") {
-          setRecipientPermission({ key: recipientKey, allowed: false });
+          setRecipientPermission({ key: permissionKey, allowed: false });
           setStatus({ kind: "idle" });
         } else if (provider === "anthropic" && isWorkspaceError(result.error_code)) {
           const message = WORKSPACE_ERRORS[result.error_code];
@@ -780,6 +784,19 @@ export function Enhancement({
       onConfigChange({ enhancement_provider: "local" });
       return;
     }
+    if (MODEL_INDEPENDENT_PROVIDERS.has(newProvider)) {
+      // A provider that already holds consent switches without asking again.
+      // The backend decides; any lookup failure falls back to the notice.
+      void Promise.resolve().then(() => getBYOKConsentContext(consentRequest(config, newProvider))).then((context) => {
+        if (context?.has_consent === true) onConfigChange(consentConfigPatch(context));
+        else askForProvider(newProvider);
+      }).catch(() => askForProvider(newProvider));
+      return;
+    }
+    askForProvider(newProvider);
+  };
+
+  const askForProvider = (newProvider: "gemini" | "openai" | "anthropic" | "ollama" | "custom") => {
     if (dataLeavesAckedRef.current.has(newProvider)) {
       // Already saw Dialog B this session: skip B, go straight to PrivacyModal.
       if (newProvider === "custom" || newProvider === "ollama") {
