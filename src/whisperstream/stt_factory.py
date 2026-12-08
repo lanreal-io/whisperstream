@@ -17,8 +17,9 @@ Selection (research C1 — default-fallback to Parakeet for unknown values):
   ``model_dir(ModelId.QWEN3_ASR_06B_INT8)``).
 * ``"parakeet"`` OR any unknown / empty value -> ``ParakeetManager``,
   constructed exactly as the existing call sites did.
-* On Darwin, multilingual Parakeet v3 uses FluidAudio. English Parakeet v2,
-  Qwen and Cohere use the official locked sherpa-onnx worker.
+* On Darwin, multilingual Parakeet v3 and Cohere Transcribe 2 / 2 Nano use
+  FluidAudio CoreML in the native worker. English Parakeet v2, Qwen and
+  Transcribe 1 use the official locked sherpa-onnx worker.
 """
 from __future__ import annotations
 
@@ -45,6 +46,11 @@ QWEN_MODEL_NAME = "qwen3-asr-0.6b-int8"
 COHERE_MODEL_NAME = "cohere-transcribe-03-2026-int8"
 
 
+def cohere_model_id(artifact: str) -> ModelId:
+    """Map a normalized Cohere artifact (see language_routing) to its ModelId."""
+    return ModelId(artifact)
+
+
 def _selection_from_config(config: "WhisperstreamConfig"):
     """Return normalized routing, with compatibility for legacy config doubles.
 
@@ -54,36 +60,36 @@ def _selection_from_config(config: "WhisperstreamConfig"):
     field retains their historical explicit-backend behavior.
     """
     from .language_routing import (
-        COHERE_ARTIFACT,
-        QWEN_ARTIFACT,
+        LINEUP_LEGACY,
         SttSelection,
+        backend_for_artifact,
         configured_artifact,
+        normalize_cohere_model,
         normalize_stt_selection,
     )
 
+    cohere_model = getattr(config, "cohere_model", None)
+    cohere_model = cohere_model if isinstance(cohere_model, str) else None
     mode = getattr(config, "stt_model_selection_mode", None)
     if not isinstance(mode, str):
         artifact = configured_artifact(
             getattr(config, "stt_backend", None),
             getattr(config, "parakeet_model", None),
-        )
-        backend = (
-            "qwen"
-            if artifact == QWEN_ARTIFACT
-            else "cohere"
-            if artifact == COHERE_ARTIFACT
-            else "parakeet"
+            cohere_model,
         )
         force = getattr(config, "qwen_force_language", False)
         return SttSelection(
             mode="manual",
-            backend=backend,
+            backend=backend_for_artifact(artifact),
             artifact=artifact,
             parakeet_model=configured_artifact(
                 "parakeet", getattr(config, "parakeet_model", None)
             ),
             qwen_force_language=bool(force) if isinstance(force, bool) else False,
+            cohere_model=normalize_cohere_model(cohere_model),
         )
+
+    lineup = getattr(config, "stt_automatic_lineup", LINEUP_LEGACY)
 
     return normalize_stt_selection(
         language=config.language,
@@ -92,6 +98,8 @@ def _selection_from_config(config: "WhisperstreamConfig"):
         stt_backend=config.stt_backend,
         parakeet_model=config.parakeet_model,
         qwen_force_language=config.qwen_force_language,
+        cohere_model=cohere_model,
+        lineup=lineup if type(lineup) is int else LINEUP_LEGACY,
     )
 
 
@@ -109,6 +117,27 @@ def _macos_manager_class():
     from .macos_stt_manager import MacosFluidAudioManager
 
     return MacosFluidAudioManager
+
+
+def _macos_native_model(model_id: ModelId) -> bool:
+    """Whether a FluidAudio CoreML asset serves ``model_id`` on Mac."""
+
+    from .macos_model_lifecycle import native_stt_asset_for_model
+
+    return native_stt_asset_for_model(model_id) is not None
+
+
+def stt_model_on_disk(model_id: ModelId) -> bool:
+    """Platform-correct presence of one exact STT artifact.
+
+    On Mac, Parakeet v3 and Transcribe 2 live in the FluidAudio home; every
+    other artifact uses the shared registry files.
+    """
+    if sys.platform == "darwin" and _macos_native_model(model_id):
+        from .macos_stt_manager import macos_native_model_present
+
+        return macos_native_model_present(model_id)
+    return is_present(model_id)
 
 
 def _resolve_backend(config: "WhisperstreamConfig") -> tuple[str, str]:
@@ -130,7 +159,7 @@ def selected_model_id(config) -> ModelId:
     if backend == "qwen":
         return ModelId.QWEN3_ASR_06B_INT8
     if backend == "cohere":
-        return ModelId.COHERE_TRANSCRIBE_INT8
+        return cohere_model_id(_selection_from_config(config).cohere_model)
     return model_id_for_parakeet(_selection_from_config(config).parakeet_model)
 
 
@@ -202,17 +231,54 @@ def make_stt_manager(
         )
 
     if backend == "cohere":
-        cohere_id = ModelId.COHERE_TRANSCRIBE_INT8
+        cohere_id = cohere_model_id(selection.cohere_model)
+        if sys.platform == "darwin" and _macos_native_model(cohere_id):
+            # Transcribe 2 runs on FluidAudio CoreML on Mac, never the ONNX
+            # export (Transcribe 1 keeps the shared sherpa worker).
+            from .macos_stt_manager import MacosCohere2Manager, macos_native_model_present
+
+            if not macos_native_model_present(cohere_id):
+                raise ModelNotPreparedError(
+                    f"Cohere model {cohere_id.value!r} is not downloaded (FluidAudio CoreML)"
+                )
+            logger.info(
+                "stt backend selected backend=cohere model=%s adapter=fluidaudio source=%s language=%s",
+                cohere_id.value, source, config.language,
+            )
+            return MacosCohere2Manager(
+                model_name=cohere_id.value,
+                transcript_mode=getattr(config, "cohere_transcript_mode", "clean"),
+                language=config.language,
+                logger=logger,
+                timeout=config.model_timeout,
+            )
         if not is_present(cohere_id):
             raise ModelNotPreparedError(
                 f"Cohere model {cohere_id.value!r} is not downloaded "
                 f"(missing or truncated files in {model_dir(cohere_id)})"
             )
         logger.info(
-            "stt backend selected backend=cohere source=%s language=%s",
+            "stt backend selected backend=cohere model=%s source=%s language=%s",
+            cohere_id.value,
             source,
             config.language,
         )
+        if cohere_id is not ModelId.COHERE_TRANSCRIBE_INT8:
+            from .cohere2_manager import Cohere2Manager
+
+            return Cohere2Manager(
+                model_name=cohere_id.value,
+                transcript_mode=getattr(config, "cohere_transcript_mode", "clean"),
+                language=config.language,
+                quantization=config.parakeet_quantization,
+                threads=config.threads,
+                logger=logger,
+                model_dir=model_dir(cohere_id),
+                timeout=config.model_timeout,
+                hotwords=list(config.word_boosts),
+                hotwords_score=config.hotword_score,
+                beam_width=config.beam_width,
+            )
         return CohereManager(
             model_name=COHERE_MODEL_NAME,
             language=config.language,
@@ -290,9 +356,14 @@ def qwen_model_present() -> bool:
     return is_present(ModelId.QWEN3_ASR_06B_INT8)
 
 
-def cohere_model_present() -> bool:
-    """Return whether the complete Cohere Transcribe artifact is on disk."""
-    return is_present(ModelId.COHERE_TRANSCRIBE_INT8)
+def cohere_model_present(config: "WhisperstreamConfig | None" = None) -> bool:
+    """Return whether the configured Cohere artifact is on disk.
+
+    Without a config this reports Transcribe 1, the historical meaning.
+    """
+    if config is None:
+        return is_present(ModelId.COHERE_TRANSCRIBE_INT8)
+    return stt_model_on_disk(cohere_model_id(_selection_from_config(config).cohere_model))
 
 
 def stt_model_status(
@@ -321,7 +392,7 @@ def stt_model_status(
             "active": active == "qwen",
         },
         "cohere": {
-            "downloaded": cohere_model_present(),
+            "downloaded": cohere_model_present(config),
             "active": active == "cohere",
         },
     }

@@ -151,14 +151,16 @@ def test_integrity_failure_is_terminal_and_atomic(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_registry_has_four_stt_specs() -> None:
-    """The registry carries exactly 4 STT models, kind-filtered from the GGUFs."""
+def test_registry_has_six_stt_specs() -> None:
+    """The registry carries exactly 6 STT models, kind-filtered from the GGUFs."""
     stt_ids = {mid for mid, spec in DOWNLOAD_REGISTRY.items() if spec.kind == "stt"}
     assert stt_ids == {
         ModelId.PARAKEET_V3_INT8,
         ModelId.PARAKEET_V2_INT8,
         ModelId.QWEN3_ASR_06B_INT8,
         ModelId.COHERE_TRANSCRIBE_INT8,
+        ModelId.COHERE_TRANSCRIBE_2_NANO_INT8,
+        ModelId.COHERE_TRANSCRIBE_2_INT8,
     }
     for mid, spec in DOWNLOAD_REGISTRY.items():
         assert isinstance(spec, ModelSpec)
@@ -466,6 +468,8 @@ def test_delete_unused_stt_models_protects_configured_and_loaded_exact_ids(
         assert removed == [
             ModelId.QWEN3_ASR_06B_INT8,
             ModelId.COHERE_TRANSCRIBE_INT8,
+            ModelId.COHERE_TRANSCRIBE_2_NANO_INT8,
+            ModelId.COHERE_TRANSCRIBE_2_INT8,
         ]
         assert model_dir(ModelId.PARAKEET_V2_INT8).exists()
         assert model_dir(ModelId.PARAKEET_V3_INT8).exists()
@@ -522,6 +526,8 @@ def test_stt_artifact_inventory_reports_every_exact_artifact_and_real_bytes(
         ModelId.PARAKEET_V2_INT8.value,
         ModelId.QWEN3_ASR_06B_INT8.value,
         ModelId.COHERE_TRANSCRIBE_INT8.value,
+        ModelId.COHERE_TRANSCRIBE_2_NANO_INT8.value,
+        ModelId.COHERE_TRANSCRIBE_2_INT8.value,
     }
     assert artifacts[ModelId.PARAKEET_V3_INT8.value] == {
         "id": ModelId.PARAKEET_V3_INT8.value,

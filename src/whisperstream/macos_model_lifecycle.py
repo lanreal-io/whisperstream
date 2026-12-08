@@ -1,4 +1,4 @@
-"""Darwin owner for the verified FluidAudio Parakeet model lifecycle.
+"""Darwin owner for the verified FluidAudio CoreML speech model lifecycle.
 
 The shared contract sees logical assets, generations, progress, and opaque
 tokens only. This module alone owns the FluidAudio cache layout, pinned public
@@ -14,7 +14,7 @@ import os
 import secrets
 import shutil
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import quote
@@ -117,6 +117,91 @@ FLUIDAUDIO_MODEL_INVENTORY = (
 )
 
 
+# Cohere Transcribe 2 Nano (q8: INT8 encoder + FP16 decoder) and Transcribe 2
+# (f16; its weights do not survive INT8) as FluidInference's CoreML exports of
+# the official CohereLabs Apache-2.0 weights, pinned for FluidAudio 0.18.6.
+# Only the compiled models FluidAudio loads are fetched; the repo's .mlpackage
+# sources are not. Each sha256 was verified against the Hugging Face LFS oid.
+COHERE2_NANO_COREML_ASSET_ID = "fluidaudio-cohere-transcribe-2.0-nano-coreml-q8"
+COHERE2_NANO_COREML_REPOSITORY = "FluidInference/cohere-transcribe-2.0-nano-coreml"
+COHERE2_NANO_COREML_REVISION = "e662d2c9cf781c4a6303f023d99999e8acfcbe87"
+COHERE2_NANO_COREML_INVENTORY = (
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin", 243, "59e1059c7766ca10b1bb9117628781d57bbce5109e99dd43a8bef008ddcc62ad"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin", 1127, "4aee9019bf9be03b38543480feb7a76e01a415762bd96474f8f2f591705dd277"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/metadata.json", 8727, "2b0cea92a591f7870656c67c443da500fd7fcaae1cdb9988f09d077533e8cf45"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/model.mil", 198499, "664cb97f69c9385d15f3fec2d14dea3fb67bd0d69fed42cbcc83d88182a34d4f"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin", 167981120, "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/analytics/coremldata.bin", 243, "c150fc09c261bf8463ba41155267c03c19dbf2be7312077f32c618e26aee574d"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/coremldata.bin", 540, "576fc238202d7677759121887a2fc97c904a330cafc08d40dbf77b4d83608769"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/metadata.json", 2869, "f8514a5765b65fcb6851df62365d1d93b1f2399b587834039532d6e4bf3ee5de"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/model.mil", 1301280, "2b6bcd7b39131ff3b87268781fdcaa14a8c13cef2fd6cb8b48500e23be20c5b8"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/weights/weight.bin", 359977728, "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"),
+    MacosModelArtifact("vocab.json", 322131, "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"),
+)
+COHERE2_COREML_ASSET_ID = "fluidaudio-cohere-transcribe-2.0-coreml-f16"
+COHERE2_COREML_REPOSITORY = "FluidInference/cohere-transcribe-2.0-coreml"
+COHERE2_COREML_REVISION = "3e9a4f2e3a86282173b26554533434beae79d29e"
+COHERE2_COREML_INVENTORY = (
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin", 243, "ceee88110bdce7450ccb21e0f7286af986c5acb8f6e7721488776845c14e947f"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin", 1623, "d9a0aa9779e24b34c2ea1b26b6dd64aad71794c0f5ae46ddc7e7f212e601555d"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/metadata.json", 13820, "b6129b912736a3bdfe623f6250a867bdf6f195b462bbcbdd73dcc5ca61738fc5"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/model.mil", 384935, "55ba0e3730db1446d0fe64ec5bebc6e747acb13643ef199c10b97399cd9b588e"),
+    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin", 302232128, "d71006f19f7e9cd97f866df295583a691e7613a2de032f30d108628291e433b0"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/analytics/coremldata.bin", 243, "36d7fd4ffdf65c7ce919526544c90c3f3676b511b2bc64fd28105de67568f1d2"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/coremldata.bin", 540, "fa871747683994d31cb6458a4a0a3628a33cf24ce6d8dedc61475d2d63d2f1e3"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/metadata.json", 2813, "f51096fb5eac61672ab66a69614ec5eef7f1b31ce706b42f40f61d44e1df08c9"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/model.mil", 2321010, "2d40435845772c5c5295200276528a98d0e86517376208648fd9e43792c91953"),
+    MacosModelArtifact("cohere_encoder.mlmodelc/weights/weight.bin", 3949896320, "60d281eac35b82692881902d0bdb6cb2eeadd0ccd9d56268f69a350f764fac25"),
+    MacosModelArtifact("vocab.json", 322131, "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"),
+)
+
+
+@dataclass(frozen=True)
+class MacosNativeSttAsset:
+    """One pinned FluidAudio CoreML model and where the Mac worker loads it."""
+
+    asset_id: str
+    model_id: str  # The shared logical ModelId value the picker and config use.
+    repository: str
+    revision: str
+    source_prefix: str  # Repository subfolder holding the files, e.g. "q8/".
+    folder: str  # Folder under FluidAudio/Models; the native worker's contract.
+    inventory: tuple[MacosModelArtifact, ...]
+
+    def url(self, item: MacosModelArtifact) -> str:
+        encoded = quote(self.source_prefix + item.path, safe="/")
+        return f"https://huggingface.co/{self.repository}/resolve/{self.revision}/{encoded}"
+
+    @property
+    def size_bytes(self) -> int:
+        return sum(item.size for item in self.inventory)
+
+
+PARAKEET_V3_NATIVE_ASSET = MacosNativeSttAsset(
+    MACOS_FLUIDAUDIO_ASSET_ID, "nemo-parakeet-tdt-0.6b-v3", FLUIDAUDIO_MODEL_REPOSITORY,
+    FLUIDAUDIO_MODEL_REVISION, "", _FLUIDAUDIO_MODEL_FOLDER, FLUIDAUDIO_MODEL_INVENTORY,
+)
+COHERE2_NANO_NATIVE_ASSET = MacosNativeSttAsset(
+    COHERE2_NANO_COREML_ASSET_ID, "cohere-transcribe-2-nano-int8", COHERE2_NANO_COREML_REPOSITORY,
+    COHERE2_NANO_COREML_REVISION, "q8/", "cohere-transcribe-2.0-nano-coreml", COHERE2_NANO_COREML_INVENTORY,
+)
+COHERE2_NATIVE_ASSET = MacosNativeSttAsset(
+    COHERE2_COREML_ASSET_ID, "cohere-transcribe-2-int8", COHERE2_COREML_REPOSITORY,
+    COHERE2_COREML_REVISION, "f16/", "cohere-transcribe-2.0-coreml", COHERE2_COREML_INVENTORY,
+)
+MACOS_NATIVE_STT_ASSETS = (PARAKEET_V3_NATIVE_ASSET, COHERE2_NANO_NATIVE_ASSET, COHERE2_NATIVE_ASSET)
+
+
+def native_stt_asset_for_model(model_id: object) -> MacosNativeSttAsset | None:
+    """The FluidAudio asset that serves a logical STT ModelId on Mac, if any.
+
+    Other Mac STT models (Parakeet v2, Qwen, Transcribe 1) use the shared
+    registry ONNX files and the sherpa workers, as on Windows.
+    """
+    value = getattr(model_id, "value", model_id)
+    return next((asset for asset in MACOS_NATIVE_STT_ASSETS if asset.model_id == value), None)
+
+
 _FLUIDAUDIO_CDN_HOSTS = frozenset({
     "us.aws.cdn.hf.co",
     "cas-bridge.xethub.hf.co",
@@ -143,16 +228,17 @@ def _validate_fluidaudio_request(request: httpx.Request) -> None:
     if url.host == "huggingface.co":
         # HF may redirect small files to its resolve-cache endpoint. Both
         # forms still name the exact reviewed repository, revision and file.
-        prefixes = (
-            f"/{FLUIDAUDIO_MODEL_REPOSITORY}/resolve/{FLUIDAUDIO_MODEL_REVISION}/",
-            f"/api/resolve-cache/models/{FLUIDAUDIO_MODEL_REPOSITORY}/{FLUIDAUDIO_MODEL_REVISION}/",
-        )
-        if any(
-            url.path == prefix + item.path
-            for prefix in prefixes
-            for item in FLUIDAUDIO_MODEL_INVENTORY
-        ):
-            return
+        for asset in MACOS_NATIVE_STT_ASSETS:
+            prefixes = (
+                f"/{asset.repository}/resolve/{asset.revision}/{asset.source_prefix}",
+                f"/api/resolve-cache/models/{asset.repository}/{asset.revision}/{asset.source_prefix}",
+            )
+            if any(
+                url.path == prefix + item.path
+                for prefix in prefixes
+                for item in asset.inventory
+            ):
+                return
     raise RuntimeError("FluidAudio model source request is not allowed")
 
 
@@ -166,15 +252,12 @@ def _new_fluidaudio_http_client() -> httpx.Client:
     )
 
 
-def fluid_model_root(home: Path) -> Path:
-    return (
-        Path(home)
-        / "Library"
-        / "Application Support"
-        / "FluidAudio"
-        / "Models"
-        / _FLUIDAUDIO_MODEL_FOLDER
-    )
+def fluid_models_dir(home: Path) -> Path:
+    return Path(home) / "Library" / "Application Support" / "FluidAudio" / "Models"
+
+
+def fluid_model_root(home: Path, folder: str = _FLUIDAUDIO_MODEL_FOLDER) -> Path:
+    return fluid_models_dir(home) / folder
 
 
 def _default_home() -> Path:
@@ -223,6 +306,9 @@ class MacosModelStorage:
     def active_model_root(self) -> Path:
         return fluid_model_root(self._active_home)
 
+    def model_root(self, asset: MacosNativeSttAsset) -> Path:
+        return fluid_model_root(self._active_home, asset.folder)
+
     def worker_environment(self) -> dict[str, str]:
         home = str(self._active_home)
         return {"HOME": home, "CFFIXED_USER_HOME": home}
@@ -242,7 +328,7 @@ class MacosModelStorage:
             return
         if current in destination.parents or destination in current.parents:
             raise ValueError("model storage destinations cannot be nested")
-        if fluid_model_root(destination).exists():
+        if any(fluid_model_root(destination, asset.folder).exists() for asset in MACOS_NATIVE_STT_ASSETS):
             raise ValueError("model storage destination is occupied")
 
     def resolve_destination(self, token: str) -> Path | None:
@@ -313,8 +399,16 @@ def create_macos_model_storage() -> MacosModelStorage:
 
 
 class MacosModelLifecycleAdapter:
-    """Verified acquisition and transactional storage for the Mac STT asset."""
+    """Verified acquisition and transactional storage for the Mac STT assets.
 
+    Each FluidAudio CoreML model is one asset in its own folder of a single
+    backend-private FluidAudio home. Acquire, verify and delete act on one
+    asset; relocation moves every verified asset together, since the worker
+    reads them all from that one home.
+    """
+
+    # The Parakeet asset id doubles as the "Darwin native lifecycle" marker
+    # that the server composition checks; see stt_asset_for_model for others.
     stt_asset_id = MACOS_FLUIDAUDIO_ASSET_ID
 
     def __init__(
@@ -323,9 +417,13 @@ class MacosModelLifecycleAdapter:
         storage: MacosModelStorage | None = None,
         inventory: Iterable[MacosModelArtifact] = FLUIDAUDIO_MODEL_INVENTORY,
         client_factory: Callable[[], httpx.Client] = _new_fluidaudio_http_client,
+        assets: Iterable[MacosNativeSttAsset] | None = None,
     ) -> None:
         self.storage = storage or create_macos_model_storage()
-        self._inventory = tuple(inventory)
+        if assets is None:
+            parakeet = replace(PARAKEET_V3_NATIVE_ASSET, inventory=tuple(inventory))
+            assets = (parakeet, *MACOS_NATIVE_STT_ASSETS[1:])
+        self._assets = {asset.asset_id: asset for asset in assets}
         self._client_factory = client_factory
         self._lock = threading.Lock()
         self._active_generation: int | None = None
@@ -340,19 +438,35 @@ class MacosModelLifecycleAdapter:
     def register_destination(self, destination_home: Path | str) -> str:
         return self.storage.register_destination(Path(destination_home))
 
-    @staticmethod
-    def _supported(asset: ModelAssetRef) -> bool:
-        return (
-            asset.family is ModelFamily.STT
-            and asset.asset_id == MACOS_FLUIDAUDIO_ASSET_ID
-        )
+    def stt_asset_for_model(self, model_id: object) -> str | None:
+        """Asset id that owns a logical STT ModelId on Mac, else None."""
+        asset = native_stt_asset_for_model(model_id)
+        return asset.asset_id if asset is not None and asset.asset_id in self._assets else None
 
-    def _verified(self, root: Path) -> tuple[ModelState, bool]:
+    def asset_size_bytes(self, asset_id: str) -> int:
+        asset = self._assets.get(asset_id)
+        return asset.size_bytes if asset is not None else 0
+
+    def _spec(self, asset: ModelAssetRef) -> MacosNativeSttAsset | None:
+        if asset.family is not ModelFamily.STT:
+            return None
+        return self._assets.get(asset.asset_id)
+
+    def _supported(self, asset: ModelAssetRef) -> bool:
+        return self._spec(asset) is not None
+
+    def _root(self, spec: MacosNativeSttAsset, home: Path | None = None) -> Path:
+        return fluid_model_root(self.storage.active_home if home is None else home, spec.folder)
+
+    @staticmethod
+    def _verified(
+        root: Path, inventory: Iterable[MacosModelArtifact]
+    ) -> tuple[ModelState, bool]:
         if not root.exists():
             return ModelState.ABSENT, False
         saw_entry = False
         try:
-            for item in self._inventory:
+            for item in inventory:
                 path = root / item.path
                 if not path.is_file():
                     return ModelState.PARTIAL, False
@@ -369,8 +483,12 @@ class MacosModelLifecycleAdapter:
             return ModelState.CORRUPT, False
         return (ModelState.READY, True) if saw_entry else (ModelState.PARTIAL, False)
 
+    def _state(self, spec: MacosNativeSttAsset) -> ModelState:
+        return self._verified(self._root(spec), spec.inventory)[0]
+
     def snapshot(self, asset: ModelAssetRef) -> ModelSnapshot:
-        if not self._supported(asset):
+        spec = self._spec(asset)
+        if spec is None:
             return ModelSnapshot(asset=asset, state=ModelState.UNAVAILABLE)
         with self._lock:
             active = self._active_generation
@@ -381,7 +499,7 @@ class MacosModelLifecycleAdapter:
                 state=ModelState.BUSY,
                 operation_generation=active,
             )
-        state, verified = self._verified(self.storage.active_model_root)
+        state, verified = self._verified(self._root(spec), spec.inventory)
         return ModelSnapshot(
             asset=asset,
             state=state,
@@ -420,7 +538,8 @@ class MacosModelLifecycleAdapter:
         on_progress: ProgressCallback | None = None,
         activation_callback: Callable[[], None] | None = None,
     ) -> ModelOperationResult:
-        if not self._supported(request.asset):
+        spec = self._spec(request.asset)
+        if spec is None:
             return self._result(request, ModelState.UNAVAILABLE, ModelFailure.UNSUPPORTED)
         if request.operation is ModelOperation.VERIFY:
             snapshot = self.snapshot(request.asset)
@@ -448,40 +567,39 @@ class MacosModelLifecycleAdapter:
             self._active_request = request
             self._cancel_event = event
 
-        total = sum(item.size for item in self._inventory)
-
-        def report(completed: int) -> None:
-            if on_progress is not None:
-                on_progress(
-                    ModelProgress(
-                        request.generation,
-                        request.asset,
-                        min(completed, total),
-                        total,
+        def reporter(total: int) -> Callable[[int], None]:
+            def report(completed: int) -> None:
+                if on_progress is not None:
+                    on_progress(
+                        ModelProgress(
+                            request.generation,
+                            request.asset,
+                            min(completed, total),
+                            total,
+                        )
                     )
-                )
+            return report
 
         try:
             if request.operation is ModelOperation.ACQUIRE:
-                state, changed = self._acquire(request.generation, event, report)
+                state, changed = self._acquire(
+                    spec, request.generation, event, reporter(spec.size_bytes)
+                )
             elif request.operation is ModelOperation.RELOCATE:
                 assert request.destination_token is not None
                 state, changed = self._relocate(
+                    spec,
                     request.generation,
                     request.destination_token,
                     event,
-                    report,
+                    reporter,
                     activation_callback,
                 )
             else:
-                state, changed = self._delete()
+                state, changed = self._delete(spec)
             return self._result(request, state, changed=changed)
         except DownloadCancelled:
-            return self._result(
-                request,
-                self._verified(self.storage.active_model_root)[0],
-                ModelFailure.CANCELLED,
-            )
+            return self._result(request, self._state(spec), ModelFailure.CANCELLED)
         except _CleanupFailure:
             failure = ModelFailure.CLEANUP
         except _ClientFactoryFailure:
@@ -512,20 +630,17 @@ class MacosModelLifecycleAdapter:
                 self._active_generation = None
                 self._active_request = None
                 self._cancel_event = None
-        return self._result(
-            request,
-            self._verified(self.storage.active_model_root)[0],
-            failure,
-        )
+        return self._result(request, self._state(spec), failure)
 
     def _acquire(
         self,
+        spec: MacosNativeSttAsset,
         generation: int,
         cancel_event: threading.Event,
         report: Callable[[int], None],
     ) -> tuple[ModelState, bool]:
-        root = self.storage.active_model_root
-        if self._verified(root) == (ModelState.READY, True):
+        root = self._root(spec)
+        if self._verified(root, spec.inventory) == (ModelState.READY, True):
             return ModelState.READY, False
         staging = root.parent / f".{root.name}.staging-{generation}"
         backup = root.parent / f".{root.name}.replaced-{generation}"
@@ -539,16 +654,11 @@ class MacosModelLifecycleAdapter:
                 client = self._client_factory()
             except Exception as exc:  # noqa: BLE001 - content-free typed boundary
                 raise _ClientFactoryFailure("model source client unavailable") from exc
-            for item in self._inventory:
+            for item in spec.inventory:
                 if cancel_event.is_set():
                     raise DownloadCancelled("macOS model acquisition cancelled")
                 destination = staging / item.path
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                encoded = quote(item.path, safe="/")
-                url = (
-                    f"https://huggingface.co/{FLUIDAUDIO_MODEL_REPOSITORY}/resolve/"
-                    f"{FLUIDAUDIO_MODEL_REVISION}/{encoded}"
-                )
 
                 def on_chunk(size: int) -> None:
                     nonlocal completed
@@ -557,7 +667,7 @@ class MacosModelLifecycleAdapter:
 
                 download_file_with_sha256(
                     client,
-                    url,
+                    spec.url(item),
                     destination,
                     item.sha256,
                     on_chunk,
@@ -565,7 +675,7 @@ class MacosModelLifecycleAdapter:
                 )
                 if destination.stat().st_size != item.size:
                     raise RuntimeError("model artifact size mismatch")
-            if self._verified(staging) != (ModelState.READY, True):
+            if self._verified(staging, spec.inventory) != (ModelState.READY, True):
                 raise RuntimeError("model staging inventory failed")
             if root.exists():
                 os.replace(root, backup)
@@ -576,7 +686,7 @@ class MacosModelLifecycleAdapter:
                     os.replace(backup, root)
                 raise
             _remove_tree(backup)
-            report(sum(item.size for item in self._inventory))
+            report(spec.size_bytes)
             return ModelState.READY, True
         finally:
             close_failure: Exception | None = None
@@ -609,25 +719,29 @@ class MacosModelLifecycleAdapter:
 
     def _relocate(
         self,
+        spec: MacosNativeSttAsset,
         generation: int,
         token: str,
         cancel_event: threading.Event,
-        report: Callable[[int], None],
+        reporter: Callable[[int], Callable[[int], None]],
         activation_callback: Callable[[], None] | None,
     ) -> tuple[ModelState, bool]:
         destination_home = self.storage.resolve_destination(token)
         if destination_home is None:
             raise ValueError("unknown destination token")
-        source = self.storage.active_model_root
         source_home = self.storage.active_home
         source_token = self.storage.active_token
-        if destination_home == self.storage.active_home:
-            return self._verified(source)[0], False
-        if self._verified(source) != (ModelState.READY, True):
+        if destination_home == source_home:
+            return self._state(spec), False
+        if self._verified(self._root(spec), spec.inventory) != (ModelState.READY, True):
             raise RuntimeError("source model is not verified")
-        final = fluid_model_root(destination_home)
-        staging = final.parent / f".{final.name}.staging-{generation}"
-        _remove_tree(staging)
+        # Every verified asset moves with the home; unverified leftovers stay.
+        moving = [
+            asset for asset in self._assets.values()
+            if self._verified(self._root(asset), asset.inventory) == (ModelState.READY, True)
+        ]
+        total = sum(asset.size_bytes for asset in moving)
+        report = reporter(total)
         completed = 0
 
         def on_bytes(size: int) -> None:
@@ -635,39 +749,51 @@ class MacosModelLifecycleAdapter:
             completed += size
             report(completed)
 
+        stagings = {
+            asset.asset_id: self._root(asset, destination_home).parent
+            / f".{asset.folder}.staging-{generation}"
+            for asset in moving
+        }
+        reserved: list[Path] = []
         try:
-            copy_tree_with_progress(
-                source,
-                staging,
-                on_bytes=on_bytes,
-                cancel_event=cancel_event,
-                cancel_message="macOS model relocation cancelled",
-            )
-            if self._verified(staging) != (ModelState.READY, True):
-                raise RuntimeError("relocation staging inventory failed")
-            final.parent.mkdir(parents=True, exist_ok=True)
-            # Atomically reserve the exact target. Never replace an occupied
+            for asset in moving:
+                staging = stagings[asset.asset_id]
+                _remove_tree(staging)
+                copy_tree_with_progress(
+                    self._root(asset),
+                    staging,
+                    on_bytes=on_bytes,
+                    cancel_event=cancel_event,
+                    cancel_message="macOS model relocation cancelled",
+                )
+                if self._verified(staging, asset.inventory) != (ModelState.READY, True):
+                    raise RuntimeError("relocation staging inventory failed")
+            fluid_models_dir(destination_home).mkdir(parents=True, exist_ok=True)
+            # Atomically reserve each exact target. Never replace an occupied
             # tree, including one created after picker validation.
-            reserved_target = False
             try:
-                final.mkdir(exist_ok=False)
-                reserved_target = True
-                for child in staging.iterdir():
-                    os.replace(child, final / child.name)
-                staging.rmdir()
+                for asset in moving:
+                    final = self._root(asset, destination_home)
+                    final.mkdir(exist_ok=False)
+                    reserved.append(final)
+                    staging = stagings[asset.asset_id]
+                    for child in staging.iterdir():
+                        os.replace(child, final / child.name)
+                    staging.rmdir()
                 self.storage.commit(token)
             except BaseException:
-                # Remove only the exact tree this generation successfully
-                # reserved. A FileExistsError means another owner won the race,
-                # so its tree must remain byte-for-byte untouched.
-                if reserved_target:
+                # Remove only the exact trees this generation reserved. A
+                # FileExistsError means another owner won the race, so its
+                # tree must remain byte-for-byte untouched.
+                for final in reserved:
                     _remove_tree(final)
                 raise
             if activation_callback is not None:
                 try:
                     activation_callback()
                 except Exception as exc:  # noqa: BLE001 - mapped without detail
-                    _remove_tree(final)
+                    for final in reserved:
+                        _remove_tree(final)
                     self.storage.restore(source_token, source_home)
                     try:
                         activation_callback()
@@ -676,14 +802,16 @@ class MacosModelLifecycleAdapter:
                             "model activation and source restore failed"
                         ) from restore_exc
                     raise _ActivationFailure("model activation failed") from exc
-            _remove_tree(source)
-            report(sum(item.size for item in self._inventory))
+            for asset in moving:
+                _remove_tree(self._root(asset, source_home))
+            report(total)
             return ModelState.READY, True
         finally:
-            _remove_tree(staging)
+            for staging in stagings.values():
+                _remove_tree(staging)
 
-    def _delete(self) -> tuple[ModelState, bool]:
-        root = self.storage.active_model_root
+    def _delete(self, spec: MacosNativeSttAsset) -> tuple[ModelState, bool]:
+        root = self._root(spec)
         changed = root.exists()
         if changed:
             shutil.rmtree(root, ignore_errors=False)
@@ -731,13 +859,19 @@ class MacosModelLifecycleAdapter:
 
 
 __all__ = [
+    "COHERE2_COREML_INVENTORY",
+    "COHERE2_NANO_COREML_INVENTORY",
     "FLUIDAUDIO_MODEL_INVENTORY",
     "FLUIDAUDIO_MODEL_REPOSITORY",
     "FLUIDAUDIO_MODEL_REVISION",
     "MACOS_FLUIDAUDIO_ASSET_ID",
+    "MACOS_NATIVE_STT_ASSETS",
     "MacosModelArtifact",
     "MacosModelLifecycleAdapter",
     "MacosModelStorage",
+    "MacosNativeSttAsset",
     "create_macos_model_storage",
     "fluid_model_root",
+    "fluid_models_dir",
+    "native_stt_asset_for_model",
 ]

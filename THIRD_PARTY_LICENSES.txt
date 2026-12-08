@@ -9834,11 +9834,11 @@ compiled into the Mac app's native speech and speaker-label helper.
 
 ------------------------------------------------------------
 Library : FluidAudio
-Version : 0.18.3
+Version : 0.18.6
 Holder  : FluidInference
 License : Apache-2.0
 URL     : https://github.com/FluidInference/FluidAudio
-Revision: c8b41f98eae668794dd0083bbe028fe7e6585051
+Revision: c95fd7a2b744a70d6c58631093d5b6f8eabc81cd
 Package traits: Diarizer only (TTS and NemoTextProcessing not linked)
 Includes code derived from: VBx (Copyright 2021-2024 BUT Speech@FIT, Apache-2.0); NVIDIA NeMo (Copyright NVIDIA Corporation, Apache-2.0); LocalVQE (localai-org, Apache-2.0)
 ------------------------------------------------------------
@@ -10050,7 +10050,7 @@ Library : fastcluster (via FluidAudio FastClusterWrapper)
 Holder  : Daniel Müllner; Google Inc.
 License : BSD-2-Clause
 URL     : https://github.com/fastcluster/fastcluster
-Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.3
+Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.6
 ------------------------------------------------------------
 Copyright:
   * Until package version 1.1.23: © 2011 Daniel Müllner <https://danifold.net>
@@ -27302,6 +27302,8 @@ This section covers:
     Diarization model (downloaded for meeting speaker labels)
   - Qwen3-ASR-0.6B INT8 ONNX model (downloaded for speech recognition)
   - Cohere Transcribe INT8 ONNX model (downloaded for speech recognition)
+  - Cohere Transcribe 2 and 2 Nano INT8 ONNX models, and their Core ML
+    conversions on Mac (downloaded for speech recognition)
   - Gemma 4 E2B Instruct GGUF model (downloaded on first use)
   - Stream-1 Mini by Whisperstream GGUF model (downloaded for local cleanup)
   - Supertonic 3 TTS voice model (downloaded only if the optional
@@ -28803,6 +28805,83 @@ converted bytes. Test WAV files are excluded.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+------------------------------------------------------------
+Component : Cohere Transcribe 2 (INT8 ONNX, user-downloaded)
+Upstream holder : Cohere Labs
+Upstream license: Apache-2.0
+Converter : Lanreal (scripts/export_cohere_transcribe_onnx.py)
+Upstream  : https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+Revision  : 48365bd792a8542f8a833ee468c261106a9dc80d
+Export method reference: https://huggingface.co/Masterx/cohere-transcribe-2.0-ONNX
+------------------------------------------------------------
+
+Lanreal converted the official Cohere Transcribe 2 weights to ONNX for
+on-demand download to Whisperstream's model directory; the model
+is not bundled in the installer. Modification notice: ONNX
+conversion (opset 17), the mel preprocessor as an ONNX graph,
+cross-attention keys and values computed in the encoder, a stacked
+self-attention cache, and dynamic INT8 quantization of MatMul weights
+(per-channel scales). The conversion method follows an Apache-2.0
+exporter; no files from that repository are included. The download
+carries the Apache License 2.0 text and a NOTICE listing these
+changes.
+
+------------------------------------------------------------
+Component : Cohere Transcribe 2 Nano (INT8 ONNX, user-downloaded)
+Upstream holder : Cohere Labs
+Upstream license: Apache-2.0
+Converter : Lanreal (scripts/export_cohere_transcribe_onnx.py)
+Upstream  : https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+Revision  : 5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
+Export method reference: https://huggingface.co/Masterx/cohere-transcribe-2.0-ONNX
+------------------------------------------------------------
+
+Lanreal converted the official Cohere Transcribe 2 Nano weights to ONNX for
+on-demand download to Whisperstream's model directory; the model
+is not bundled in the installer. Modification notice: ONNX
+conversion (opset 17), the mel preprocessor as an ONNX graph,
+cross-attention keys and values computed in the encoder, a stacked
+self-attention cache, and dynamic INT8 quantization of MatMul weights
+(per-tensor scales). The conversion method follows an Apache-2.0
+exporter; no files from that repository are included. The download
+carries the Apache License 2.0 text and a NOTICE listing these
+changes.
+
+------------------------------------------------------------
+Component : Cohere Transcribe 2 (Core ML conversion, downloaded on demand, Mac)
+Publisher : Cohere Labs (model); Fluid Inference (Core ML conversion)
+License   : Apache-2.0
+Source    : https://huggingface.co/FluidInference/cohere-transcribe-2.0-coreml
+Revision  : 3e9a4f2e3a86282173b26554533434beae79d29e
+Files     : f16/cohere_encoder.mlmodelc/, f16/cohere_decoder_cache_external_v3.mlmodelc/,
+            f16/vocab.json
+Origin    : converted from CohereLabs/cohere-transcribe-2.0
+------------------------------------------------------------
+
+Fluid Inference's FP16 Core ML conversion of Cohere Labs' model is
+downloaded to Whisperstream's model directory when a Mac user selects it,
+and is not bundled in the app. Modification notice: Core ML conversion
+by Fluid Inference; Whisperstream does not modify the files.
+
+------------------------------------------------------------
+Component : Cohere Transcribe 2 Nano (Core ML conversion, downloaded on demand, Mac)
+Publisher : Cohere Labs (model); Fluid Inference (Core ML conversion)
+License   : Apache-2.0
+Source    : https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml
+Revision  : e662d2c9cf781c4a6303f023d99999e8acfcbe87
+Files     : q8/cohere_encoder.mlmodelc/, q8/cohere_decoder_cache_external_v3.mlmodelc/,
+            q8/vocab.json
+Origin    : converted from CohereLabs/cohere-transcribe-2.0-nano
+------------------------------------------------------------
+
+Fluid Inference's INT8 Core ML conversion of Cohere Labs' model is
+downloaded to Whisperstream's model directory when a Mac user selects it,
+and is not bundled in the app. Modification notice: Core ML conversion
+by Fluid Inference; Whisperstream does not modify the files.
+
+Apache License 2.0: the full text appears with Cohere Transcribe
+03-2026 above.
 
 ------------------------------------------------------------
 Component : Gemma 4 E2B Instruct (GGUF, user-downloaded)

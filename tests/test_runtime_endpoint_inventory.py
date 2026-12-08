@@ -67,6 +67,10 @@ BROWSER_HANDOFF_MODULES = {
     "pages/Meetings.tsx",
     # Stream-1 update tour's fixed "See benchmark" page, hidden under Lockdown.
     "components/Stream1UpdateTourHost.tsx",
+    # Spotlight's fixed public announcement link (Cohere Transcribe 2). Opening
+    # it sends no user data, so it is allowed under Lockdown (owner decision
+    # 2026-12-07).
+    "App.tsx",
 }
 EXTERNAL_LINK_MODULES = {
     # target=_blank links handed to the WebView/browser integration.

@@ -1,0 +1,64 @@
+"""Native-free parent for Cohere Transcribe 2 and Transcribe 2 Nano.
+
+Inference runs in the supervised ``cohere2`` worker over the Lanreal ONNX
+export. The lifecycle and language-hint contract match Transcribe 1; the load
+body adds the exact artifact and the transcript mode.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .cohere_manager import CohereManager
+from .language_routing import COHERE2_ARTIFACTS
+
+TRANSCRIPT_MODES = ("clean", "verbatim")
+
+
+def validated_transcript_mode(mode: str | None) -> str:
+    normalized = (mode or "").strip().lower()
+    return normalized if normalized in TRANSCRIPT_MODES else "clean"
+
+
+class Cohere2Manager(CohereManager):
+    _log_tag = "cohere2"
+    engine_id = "cohere2"
+
+    def __init__(self, *, model_name: str, transcript_mode: str = "clean", **kwargs: Any) -> None:
+        if model_name not in COHERE2_ARTIFACTS:
+            raise ValueError("Unknown Cohere Transcribe 2 model")
+        # Set before super().__init__, which performs the initial load.
+        self._transcript_mode = validated_transcript_mode(transcript_mode)
+        super().__init__(model_name=model_name, **kwargs)
+
+    def _load_body(self) -> dict[str, Any]:
+        body = super()._load_body()
+        body["transcript_mode"] = self._transcript_mode
+        return body
+
+    def set_transcript_mode(self, mode: str | None) -> None:
+        """Apply a clean/verbatim change on the next load. Never raises."""
+        normalized = validated_transcript_mode(mode)
+        with self._lock:
+            if normalized == self._transcript_mode or self._shutdown:
+                return
+            self._transcript_mode = normalized
+            if self._loaded:
+                try:
+                    self._supervisor.stop_worker()
+                except Exception as exc:  # noqa: BLE001 - config updates never raise
+                    self._logger.warning(
+                        "cohere2 transcript mode reload failed reason=%s", type(exc).__name__
+                    )
+                finally:
+                    self._loaded = False
+        self._logger.info("cohere2 transcript mode updated mode=%s action=lazy_reload", normalized)
+
+    def _log_loading(self, *, reason: str) -> None:
+        self._logger.info(
+            "cohere2 model loading model=%s threads=%s mode=%s reason=%s",
+            self._model_name, self._threads, self._transcript_mode, reason,
+        )
+
+
+__all__ = ["Cohere2Manager", "TRANSCRIPT_MODES", "validated_transcript_mode"]

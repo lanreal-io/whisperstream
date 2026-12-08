@@ -43,7 +43,24 @@ export type ActiveSttArtifact =
   | "parakeet-v2"
   | "parakeet-v3"
   | "qwen3-asr"
+  // Cohere Transcribe 1 (sherpa). The id predates Transcribe 2 and stays.
+  | "cohere-transcribe"
+  | "cohere-transcribe-2-nano"
+  | "cohere-transcribe-2";
+
+/** One row in the Manual speech-model picker. Parakeet's two artifacts share
+ *  one row; each Cohere model is its own row. */
+export type SttModelChoice =
+  | "parakeet"
+  | "qwen"
+  | "cohere-transcribe-2-nano"
+  | "cohere-transcribe-2"
   | "cohere-transcribe";
+
+/** Automatic recommendation lineups. Mirrors `language_routing.py`: lineup 1
+ *  is frozen for upgraded users, lineup 2 (new installs) prefers Nano. */
+export const LINEUP_LEGACY = 1;
+export const LINEUP_COHERE2 = 2;
 
 /** One complete persisted STT routing state.
  *
@@ -58,6 +75,10 @@ export interface SttRoutingPatch {
   stt_backend: SttBackend;
   parakeet_model: string;
   qwen_force_language: boolean;
+  cohere_model: string;
+  /** Set only when an Automatic user opts into the newer lineup (lineup 2
+   *  recommends Cohere Transcribe 2 Nano). Absent everywhere else. */
+  stt_automatic_lineup?: number;
 }
 
 export interface LanguageTransitionInput {
@@ -66,6 +87,10 @@ export interface LanguageTransitionInput {
   selectionMode: string | null | undefined;
   activeBackend: string | null | undefined;
   parakeetModel: string | null | undefined;
+  /** Persisted `cohere_model`; missing means Transcribe 1. */
+  cohereModel?: string | null;
+  /** Persisted `stt_automatic_lineup`; missing means the legacy lineup. */
+  lineup?: number | null;
   /** Exact recognizer the backend reports as loaded. When supplied, including
    *  explicit `null`, this is authoritative over the configured routing
    *  fields. `undefined` preserves the pure-config behavior used by callers
@@ -182,8 +207,9 @@ const QWEN_LANGUAGES: ReadonlySet<string> = new Set([
   "da", "fi", "pl", "cs", "fil", "fa", "el", "hu", "mk", "ro",
 ]);
 
-// 14 Cohere Transcribe languages. Cohere requires the selected language on
-// each stream, so it is a Manual choice and never an Automatic recommendation.
+// 14 Cohere Transcribe languages, shared by Transcribe 1, 2 and Nano. Cohere
+// requires the selected language on each stream. Transcribe 1 is only ever a
+// Manual choice; lineup 2 recommends Nano for these languages in Automatic.
 const COHERE_LANGUAGES: ReadonlySet<string> = new Set([
   "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl",
   "pl", "pt", "vi", "zh",
@@ -193,6 +219,8 @@ const PARAKEET_V2_MODEL = "nemo-parakeet-tdt-0.6b-v2";
 const PARAKEET_V3_MODEL = "nemo-parakeet-tdt-0.6b-v3";
 const QWEN_ARTIFACT_ID = "qwen3-asr-0.6b-int8";
 const COHERE_ARTIFACT_ID = "cohere-transcribe-03-2026-int8";
+const COHERE2_NANO_ARTIFACT_ID = "cohere-transcribe-2-nano-int8";
+const COHERE2_ARTIFACT_ID = "cohere-transcribe-2-int8";
 
 // Exact artifact -> download-registry model id. Mirrors `SttArtifactId` in
 // `lib/api.ts` and `DOWNLOAD_REGISTRY` in `src/whisperstream/model_downloader.py`;
@@ -202,7 +230,31 @@ const ARTIFACT_REGISTRY_IDS: Record<ActiveSttArtifact, SttArtifactId> = {
   "parakeet-v3": PARAKEET_V3_MODEL,
   "qwen3-asr": QWEN_ARTIFACT_ID,
   "cohere-transcribe": COHERE_ARTIFACT_ID,
+  "cohere-transcribe-2-nano": COHERE2_NANO_ARTIFACT_ID,
+  "cohere-transcribe-2": COHERE2_ARTIFACT_ID,
 };
+
+const COHERE_ARTIFACTS: ReadonlySet<ActiveSttArtifact> = new Set([
+  "cohere-transcribe",
+  "cohere-transcribe-2-nano",
+  "cohere-transcribe-2",
+]);
+
+export function isCohereArtifact(artifact: ActiveSttArtifact | null | undefined): boolean {
+  return artifact != null && COHERE_ARTIFACTS.has(artifact);
+}
+
+/** Exact Cohere artifact for a persisted `cohere_model`. Missing or unknown
+ *  values mean Transcribe 1, matching `normalize_cohere_model`. */
+export function cohereArtifactForModel(model: string | null | undefined): ActiveSttArtifact {
+  if (model === COHERE2_NANO_ARTIFACT_ID) return "cohere-transcribe-2-nano";
+  if (model === COHERE2_ARTIFACT_ID) return "cohere-transcribe-2";
+  return "cohere-transcribe";
+}
+
+export function isCohereLanguage(code: string | null | undefined): boolean {
+  return COHERE_LANGUAGES.has((code ?? "").trim().toLowerCase());
+}
 
 // Which backend(s) can transcribe the given language. Returns Parakeet first
 // when both support it (Parakeet is the default for dual-support languages).
@@ -238,21 +290,34 @@ export function getDefaultBackendForLanguage(
 export function resolveActiveSttArtifact(
   activeBackend: string | null | undefined,
   parakeetModel: string | null | undefined,
+  cohereModel?: string | null,
 ): ActiveSttArtifact | null {
   if (activeBackend === "qwen") return "qwen3-asr";
-  if (activeBackend === "cohere") return "cohere-transcribe";
+  if (activeBackend === "cohere") return cohereArtifactForModel(cohereModel);
   if (activeBackend !== "parakeet") return null;
   if (parakeetModel === PARAKEET_V2_MODEL) return "parakeet-v2";
   if (parakeetModel === PARAKEET_V3_MODEL) return "parakeet-v3";
   return null;
 }
 
-export function getSttArtifactDisplayName(
-  artifact: ActiveSttArtifact,
-): "NVIDIA Parakeet" | "Qwen3 ASR" | "Cohere Transcribe" {
-  if (artifact === "qwen3-asr") return "Qwen3 ASR";
-  if (artifact === "cohere-transcribe") return "Cohere Transcribe";
-  return "NVIDIA Parakeet";
+/** Locked user-facing model names. Never a variant for Parakeet. */
+export const STT_CHOICE_LABELS: Record<SttModelChoice, string> = {
+  parakeet: "NVIDIA Parakeet",
+  qwen: "Qwen3 ASR",
+  "cohere-transcribe-2-nano": "Cohere Transcribe 2 Nano",
+  "cohere-transcribe-2": "Cohere Transcribe 2",
+  "cohere-transcribe": "Cohere Transcribe 1",
+};
+
+export function getSttArtifactDisplayName(artifact: ActiveSttArtifact): string {
+  return STT_CHOICE_LABELS[sttChoiceForArtifact(artifact)];
+}
+
+/** The picker row an exact artifact belongs to. */
+export function sttChoiceForArtifact(artifact: ActiveSttArtifact): SttModelChoice {
+  if (artifact === "parakeet-v2" || artifact === "parakeet-v3") return "parakeet";
+  if (artifact === "qwen3-asr") return "qwen";
+  return artifact;
 }
 
 export function isLanguageSupportedByArtifact(
@@ -291,7 +356,7 @@ export function sttArtifactFromRegistryId(
 
 export function sttArtifactBackend(artifact: ActiveSttArtifact): SttBackend {
   if (artifact === "qwen3-asr") return "qwen";
-  if (artifact === "cohere-transcribe") return "cohere";
+  if (isCohereArtifact(artifact)) return "cohere";
   return "parakeet";
 }
 
@@ -302,8 +367,12 @@ export function sttArtifactBackend(artifact: ActiveSttArtifact): SttBackend {
 // the historical Parakeet-multilingual fallback.
 export function recommendedSttArtifact(
   code: string | null | undefined,
+  lineup: number | null | undefined = LINEUP_LEGACY,
 ): ActiveSttArtifact {
   const lower = code?.trim().toLowerCase() ?? "";
+  if ((lineup ?? LINEUP_LEGACY) >= LINEUP_COHERE2 && COHERE_LANGUAGES.has(lower)) {
+    return "cohere-transcribe-2-nano";
+  }
   if (PARAKEET_LANGUAGES.has(lower)) {
     return lower === "en" ? "parakeet-v2" : "parakeet-v3";
   }
@@ -324,12 +393,12 @@ export function recommendedSttArtifact(
  *  Qwen-only language. This answers "what does picking THIS backend mean",
  *  which is only ever asked while the backend serves the language.
  */
-export function sttArtifactForBackendChoice(
-  backend: SttBackend,
+export function sttArtifactForChoice(
+  choice: SttModelChoice,
   language: string | null | undefined,
 ): ActiveSttArtifact {
-  if (backend === "qwen") return "qwen3-asr";
-  if (backend === "cohere") return "cohere-transcribe";
+  if (choice === "qwen") return "qwen3-asr";
+  if (choice !== "parakeet") return choice;
   return (language ?? "").trim().toLowerCase() === "en"
     ? "parakeet-v2"
     : "parakeet-v3";
@@ -355,12 +424,14 @@ export function sttRoutingPatch({
   mode,
   qwenForceLanguage,
   currentParakeetModel,
+  currentCohereModel,
 }: {
   artifact: ActiveSttArtifact;
   language: string;
   mode: SttSelectionMode;
   qwenForceLanguage: boolean;
   currentParakeetModel: string | null | undefined;
+  currentCohereModel?: string | null;
 }): SttRoutingPatch {
   const backend = sttArtifactBackend(artifact);
   return {
@@ -378,6 +449,12 @@ export function sttRoutingPatch({
           : PARAKEET_V3_MODEL,
     qwen_force_language:
       mode === "manual" && backend === "qwen" && qwenForceLanguage,
+    // Like parakeet_model, the last Cohere model is retained while another
+    // backend is selected (mirrors `normalize_stt_selection`).
+    cohere_model:
+      backend === "cohere"
+        ? sttArtifactRegistryId(artifact)
+        : sttArtifactRegistryId(cohereArtifactForModel(currentCohereModel)),
   };
 }
 
@@ -392,22 +469,26 @@ export function resolveSelectionModeChange({
   language,
   activeBackend,
   parakeetModel,
+  cohereModel,
+  lineup,
   loadedArtifact,
 }: {
   manual: boolean;
   language: string | null | undefined;
   activeBackend: string | null | undefined;
   parakeetModel: string | null | undefined;
+  cohereModel?: string | null;
+  lineup?: number | null;
   loadedArtifact?: ActiveSttArtifact | null;
 }): { mode: SttSelectionMode; artifact: ActiveSttArtifact } {
   const current =
     loadedArtifact === undefined
-      ? resolveActiveSttArtifact(activeBackend, parakeetModel)
+      ? resolveActiveSttArtifact(activeBackend, parakeetModel, cohereModel)
       : loadedArtifact;
   if (manual && current !== null && isLanguageSupportedByArtifact(current, language)) {
     return { mode: "manual", artifact: current };
   }
-  return { mode: "automatic", artifact: recommendedSttArtifact(language) };
+  return { mode: "automatic", artifact: recommendedSttArtifact(language, lineup) };
 }
 
 // Classify a language change before App mutates config or enters the shared
@@ -421,6 +502,8 @@ export function classifyLanguageTransition({
   selectionMode,
   activeBackend,
   parakeetModel,
+  cohereModel,
+  lineup,
   loadedArtifact,
 }: LanguageTransitionInput): LanguageTransition {
   const current = currentLanguage?.trim().toLowerCase() || null;
@@ -428,10 +511,10 @@ export function classifyLanguageTransition({
 
   if (current === target) return { type: "no-op" };
 
-  const recommended = recommendedSttArtifact(target);
+  const recommended = recommendedSttArtifact(target, lineup);
   const artifact =
     loadedArtifact === undefined
-      ? resolveActiveSttArtifact(activeBackend, parakeetModel)
+      ? resolveActiveSttArtifact(activeBackend, parakeetModel, cohereModel)
       : loadedArtifact;
   if (artifact === null || target === null) {
     return { type: "automatic-switch", artifact: recommended };
@@ -500,6 +583,8 @@ export function planLanguageChange({
   selectionMode,
   activeBackend,
   parakeetModel,
+  cohereModel,
+  lineup,
   loadedArtifact,
   qwenForceLanguage,
 }: SttRoutingPlanInput): SttRoutingPlan {
@@ -509,6 +594,8 @@ export function planLanguageChange({
     selectionMode,
     activeBackend,
     parakeetModel,
+    cohereModel,
+    lineup,
     loadedArtifact,
   });
   const language = targetLanguage ?? "";
@@ -525,6 +612,7 @@ export function planLanguageChange({
         mode: transition.mode,
         qwenForceLanguage,
         currentParakeetModel: parakeetModel,
+        currentCohereModel: cohereModel,
       }),
     };
   }
@@ -539,6 +627,7 @@ export function planLanguageChange({
         mode: "automatic",
         qwenForceLanguage,
         currentParakeetModel: parakeetModel,
+        currentCohereModel: cohereModel,
       }),
     };
   }
@@ -558,11 +647,13 @@ export function planKeepCurrentModel({
   currentArtifact,
   targetLanguage,
   parakeetModel,
+  cohereModel,
   qwenForceLanguage,
 }: {
   currentArtifact: ActiveSttArtifact;
   targetLanguage: string;
   parakeetModel: string | null | undefined;
+  cohereModel?: string | null;
   qwenForceLanguage: boolean;
 }): { action: "commit"; artifact: ActiveSttArtifact; patch: SttRoutingPatch } {
   return {
@@ -574,6 +665,7 @@ export function planKeepCurrentModel({
       mode: "manual",
       qwenForceLanguage,
       currentParakeetModel: parakeetModel,
+      currentCohereModel: cohereModel,
     }),
   };
 }
@@ -585,10 +677,12 @@ export function planSwitchToRecommended({
   recommendedArtifact,
   targetLanguage,
   parakeetModel,
+  cohereModel,
 }: {
   recommendedArtifact: ActiveSttArtifact;
   targetLanguage: string;
   parakeetModel: string | null | undefined;
+  cohereModel?: string | null;
 }): { action: "activate"; artifact: ActiveSttArtifact; patch: SttRoutingPatch } {
   return {
     action: "activate",
@@ -599,6 +693,7 @@ export function planSwitchToRecommended({
       mode: "automatic",
       qwenForceLanguage: false,
       currentParakeetModel: parakeetModel,
+      currentCohereModel: cohereModel,
     }),
   };
 }
@@ -662,9 +757,47 @@ export function getFamilyFromModel(
   return model === PARAKEET_V2_MODEL ? "english" : "multilingual";
 }
 
-/** Everyday choices prioritize Parakeet speed and Cohere quality. Advanced
- * retains all compatible backends; a legacy selected backend stays visible. */
-export function getPickerModelsForLanguage(code: string | null | undefined, advanced: boolean, selected: SttBackend | null): SttBackend[] {
+/** Picker rows for a language, in display order.
+ *
+ *  In Cohere's 14 languages the Transcribe 2 models lead (Nano "Fastest",
+ *  Transcribe 2 "Best quality") and Parakeet follows as Legacy. Qwen stays
+ *  behind Advanced wherever Parakeet covers the language. Transcribe 1 is
+ *  listed only while it is downloaded or selected, so its files stay
+ *  deletable without offering it to anyone new. */
+export function getPickerChoicesForLanguage(
+  code: string | null | undefined,
+  advanced: boolean,
+  selected: SttModelChoice | null,
+  transcribe1Downloaded: boolean,
+): SttModelChoice[] {
   const compatible = getModelsForLanguage(code);
-  return compatible.filter(backend => advanced || backend !== "qwen" || !compatible.includes("parakeet") || backend === selected);
+  const choices: SttModelChoice[] = [];
+  if (compatible.includes("cohere")) {
+    choices.push("cohere-transcribe-2-nano", "cohere-transcribe-2");
+  }
+  if (compatible.includes("parakeet")) choices.push("parakeet");
+  if (
+    compatible.includes("qwen")
+    && (advanced || !compatible.includes("parakeet") || selected === "qwen")
+  ) {
+    choices.push("qwen");
+  }
+  if (
+    compatible.includes("cohere")
+    && (transcribe1Downloaded || selected === "cohere-transcribe")
+  ) {
+    choices.push("cohere-transcribe");
+  }
+  return choices;
+}
+
+/** Picker badge for one row, or none. */
+export function sttChoiceBadge(
+  choice: SttModelChoice,
+  language: string | null | undefined,
+): "Fastest" | "Best quality" | "Legacy" | null {
+  if (choice === "cohere-transcribe-2-nano") return "Fastest";
+  if (choice === "cohere-transcribe-2") return "Best quality";
+  if (choice === "parakeet" && isCohereLanguage(language)) return "Legacy";
+  return null;
 }

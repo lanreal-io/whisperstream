@@ -27,7 +27,9 @@ export function planOnboardingSttRouting(
   status: SttStatusResponse | null,
 ): OnboardingSttRoutingPlan {
   const language = config.language?.trim().toLowerCase() || "en";
-  const artifact = recommendedSttArtifact(language);
+  // New installs carry lineup 2 from the backend, so this lands on Nano in
+  // its 14 languages; an upgraded install re-running onboarding keeps lineup 1.
+  const artifact = recommendedSttArtifact(language, config.stt_automatic_lineup);
   const registryId = sttArtifactRegistryId(artifact);
   const target = status?.artifacts.find((entry) => entry.id === registryId);
 
@@ -40,6 +42,7 @@ export function planOnboardingSttRouting(
       mode: "automatic",
       qwenForceLanguage: false,
       currentParakeetModel: config.parakeet_model,
+      currentCohereModel: config.cohere_model,
     }),
     // A failed inventory probe must fail toward the idempotent prepare path.
     // It is safe for complete artifacts and avoids trusting stale local state.

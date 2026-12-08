@@ -63,7 +63,7 @@ function renderHome(
       onRequestLanguageChange={NOOP}
       downloadInFlight={false}
       onSelectionModeChange={NOOP}
-      onSttBackendChange={NOOP}
+      onSttModelChange={NOOP}
       onShowStatus={NOOP}
       onConfigReload={NOOP}
       onConfigReplace={NOOP}

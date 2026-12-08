@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "WhisperstreamAsrBridge", type: .static,
                         targets: ["WhisperstreamAsrBridge"])],
     dependencies: [.package(url: "https://github.com/FluidInference/FluidAudio.git",
-        revision: "c8b41f98eae668794dd0083bbe028fe7e6585051", traits: ["Diarizer"])],
+        revision: "c95fd7a2b744a70d6c58631093d5b6f8eabc81cd", traits: ["Diarizer"])],
     targets: [.target(name: "WhisperstreamAsrBridge",
         dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
         path: "swift")],

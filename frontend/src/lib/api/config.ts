@@ -57,6 +57,15 @@ export interface AppConfig {
   // instead of auto-detecting. Effective ONLY in manual mode with Qwen
   // selected; every other combination clears it. Default false.
   qwen_force_language: boolean;
+  /** Exact Cohere artifact, kept while another backend is selected. Missing
+   *  means Cohere Transcribe 1. */
+  cohere_model?: string;
+  /** Automatic recommendation lineup. Missing means 1 (upgraded installs keep
+   *  their recognizer); new installs get 2, which recommends Nano. */
+  stt_automatic_lineup?: number;
+  /** Cohere Transcribe 2 output: "clean" drops fillers and false starts,
+   *  "verbatim" keeps them. */
+  cohere_transcript_mode?: "clean" | "verbatim";
   /** Absolute path to the folder that contains the `models/` and `local-llm/`
    *  subdirectories. Empty string = default data dir. */
   model_storage_dir: string;

@@ -97,7 +97,7 @@ describe("ModelDownloadConfirmDialog voice-model lifecycle", () => {
     expect(dialog.parentElement).toHaveClass("z-[60]");
     expect(
       screen.getByText(
-        "Kokoro is about 345 MB. It downloads once, then runs on your CPU. Continue?",
+        "Kokoro is about 345 MB. It downloads once, then runs on this PC. Continue?",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/318 MB/)).not.toBeInTheDocument();
@@ -469,8 +469,47 @@ describe("ModelDownloadConfirmDialog failure copy", () => {
 
 it("names Cohere and its actual download size before starting", async () => {
   const { props } = renderVoiceDialog({ targetModel: undefined, targetBackend: "cohere", eventKind: undefined, targetEngine: undefined });
-  expect(screen.getByText("Cohere Transcribe is about 2.9 GB. It downloads once, then runs on your CPU. Continue?")).toBeInTheDocument();
+  expect(screen.getByText("Cohere Transcribe is about 2.9 GB. It downloads once, then runs on this PC. Continue?")).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Download" })); });
   expect(props.onConfirm).toHaveBeenCalledOnce();
   expect(screen.getByText("Downloading Cohere Transcribe")).toBeInTheDocument();
+});
+
+it.each([
+  ["cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano is about 640 MB."],
+  ["cohere-transcribe-2", "Cohere Transcribe 2 is about 2.9 GB."],
+  ["cohere-transcribe", "Cohere Transcribe 1 is about 2.9 GB."],
+] as const)("names %s and its own download size", (artifact, sentence) => {
+  renderVoiceDialog({
+    targetModel: undefined,
+    targetBackend: "cohere",
+    targetArtifact: artifact,
+    eventKind: undefined,
+    targetEngine: undefined,
+  });
+  expect(
+    screen.getByText(`${sentence} It downloads once, then runs on this PC. Continue?`),
+  ).toBeInTheDocument();
+});
+
+it.each([
+  ["cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano is about 530 MB."],
+  ["cohere-transcribe-2", "Cohere Transcribe 2 is about 4.3 GB."],
+  ["cohere-transcribe", "Cohere Transcribe 1 is about 2.9 GB."],
+] as const)("on Mac names %s with the CoreML size and this Mac", (artifact, sentence) => {
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  try {
+    renderVoiceDialog({
+      targetModel: undefined,
+      targetBackend: "cohere",
+      targetArtifact: artifact,
+      eventKind: undefined,
+      targetEngine: undefined,
+    });
+    expect(
+      screen.getByText(`${sentence} It downloads once, then runs on this Mac. Continue?`),
+    ).toBeInTheDocument();
+  } finally {
+    platform.mockRestore();
+  }
 });

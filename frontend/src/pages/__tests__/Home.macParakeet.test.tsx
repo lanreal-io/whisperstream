@@ -43,7 +43,7 @@ function renderHome(language: string, parakeetModel: string) {
       onRequestOpenLanguagePopup={() => {}}
       onRequestLanguageChange={() => {}}
       onSelectionModeChange={() => {}}
-      onSttBackendChange={() => {}}
+      onSttModelChange={() => {}}
       onShowStatus={() => {}}
       // Onboarding's background download holds the displayed family at its
       // initial value, so this exposes what Home seeds it from.

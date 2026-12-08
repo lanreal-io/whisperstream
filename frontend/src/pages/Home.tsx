@@ -11,7 +11,6 @@ import { SecondaryButton } from "../components/SecondaryButton";
 import { PermissionsSummary } from "../components/PermissionsSummary";
 import {
   SttModelPicker,
-  STT_MODEL_LABELS,
   type SttModelPickerOption,
 } from "../components/SttModelPicker";
 import { DeleteSttModelDialog } from "../components/DeleteSttModelDialog";
@@ -39,15 +38,18 @@ import {
 import {
   ALL_LANGUAGES,
   getFamilyFromModel,
-  getPickerModelsForLanguage,
+  getPickerChoicesForLanguage,
   normalizeSelectionMode,
   resolveActiveSttArtifact,
+  STT_CHOICE_LABELS,
   sttArtifactBackend,
-  sttArtifactForBackendChoice,
+  sttArtifactForChoice,
   sttArtifactFromRegistryId,
   sttArtifactRegistryId,
+  sttChoiceForArtifact,
   type ModelFamily,
   type SttBackend,
+  type SttModelChoice,
 } from "../lib/languages";
 
 interface Stats {
@@ -92,7 +94,7 @@ function sttBulkDeleteFailureMessage(detail: string): string {
 /** Friendly storage names for the EXACT artifacts, used only by the bulk
  *  deletion confirmation.
  *
- *  Everywhere else Parakeet is one user-facing model (`STT_MODEL_LABELS`) and
+ *  Everywhere else Parakeet is one user-facing model (`STT_CHOICE_LABELS`) and
  *  the v2/v3 split is an implementation detail. A bulk delete is the one place
  *  that has to name what is on disk, because both Parakeet artifacts can be
  *  stored at once and the user has never been shown a difference between them.
@@ -101,7 +103,9 @@ const STT_ARTIFACT_STORAGE_LABELS: Record<SttArtifactId, string> = {
   "nemo-parakeet-tdt-0.6b-v2": "NVIDIA Parakeet (English)",
   "nemo-parakeet-tdt-0.6b-v3": "NVIDIA Parakeet (Multilingual)",
   "qwen3-asr-0.6b-int8": "Qwen3 ASR",
-  "cohere-transcribe-03-2026-int8": "Cohere Transcribe",
+  "cohere-transcribe-03-2026-int8": "Cohere Transcribe 1",
+  "cohere-transcribe-2-nano-int8": "Cohere Transcribe 2 Nano",
+  "cohere-transcribe-2-int8": "Cohere Transcribe 2",
 };
 
 function formatDuration(ms: number): string {
@@ -146,7 +150,7 @@ interface HomeProps {
   onSelectionModeChange: (manual: boolean) => void;
   /** A Manual picker choice. App resolves which exact artifact the choice
    *  lands on and activates it. */
-  onSttBackendChange: (backend: SttBackend) => void;
+  onSttModelChange: (choice: SttModelChoice) => void;
   /** Transient status toast (Sidebar). Used for deletion outcomes, which have
    *  no other surface once the confirmation closes. */
   onShowStatus: (message: string, isError: boolean) => void;
@@ -185,7 +189,7 @@ export function Home({
   switchingToModel,
   sttInventoryRevision = 0,
   onSelectionModeChange,
-  onSttBackendChange,
+  onSttModelChange,
   onShowStatus,
   lockStatus,
   onConfigReload,
@@ -385,11 +389,15 @@ export function Home({
   const configuredArtifact = resolveActiveSttArtifact(
     config.stt_backend,
     config.parakeet_model,
+    config.cohere_model,
   );
   const currentArtifact =
     sttStatus === undefined ? configuredArtifact : loadedArtifact;
   const activeBackend: SttBackend | null = currentArtifact
     ? sttArtifactBackend(currentArtifact)
+    : null;
+  const activeChoice: SttModelChoice | null = currentArtifact
+    ? sttChoiceForArtifact(currentArtifact)
     : null;
   const currentFamily: ModelFamily | null =
     currentArtifact === null
@@ -414,16 +422,32 @@ export function Home({
   // Everyday model choices expose speed/quality without opening Advanced.
   // Advanced also exposes the remaining compatible backends.
   const selectionMode = normalizeSelectionMode(config.stt_model_selection_mode);
-  const compatibleBackends = getPickerModelsForLanguage(config.language, advancedOpen, activeBackend).filter(
-    (backend) => backend === "parakeet" || ((backend === "qwen" || backend === "cohere") && qwenStt.enabled),
+  // Transcribe 1 stays listed while its files are on disk, so they remain
+  // deletable here; nobody new is offered it.
+  const transcribe1Downloaded =
+    sttStatus?.artifacts.some(
+      (artifact) =>
+        artifact.id === "cohere-transcribe-03-2026-int8" && artifact.downloaded,
+    ) ?? false;
+  const compatibleChoices = getPickerChoicesForLanguage(
+    config.language,
+    advancedOpen,
+    activeChoice,
+    transcribe1Downloaded,
+  ).filter(
+    (choice) => choice === "parakeet" || choice === activeChoice || qwenStt.enabled,
   );
   const showModelPicker =
-    activeBackend !== null &&
-    compatibleBackends.length > 1;
+    activeChoice !== null &&
+    compatibleChoices.length > 1;
   // Qwen's decode hint is only ever effective on Manual + Qwen (scope.md), so
   // it is not shown anywhere else rather than shown inert.
   const showQwenLanguageHint =
     selectionMode === "manual" && activeBackend === "qwen";
+  // Only Transcribe 2 models take a transcript mode. Like the Qwen hint, the
+  // row is absent rather than inert anywhere it cannot apply.
+  const showTranscriptMode =
+    activeChoice === "cohere-transcribe-2-nano" || activeChoice === "cohere-transcribe-2";
   // Every model control is frozen for the length of a transition: the backend
   // owns exactly one recognizer swap at a time and rejects the rest.
   const modelControlsLocked = downloadInFlight;
@@ -452,6 +476,7 @@ export function Home({
     config.language,
     config.stt_backend,
     config.parakeet_model,
+    config.cohere_model,
     config.stt_model_selection_mode,
     downloadInFlight,
     // A settled operation can leave every routing field exactly where it
@@ -464,15 +489,15 @@ export function Home({
 
   const pickerOptions: SttModelPickerOption[] = useMemo(
     () =>
-      compatibleBackends.map((backend) => {
-        if (backend === activeBackend) return { backend, state: "selected" };
+      compatibleChoices.map((choice) => {
+        if (choice === activeChoice) return { choice, state: "selected" };
         const registryId = sttArtifactRegistryId(
-          sttArtifactForBackendChoice(backend, config.language),
+          sttArtifactForChoice(choice, config.language),
         );
         const entry = sttStatus?.artifacts.find(
           (artifact) => artifact.id === registryId,
         );
-        if (!entry?.downloaded) return { backend, state: "absent" };
+        if (!entry?.downloaded) return { choice, state: "absent" };
         // Configured and loaded ids differ during a transition and BOTH are
         // protected, so a downloaded artifact is not automatically removable.
         const protectedIds = [
@@ -480,12 +505,12 @@ export function Home({
           sttStatus?.loaded_artifact_id,
         ];
         return {
-          backend,
+          choice,
           state: "downloaded",
           deletable: !protectedIds.includes(registryId),
         };
       }),
-    [activeBackend, compatibleBackends, config.language, sttStatus],
+    [activeChoice, compatibleChoices, config.language, sttStatus],
   );
 
   // Re-selecting the model that is already running is a no-op. The picker's
@@ -494,26 +519,26 @@ export function Home({
   // for the other. Turning Manual off is the documented way to land back on the
   // recommended artifact for the current language.
   const handleModelPicked = useCallback(
-    (backend: SttBackend) => {
-      if (modelControlsLocked || backend === activeBackend) return;
-      onSttBackendChange(backend);
+    (choice: SttModelChoice) => {
+      if (modelControlsLocked || choice === activeChoice) return;
+      onSttModelChange(choice);
     },
-    [activeBackend, modelControlsLocked, onSttBackendChange],
+    [activeChoice, modelControlsLocked, onSttModelChange],
   );
 
   // Non-null while the deletion confirmation is up. The trash is only rendered
   // for a removable artifact, so this never targets the running model.
   const [pendingDelete, setPendingDelete] = useState<{
-    backend: SttBackend;
+    choice: SttModelChoice;
     modelName: string;
   } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const confirmDeleteModel = useCallback(async () => {
     if (!pendingDelete || deleteBusy) return;
-    const { backend, modelName } = pendingDelete;
+    const { choice, modelName } = pendingDelete;
     const registryId = sttArtifactRegistryId(
-      sttArtifactForBackendChoice(backend, config.language),
+      sttArtifactForChoice(choice, config.language),
     );
     setDeleteBusy(true);
     try {
@@ -733,29 +758,30 @@ export function Home({
                   Switching to {switchingToModel}
                 </span>
               )}
-              {showModelPicker && activeBackend !== null ? (
+              {showModelPicker && activeChoice !== null ? (
                 <SttModelPicker
-                  value={activeBackend}
+                  value={activeChoice}
                   options={pickerOptions}
+                  language={config.language}
                   onChange={handleModelPicked}
-                  onRequestDelete={(backend) =>
+                  onRequestDelete={(choice) =>
                     setPendingDelete({
-                      backend,
-                      modelName: STT_MODEL_LABELS[backend],
+                      choice,
+                      modelName: STT_CHOICE_LABELS[choice],
                     })
                   }
                   disabled={modelControlsLocked}
                 />
               ) : (
                 <span className="text-[13px] text-steel leading-none">
-                  {activeBackend === null
+                  {activeChoice === null
                     ? "Loading model..."
-                    : STT_MODEL_LABELS[activeBackend]}
+                    : STT_CHOICE_LABELS[activeChoice]}
                 </span>
               )}
-              {activeBackend !== null && (
+              {activeChoice !== null && (
                 <ModelInfoTooltip
-                  backend={activeBackend}
+                  choice={activeChoice}
                   family={displayedFamily}
                 />
               )}
@@ -959,6 +985,25 @@ export function Home({
                 </SettingRow>
               )}
 
+              {showTranscriptMode && (
+                <SettingRow
+                  index={4}
+                  title="Keep filler words"
+                  description="Keep ums and uhs in your text instead of removing them."
+                >
+                  <Toggle
+                    checked={config.cohere_transcript_mode === "verbatim"}
+                    ariaLabel="Keep filler words"
+                    disabled={modelControlsLocked}
+                    onChange={(next) =>
+                      onConfigChange({
+                        cohere_transcript_mode: next ? "verbatim" : "clean",
+                      })
+                    }
+                  />
+                </SettingRow>
+              )}
+
               {/* Model storage location — block-layout row (design.md decision #7).
                   Stacks header / description / path field + Browse so a long Windows
                   path fits full-width. Index=5 continues the stagger sequence. */}
@@ -983,7 +1028,7 @@ export function Home({
                   {/* Description */}
                   <div className="text-[11px] text-steel mt-0.5 mb-2.5">
                     {privateMacStorage
-                      ? "Move the Parakeet Multilingual model. Other speech and cleanup models stay in app storage."
+                      ? "Move the Parakeet Multilingual, Cohere Transcribe 2 and Nano models. Other speech and cleanup models stay in app storage."
                       : modelLifecycle.enabled
                         ? "Where the speech and cleanup models are kept. Changing this moves about 3.5 GB to the new folder."
                         : capabilityExplanation(modelLifecycle)}
@@ -1302,12 +1347,18 @@ function SwitchingSpinner() {
 // Locked tooltip copy (copy-review.md → Model row). For Parakeet, the blurb
 // follows the active v2/v3 family (english vs multilingual); Qwen and Cohere
 // each have one blurb. `family` is only read for Parakeet.
-function modelTooltipCopy(backend: SttBackend, family: ModelFamily): string {
-  if (backend === "qwen") {
+function modelTooltipCopy(choice: SttModelChoice, family: ModelFamily): string {
+  if (choice === "qwen") {
     return "Alibaba's Qwen3-ASR 0.6B speech-to-text model. Covers 30 languages with automatic detection.";
   }
-  if (backend === "cohere") {
-    return "Cohere's speech-to-text model. Supports 14 languages, uses your selected language, and requires more memory.";
+  if (choice === "cohere-transcribe-2-nano") {
+    return "Cohere's fastest speech-to-text model. Covers 14 languages using the language you select.";
+  }
+  if (choice === "cohere-transcribe-2") {
+    return "Cohere's most accurate speech-to-text model. Covers 14 languages using the language you select. Needs more memory.";
+  }
+  if (choice === "cohere-transcribe") {
+    return "Cohere's original speech-to-text model. Covers 14 languages using the language you select. Needs more memory.";
   }
   return family === "english"
     ? "NVIDIA's 600M parameter speech-to-text model, optimized for English speech."
@@ -1316,14 +1367,14 @@ function modelTooltipCopy(backend: SttBackend, family: ModelFamily): string {
 
 // The bare info icon + hover bubble used by the single-model label.
 function ModelInfoTooltip({
-  backend,
+  choice,
   family,
 }: {
-  backend: SttBackend;
+  choice: SttModelChoice;
   family: ModelFamily;
 }) {
   return (
-    <HoverTooltip side="bottom-right" content={modelTooltipCopy(backend, family)}>
+    <HoverTooltip side="bottom-right" content={modelTooltipCopy(choice, family)}>
       <svg
         width="14"
         height="14"

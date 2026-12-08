@@ -631,9 +631,9 @@ def _section2_native(txt: TxtBuilder, rows: Rows) -> None:
     emit_native(
         "FluidAudio", "FluidInference", "Apache-2.0",
         "https://github.com/FluidInference/FluidAudio", APACHE_FILE,
-        version="0.18.3",
+        version="0.18.6",
         provenance=(
-            "Revision: c8b41f98eae668794dd0083bbe028fe7e6585051",
+            "Revision: c95fd7a2b744a70d6c58631093d5b6f8eabc81cd",
             "Package traits: Diarizer only (TTS and NemoTextProcessing not linked)",
             "Includes code derived from: VBx (Copyright 2021-2024 BUT Speech@FIT, Apache-2.0); "
             "NVIDIA NeMo (Copyright NVIDIA Corporation, Apache-2.0); LocalVQE (localai-org, Apache-2.0)",
@@ -643,7 +643,7 @@ def _section2_native(txt: TxtBuilder, rows: Rows) -> None:
         "fastcluster (via FluidAudio FastClusterWrapper)", "Daniel Müllner; Google Inc.",
         "BSD-2-Clause", "https://github.com/fastcluster/fastcluster",
         LICENSE_TEXTS_DIR / "fastcluster-bsd2.txt",
-        provenance=("Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.3",),
+        provenance=("Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.6",),
     )
     emit_native(
         "FunASR-derived code (via FluidAudio)", "FunASR", "MIT",
@@ -1257,6 +1257,8 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     txt.line("    Diarization model (downloaded for meeting speaker labels)")
     txt.line("  - Qwen3-ASR-0.6B INT8 ONNX model (downloaded for speech recognition)")
     txt.line("  - Cohere Transcribe INT8 ONNX model (downloaded for speech recognition)")
+    txt.line("  - Cohere Transcribe 2 and 2 Nano INT8 ONNX models, and their Core ML")
+    txt.line("    conversions on Mac (downloaded for speech recognition)")
     txt.line("  - Gemma 4 E2B Instruct GGUF model (downloaded on first use)")
     txt.line("  - Stream-1 Mini by Whisperstream GGUF model (downloaded for local cleanup)")
     txt.line("  - Supertonic 3 TTS voice model (downloaded only if the optional")
@@ -1440,6 +1442,72 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         "Apache-2.0 (owner-accepted intermediary provenance risk)",
         "https://huggingface.co/CohereLabs/cohere-transcribe-03-2026", "",
     )
+
+    # ---- 7c2: Cohere Transcribe 2 and 2 Nano INT8 ONNX (Apache-2.0) ----
+    # Lanreal's own exports of the official weights. The receipts written by
+    # scripts/export_cohere_transcribe_onnx.py record the revisions below.
+    for name, repo, revision, scales in (
+        ("Cohere Transcribe 2", "CohereLabs/cohere-transcribe-2.0",
+         "48365bd792a8542f8a833ee468c261106a9dc80d", "per-channel"),
+        ("Cohere Transcribe 2 Nano", "CohereLabs/cohere-transcribe-2.0-nano",
+         "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8", "per-tensor"),
+    ):
+        txt.line(SUB_SEP)
+        txt.line(f"Component : {name} (INT8 ONNX, user-downloaded)")
+        txt.line("Upstream holder : Cohere Labs")
+        txt.line("Upstream license: Apache-2.0")
+        txt.line("Converter : Lanreal (scripts/export_cohere_transcribe_onnx.py)")
+        txt.line(f"Upstream  : https://huggingface.co/{repo}")
+        txt.line(f"Revision  : {revision}")
+        txt.line("Export method reference: https://huggingface.co/Masterx/cohere-transcribe-2.0-ONNX")
+        txt.line(SUB_SEP)
+        txt.line("")
+        txt.line(f"Lanreal converted the official {name} weights to ONNX for")
+        txt.line("on-demand download to Whisperstream's model directory; the model")
+        txt.line("is not bundled in the installer. Modification notice: ONNX")
+        txt.line("conversion (opset 17), the mel preprocessor as an ONNX graph,")
+        txt.line("cross-attention keys and values computed in the encoder, a stacked")
+        txt.line(f"self-attention cache, and dynamic INT8 quantization of MatMul weights")
+        txt.line(f"({scales} scales). The conversion method follows an Apache-2.0")
+        txt.line("exporter; no files from that repository are included. The download")
+        txt.line("carries the Apache License 2.0 text and a NOTICE listing these")
+        txt.line("changes.")
+        txt.line("")
+        rows.add(
+            "Model", name, "INT8 ONNX (Lanreal export)", "Apache-2.0",
+            f"https://huggingface.co/{repo}", "",
+        )
+    # Mac: Fluid Inference's Core ML conversions, pinned by revision and
+    # per-file SHA-256 in macos_model_lifecycle.py.
+    for name, repo, revision, folder, precision in (
+        ("Cohere Transcribe 2", "cohere-transcribe-2.0-coreml",
+         "3e9a4f2e3a86282173b26554533434beae79d29e", "f16", "FP16"),
+        ("Cohere Transcribe 2 Nano", "cohere-transcribe-2.0-nano-coreml",
+         "e662d2c9cf781c4a6303f023d99999e8acfcbe87", "q8", "INT8"),
+    ):
+        txt.line(SUB_SEP)
+        txt.line(f"Component : {name} (Core ML conversion, downloaded on demand, Mac)")
+        txt.line("Publisher : Cohere Labs (model); Fluid Inference (Core ML conversion)")
+        txt.line("License   : Apache-2.0")
+        txt.line(f"Source    : https://huggingface.co/FluidInference/{repo}")
+        txt.line(f"Revision  : {revision}")
+        txt.line(f"Files     : {folder}/cohere_encoder.mlmodelc/, {folder}/cohere_decoder_cache_external_v3.mlmodelc/,")
+        txt.line(f"            {folder}/vocab.json")
+        txt.line(f"Origin    : converted from CohereLabs/{repo.removesuffix('-coreml')}")
+        txt.line(SUB_SEP)
+        txt.line("")
+        txt.line(f"Fluid Inference's {precision} Core ML conversion of Cohere Labs' model is")
+        txt.line("downloaded to Whisperstream's model directory when a Mac user selects it,")
+        txt.line("and is not bundled in the app. Modification notice: Core ML conversion")
+        txt.line("by Fluid Inference; Whisperstream does not modify the files.")
+        txt.line("")
+        rows.add(
+            "Model", f"{name} (Core ML)", f"{precision} Core ML", "Apache-2.0",
+            f"https://huggingface.co/FluidInference/{repo}", "",
+        )
+    txt.line("Apache License 2.0: the full text appears with Cohere Transcribe")
+    txt.line("03-2026 above.")
+    txt.line("")
 
     # ---- 7d: Gemma 4 E2B Instruct (Apache-2.0) ----
     #
@@ -1926,7 +1994,7 @@ def _build_report(
     w(f"- Rust closure: extracted via `{rust_tool_used}` against `src-tauri/Cargo.toml`.")
     w("- Native libs (ONNX Runtime, sherpa-onnx, PortAudio) are manually attributed in SECTION 2 of `THIRD_PARTY_LICENSES.txt`.")
     w("- NVIDIA Parakeet TDT 0.6B v3 model license is fetched from HuggingFace at audit time.")
-    w(f"- Bundled binaries (llama.cpp/llama-server.exe, MIT, release {LLAMA_CPP_RELEASE_TAG}; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Stream-1 by Whisperstream under the Stream-1 License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.")
+    w(f"- Bundled binaries (llama.cpp/llama-server.exe, MIT, release {LLAMA_CPP_RELEASE_TAG}; LLVM OpenMP 20.1.8, Apache-2.0 WITH LLVM-exception; NeMo-Speech.cpp 0.3.0, Apache-2.0) and downloadable models (Nemotron 3 Diarization OpenMDW-1.1, Qwen3 Apache-2.0, Cohere Transcribe, Transcribe 2 and Transcribe 2 Nano Apache-2.0, Gemma 4 E2B Apache-2.0, Stream-1 Mini by Whisperstream under the Stream-1 Mini License 1.0, Stream-1 by Whisperstream under the Stream-1 License 1.0, Supertonic 3 OpenRAIL-M, Kokoro 82M and supporting data) are manually attributed in SECTION 7.")
     w("")
     w("## Python runtime closure (uv tree --no-dev)")
     w("")

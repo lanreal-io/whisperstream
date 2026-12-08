@@ -92,3 +92,39 @@ describe("source Spotlight lifecycle", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("Cohere Transcribe 2 offer", () => {
+  function onTranscribe1(overrides: Partial<FeatureSpotlightHostProps> = {}) {
+    return props({
+      config: {
+        enhancement_provider: "local",
+        stt_backend: "cohere",
+        cohere_model: "cohere-transcribe-03-2026-int8",
+        language: "en",
+        dismissed_offer_ids: [],
+      } as unknown as AppConfig,
+      nav: { goToTab: vi.fn(), switchToGeminiFlash: vi.fn(), switchSttModel: vi.fn(), openExternal: vi.fn() },
+      ...overrides,
+    });
+  }
+
+  it("shows under Lockdown, opens the announcement without resolving, and switches on the secondary choice", () => {
+    const p = onTranscribe1({ lockdownEnabled: true });
+    render(<FeatureSpotlightHost {...p} />);
+    expect(screen.getByRole("dialog", { name: "Cohere Transcribe 2 is here" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Read Cohere's announcement" }));
+    expect(p.nav.openExternal).toHaveBeenCalledWith("https://cohere.com/blog/transcribe-2");
+    expect(p.onResolveOffer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use Nano" }));
+    expect(p.nav.switchSttModel).toHaveBeenCalledExactlyOnceWith("cohere-transcribe-2-nano");
+    expect(p.onResolveOffer).toHaveBeenCalledExactlyOnceWith("cohere-transcribe-2-from-t1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("switches to Transcribe 2 on the primary choice", () => {
+    const p = onTranscribe1();
+    render(<FeatureSpotlightHost {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Transcribe 2" }));
+    expect(p.nav.switchSttModel).toHaveBeenCalledExactlyOnceWith("cohere-transcribe-2");
+  });
+});

@@ -608,7 +608,7 @@ export function ProfilesSection({
                 setDraft((d) => (d ? { ...d, hotkey: keys } : d))
               }
               globalLanguage={config.language}
-              sttArtifact={resolveActiveSttArtifact(config.stt_backend, config.parakeet_model)}
+              sttArtifact={resolveActiveSttArtifact(config.stt_backend, config.parakeet_model, config.cohere_model)}
               onLanguageChange={(language) => setDraft(d => d ? { ...d, language } : d)}
               globalInputStyle={resolvedGlobalInputStyle}
               onInputStyleChange={(style) =>
@@ -680,7 +680,7 @@ export function ProfilesSection({
               if (editorProfile) setProfileHotkey(editorProfile.id, keys);
             }}
             globalLanguage={config.language}
-            sttArtifact={resolveActiveSttArtifact(config.stt_backend, config.parakeet_model)}
+            sttArtifact={resolveActiveSttArtifact(config.stt_backend, config.parakeet_model, config.cohere_model)}
             onLanguageChange={(language) => {
               if (!editorProfile) return;
               onConfigChange({

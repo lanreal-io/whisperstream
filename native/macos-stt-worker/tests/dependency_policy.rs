@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-const REVISION: &str = "c8b41f98eae668794dd0083bbe028fe7e6585051";
+const REVISION: &str = "c95fd7a2b744a70d6c58631093d5b6f8eabc81cd";
 fn root() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")) }
 
 #[test]
@@ -42,6 +42,19 @@ fn owned_bridge_loads_cached_models_and_owns_json_lifetime() {
     assert!(swift.contains("ws_asr_free"));
     let rust = fs::read_to_string(root().join("src/bridge.rs")).unwrap();
     assert!(rust.contains("ws_asr_free(output)"));
+}
+
+#[test]
+fn cohere_bridge_loads_cached_models_and_owns_json_lifetime() {
+    let swift = fs::read_to_string(root().join("swift/WhisperstreamCohereBridge.swift")).unwrap();
+    assert!(swift.contains("CoherePipeline.loadModels("));
+    assert!(!swift.contains("downloadAndLoad("));
+    assert!(!swift.contains("DownloadUtils"));
+    assert!(swift.contains("ws_cohere_free"));
+    let rust = fs::read_to_string(root().join("src/bridge.rs")).unwrap();
+    assert!(rust.contains("ws_cohere_free(output)"));
+    let policy = fs::read_to_string(root().join("license-audit.toml")).unwrap();
+    assert!(policy.contains("swift/WhisperstreamCohereBridge.swift"));
 }
 
 #[test]

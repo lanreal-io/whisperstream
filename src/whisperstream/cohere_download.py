@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from .model_downloader import ModelId, download
+from .model_downloader import DOWNLOAD_REGISTRY, ModelId, download
 
 
 def download_cohere_model(
@@ -14,10 +14,13 @@ def download_cohere_model(
     *,
     progress_callback: Callable[[int, int | None], None] | None = None,
     cancel_event: threading.Event | None = None,
+    model: ModelId = ModelId.COHERE_TRANSCRIBE_INT8,
 ) -> None:
-    """Download the four registered Cohere files from pinned Hugging Face sources."""
+    """Download one registered Cohere artifact from its pinned Hugging Face source."""
+    if DOWNLOAD_REGISTRY[model].backend != "cohere":
+        raise ValueError("not a Cohere speech model")
     download(
-        ModelId.COHERE_TRANSCRIBE_INT8,
+        model,
         dest_dir,
         progress_callback=progress_callback,
         cancel_event=cancel_event,

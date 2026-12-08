@@ -4,7 +4,28 @@ import { DownloadCard } from "./onboarding/DownloadCard";
 import type { AppEvent } from "../lib/socket/events";
 import type { DownloadEvent } from "../lib/socket/downloads";
 import type { SpeechEngine } from "../lib/api/speech";
-import type { SttBackend } from "../lib/languages";
+import {
+  getSttArtifactDisplayName,
+  type ActiveSttArtifact,
+  type SttBackend,
+} from "../lib/languages";
+import { shortcutPlatform } from "../lib/shortcutDisplay";
+
+// Approximate download sizes for the Cohere STT artifacts, which differ by
+// model and platform. Windows sizes are rounded from the pinned ONNX files in
+// `model_sources.py`; Mac Transcribe 2 sizes from the pinned FluidAudio CoreML
+// inventories in `macos_model_lifecycle.py`. Mac Transcribe 1 uses the same
+// ONNX files as Windows.
+const COHERE_DOWNLOAD_SIZES: Partial<Record<ActiveSttArtifact, string>> = {
+  "cohere-transcribe": "2.9 GB",
+  "cohere-transcribe-2-nano": "640 MB",
+  "cohere-transcribe-2": "2.9 GB",
+};
+const MAC_COHERE_DOWNLOAD_SIZES: Partial<Record<ActiveSttArtifact, string>> = {
+  ...COHERE_DOWNLOAD_SIZES,
+  "cohere-transcribe-2-nano": "530 MB",
+  "cohere-transcribe-2": "4.3 GB",
+};
 
 // Confirm-then-download glass dialog used when the user selects a language (or
 // model) whose resolved STT backend's files are not yet on disk. Names the
@@ -43,6 +64,9 @@ export interface DownloadDialogFailureCopy {
 interface Props {
   /** The resolved STT backend whose model the dialog is about to download. */
   targetBackend?: SttBackend;
+  /** The exact STT artifact, when known. Names the Cohere model and its size,
+   *  which differ between Transcribe 1, Transcribe 2 and Nano. */
+  targetArtifact?: ActiveSttArtifact;
   /** Registry-backed model details for downloads outside the STT model picker. */
   targetModel?: {
     name: string;
@@ -77,6 +101,7 @@ function formatMegabytes(bytes: number): string {
 
 export function ModelDownloadConfirmDialog({
   targetBackend,
+  targetArtifact,
   targetModel,
   eventKind,
   targetEngine,
@@ -244,9 +269,17 @@ export function ModelDownloadConfirmDialog({
   });
 
   // Locked copy (copy-review.md → Confirm-then-download dialog).
+  const mac = shortcutPlatform() === "macos";
+  const runsOn = mac ? "this Mac" : "this PC";
+  const cohereSize =
+    targetArtifact !== undefined
+      ? (mac ? MAC_COHERE_DOWNLOAD_SIZES : COHERE_DOWNLOAD_SIZES)[targetArtifact]
+      : undefined;
   const modelName =
     targetModel?.name ??
-    (targetBackend === "cohere"
+    (cohereSize !== undefined && targetArtifact !== undefined
+      ? getSttArtifactDisplayName(targetArtifact)
+      : targetBackend === "cohere"
       ? "Cohere Transcribe"
       : targetBackend === "qwen"
         ? "Qwen3 ASR"
@@ -263,19 +296,21 @@ export function ModelDownloadConfirmDialog({
     : modelName;
   const bodyCopy = targetModel
     ? plural
-      ? `${modelName} are about ${targetSizeMb} MB. They download once, then run on your CPU. Continue?`
-      : `${modelName} is about ${targetSizeMb} MB. It downloads once, then runs on your CPU. Continue?`
-    : targetBackend === "cohere"
-      ? "Cohere Transcribe is about 2.9 GB. It downloads once, then runs on your CPU. Continue?"
+      ? `${modelName} are about ${targetSizeMb} MB. They download once, then run on ${runsOn}. Continue?`
+      : `${modelName} is about ${targetSizeMb} MB. It downloads once, then runs on ${runsOn}. Continue?`
+    : cohereSize !== undefined
+      ? `${modelName} is about ${cohereSize}. It downloads once, then runs on ${runsOn}. Continue?`
+      : targetBackend === "cohere"
+      ? `Cohere Transcribe is about 2.9 GB. It downloads once, then runs on ${runsOn}. Continue?`
       : targetBackend === "qwen"
-        ? "Qwen3 ASR is about 937 MB. It downloads once, then runs on your CPU. Continue?"
-        : "NVIDIA Parakeet is about 600 MB. It downloads once, then runs on your CPU. Continue?";
+        ? `Qwen3 ASR is about 937 MB. It downloads once, then runs on ${runsOn}. Continue?`
+        : `NVIDIA Parakeet is about 600 MB. It downloads once, then runs on ${runsOn}. Continue?`;
   const downloadTitle = `Downloading ${inlineName}`;
   const downloadSubtitle = targetModel
     ? plural
-      ? `About ${targetSizeMb} MB. They download once, then run on your CPU.`
-      : `About ${targetSizeMb} MB. It downloads once, then runs on your CPU.`
-    : "It downloads once, then runs on your CPU.";
+      ? `About ${targetSizeMb} MB. They download once, then run on ${runsOn}.`
+      : `About ${targetSizeMb} MB. It downloads once, then runs on ${runsOn}.`
+    : `It downloads once, then runs on ${runsOn}.`;
   const progressTitle = finalizing ? `Preparing ${inlineName}` : downloadTitle;
   const progressSubtitle = finalizing
     ? "Finishing setup. This may take a moment."

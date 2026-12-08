@@ -1,10 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
-import { OFFERS, pickOffer } from "./spotlightOffers";
-import type { SpotlightContext, HardwareSignal } from "./spotlightOffers";
+import {
+  COHERE2_ANNOUNCEMENT_URL,
+  COHERE2_FROM_PARAKEET_OFFER_ID,
+  COHERE2_FROM_T1_OFFER_ID,
+  offerForPlatform,
+  OFFERS,
+  pickOffer,
+} from "./spotlightOffers";
+import type { SpotlightContext, HardwareSignal, SpotlightCta } from "./spotlightOffers";
 import type { AppConfig } from "./api/config";
 
 const gemini = OFFERS.find((o) => o.id === "gemini-3-5-flash")!;
-const cohere = OFFERS.find((o) => o.id === "cohere-transcribe")!;
+const fromT1 = OFFERS.find((o) => o.id === COHERE2_FROM_T1_OFFER_ID)!;
+const fromParakeet = OFFERS.find((o) => o.id === COHERE2_FROM_PARAKEET_OFFER_ID)!;
 
 function ctx(
   configOverrides: Partial<AppConfig> = {},
@@ -52,40 +60,83 @@ describe("Gemini offer targeting", () => {
   });
 });
 
-describe("Cohere offer targeting", () => {
-  it("is shown when hardware is capable and not under lockdown", () => {
-    expect(cohere.targeting(ctx())).toBe(true);
+describe("Cohere Transcribe 2 offers", () => {
+  const onT1 = { stt_backend: "cohere", cohere_model: "cohere-transcribe", language: "en" } as Partial<AppConfig>;
+  const onParakeet = { stt_backend: "parakeet", language: "de" } as Partial<AppConfig>;
+
+  function switchedTo(cta: SpotlightCta | undefined): string | undefined {
+    const switchSttModel = vi.fn();
+    if (cta?.kind === "deep-link") cta.run({ goToTab: vi.fn(), switchToGeminiFlash: vi.fn(), switchSttModel });
+    return switchSttModel.mock.calls[0]?.[0];
+  }
+
+  it("offers Transcribe 2 first and Nano second to Transcribe 1 users", () => {
+    expect(fromT1.targeting(ctx(onT1))).toBe(true);
+    // A missing cohere_model is Transcribe 1 (the only Cohere model before 2).
+    expect(fromT1.targeting(ctx({ stt_backend: "cohere", language: "en" } as Partial<AppConfig>))).toBe(true);
+    expect(switchedTo(fromT1.cta)).toBe("cohere-transcribe-2");
+    expect(switchedTo(fromT1.secondaryCta)).toBe("cohere-transcribe-2-nano");
   });
-  it("is hidden when hardware is not capable", () => {
-    expect(cohere.targeting(ctx({}, { capable: false }))).toBe(false);
+
+  it("does not target users already on a Transcribe 2 model", () => {
+    for (const model of ["cohere-transcribe-2-int8", "cohere-transcribe-2-nano-int8"]) {
+      expect(fromT1.targeting(ctx({ ...onT1, cohere_model: model }))).toBe(false);
+    }
   });
-  it("is hidden under lockdown", () => {
-    expect(cohere.targeting(ctx({}, { capable: true }, true))).toBe(false);
+
+  it("offers Nano first and Transcribe 2 second to Parakeet users in Nano's languages", () => {
+    expect(fromParakeet.targeting(ctx(onParakeet))).toBe(true);
+    expect(fromParakeet.targeting(ctx({ ...onParakeet, language: "bg" }))).toBe(false);
+    expect(fromParakeet.targeting(ctx({ ...onParakeet, stt_backend: "qwen" }))).toBe(false);
+    expect(switchedTo(fromParakeet.cta)).toBe("cohere-transcribe-2-nano");
+    expect(switchedTo(fromParakeet.secondaryCta)).toBe("cohere-transcribe-2");
   });
-  it("is hidden when Cohere is already the active STT model", () => {
-    expect(cohere.targeting(ctx({ parakeet_model: "cohere-transcribe" }))).toBe(false);
+
+  it("retires both personas once either is resolved", () => {
+    for (const id of [COHERE2_FROM_T1_OFFER_ID, COHERE2_FROM_PARAKEET_OFFER_ID]) {
+      expect(fromT1.targeting(ctx({ ...onT1, dismissed_offer_ids: [id] }))).toBe(false);
+      expect(fromParakeet.targeting(ctx({ ...onParakeet, dismissed_offer_ids: [id] }))).toBe(false);
+    }
   });
-  it("is marked devOnly", () => {
-    expect(cohere.devOnly).toBe(true);
+
+  it("links the announcement and opts into Lockdown", () => {
+    for (const offer of [fromT1, fromParakeet]) {
+      expect(offer.link?.url).toBe(COHERE2_ANNOUNCEMENT_URL);
+      expect(offer.allowInLockdown).toBe(true);
+      expect(offer.devOnly).toBeUndefined();
+      expect(offer.paragraphs).toHaveLength(2);
+    }
+  });
+
+  it("makes only the speed claims that hold on each platform", () => {
+    const mac = [offerForPlatform(fromT1, "mac"), offerForPlatform(fromParakeet, "mac")];
+    const windows = [offerForPlatform(fromT1, "windows"), offerForPlatform(fromParakeet, "windows")];
+    for (const offer of mac) {
+      const text = [offer.headline, offer.body, ...offer.paragraphs!.map((p) => p.text)].join(" ");
+      expect(text).not.toMatch(/1\.7 times|1\.5 times|5 times|Faster/);
+      expect(text).toContain("fewer mistakes");
+    }
+    expect(mac[1].headline).toBe("More accurate dictation");
+    expect(mac[0].paragraphs![1].text).toContain("twice as fast");
+    expect(windows[0].paragraphs![0].text).toContain("1.7 times as fast");
+    expect(windows[1].headline).toBe("Faster, more accurate dictation");
+    expect(windows[1].body).toBe(fromParakeet.body);
+  });
+
+  it("shows under Lockdown while offers without the opt-in stay hidden", () => {
+    const locked = ctx({ ...onT1, enhancement_provider: "openai" }, { capable: true }, true);
+    expect(pickOffer(OFFERS, locked, [])?.id).toBe(COHERE2_FROM_T1_OFFER_ID);
+    const unopted = { ...fromT1, id: "plain", allowInLockdown: undefined };
+    expect(pickOffer([unopted], locked, [])).toBeNull();
   });
 });
 
 describe("pickOffer", () => {
-  it("returns the highest-priority eligible offer (Gemini before Cohere)", () => {
-    // includeDevOnly so both are in the pool; Gemini (priority 10) wins.
-    expect(pickOffer(OFFERS, ctx(), [], { includeDevOnly: true })?.id).toBe("gemini-3-5-flash");
-  });
-  it("excludes devOnly offers from the production pool", () => {
-    // Gemini dismissed + Cohere is devOnly -> production pool is empty.
-    expect(pickOffer(OFFERS, ctx(), ["gemini-3-5-flash"])).toBeNull();
-  });
-  it("returns Cohere when devOnly is included and Gemini is dismissed", () => {
-    expect(pickOffer(OFFERS, ctx(), ["gemini-3-5-flash"], { includeDevOnly: true })?.id).toBe(
-      "cohere-transcribe",
-    );
+  it("returns the highest-priority eligible offer", () => {
+    expect(pickOffer(OFFERS, ctx(onT1Config()), [])?.id).toBe("gemini-3-5-flash");
+    expect(pickOffer(OFFERS, ctx(onT1Config()), ["gemini-3-5-flash"])?.id).toBe(COHERE2_FROM_T1_OFFER_ID);
   });
   it("returns null when a dismissed id removes the only eligible offer", () => {
-    // Only Gemini is eligible (Cohere devOnly excluded); dismissing it -> null.
     expect(pickOffer(OFFERS, ctx({ enhancement_provider: "gemini" }), ["gemini-3-5-flash"])).toBeNull();
   });
   it("ignores a targeting predicate that throws", () => {
@@ -100,6 +151,10 @@ describe("pickOffer", () => {
     expect(pickOffer([throwing], ctx(), [], { includeDevOnly: true })).toBeNull();
   });
 });
+
+function onT1Config(): Partial<AppConfig> {
+  return { stt_backend: "cohere", cohere_model: "cohere-transcribe", language: "en" } as Partial<AppConfig>;
+}
 
 describe("History recovery required offer", () => {
   const recovery = OFFERS.find((o) => o.id === "history-recovery-setup")!;

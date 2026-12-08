@@ -2652,8 +2652,10 @@ class WhisperstreamServer:
             ):
                 # Compatibility for lightweight app doubles and older embedding
                 # callers. Production WhisperstreamApp owns the exact property.
+                from ..stt_factory import selected_model_id
+
                 configured_id = (
-                    ModelId.COHERE_TRANSCRIBE_INT8
+                    selected_model_id(self._app.config)
                     if legacy.get("cohere", {}).get("active", False)
                     else ModelId.QWEN3_ASR_06B_INT8
                     if legacy["qwen"]["active"]
@@ -2689,23 +2691,29 @@ class WhisperstreamServer:
                 loaded_artifact_id=loaded,
             )
             if getattr(self._model_lifecycle, "stt_asset_id", None):
-                # The public v3 choice owns FluidAudio assets on Mac, never the
-                # Windows ONNX directory with the same model-family label.
-                from ..macos_stt_manager import macos_stt_model_present, macos_stt_model_root
+                # Parakeet v3 and Transcribe 2 own FluidAudio CoreML assets on
+                # Mac, never the Windows ONNX directories with the same ids.
+                from ..macos_stt_manager import macos_native_model_present, macos_native_model_root
                 from ..model_downloader import model_size_bytes
-                root = macos_stt_model_root()
                 for row in inventory["artifacts"]:
-                    if row["id"] != ModelId.PARAKEET_V3_INT8.value:
+                    model = ModelId(row["id"])
+                    if _native_stt_asset(model) is None:
                         continue
-                    size = model_size_bytes(ModelId.PARAKEET_V3_INT8, root=root) if root else 0
-                    if ModelId.PARAKEET_V3_INT8 not in {configured, loaded}:
+                    root = macos_native_model_root(model)
+                    size = model_size_bytes(model, root=root) if root else 0
+                    if model not in {configured, loaded}:
                         inventory["unused_size_bytes"] += size - row["size_bytes"]
-                    row.update(downloaded=macos_stt_model_present(), size_bytes=size, adapter="fluidaudio")
+                    row.update(downloaded=macos_native_model_present(model), size_bytes=size, adapter="fluidaudio")
             return inventory
 
+        def _native_stt_asset(model_id: ModelId) -> str | None:
+            """Mac lifecycle asset that owns ``model_id``, else None."""
+            owner = getattr(self._model_lifecycle, "stt_asset_for_model", None)
+            return owner(model_id) if callable(owner) else None
+
         def _delete_stt_artifact(model_id: ModelId) -> None:
-            native_asset = getattr(self._model_lifecycle, "stt_asset_id", None)
-            if native_asset and model_id is ModelId.PARAKEET_V3_INT8:
+            native_asset = _native_stt_asset(model_id)
+            if native_asset:
                 result = self._model_lifecycle.execute(ModelOperationRequest(
                     generation=self._next_model_generation(),
                     operation=ModelOperation.DELETE,
@@ -2752,6 +2760,7 @@ class WhisperstreamServer:
             raw_model_id = (body.model_id or "").strip()
             if not raw_model_id and legacy_model in {"parakeet", "qwen", "cohere"}:
                 raw_model_id = (
+                    # The legacy name predates Transcribe 2 and means Transcribe 1.
                     ModelId.COHERE_TRANSCRIBE_INT8.value
                     if legacy_model == "cohere"
                     else ModelId.QWEN3_ASR_06B_INT8.value
@@ -2819,9 +2828,7 @@ class WhisperstreamServer:
                             ),
                         },
                     )
-                delete = (_delete_stt_artifact
-                          if getattr(self._model_lifecycle, "stt_asset_id", None) and model_id is ModelId.PARAKEET_V3_INT8
-                          else delete_model)
+                delete = _delete_stt_artifact if _native_stt_asset(model_id) else delete_model
                 await asyncio.to_thread(delete, model_id)
             except OSError as exc:
                 self._logger.warning(
@@ -5899,7 +5906,6 @@ class WhisperstreamServer:
                 # A Qwen-active install with Parakeet absent must NOT report missing.
                 if self._app.parakeet is None:
                     from ..stt_factory import (
-                        COHERE_MODEL_NAME,
                         QWEN_MODEL_NAME,
                         stt_model_status,
                     )
@@ -5913,7 +5919,7 @@ class WhisperstreamServer:
                     )
                     if not status[active_backend]["downloaded"]:
                         model_name = (
-                            COHERE_MODEL_NAME
+                            self._app.config.cohere_model
                             if active_backend == "cohere"
                             else QWEN_MODEL_NAME
                             if active_backend == "qwen"
@@ -7652,8 +7658,9 @@ class WhisperstreamServer:
             if cancel_event.is_set():
                 raise DownloadCancelled
 
-            native_asset = (getattr(self._model_lifecycle, "stt_asset_id", None)
-                            if target_model is ModelId.PARAKEET_V3_INT8 else None)
+            stt_asset_for_model = getattr(self._model_lifecycle, "stt_asset_for_model", None)
+            native_asset = (stt_asset_for_model(target_model)
+                            if callable(stt_asset_for_model) else None)
             request = ModelOperationRequest(
                 generation=self._next_model_generation(),
                 operation=ModelOperation.ACQUIRE,
@@ -7667,7 +7674,8 @@ class WhisperstreamServer:
                         if backend == "qwen":
                             download_qwen_model(model_dir(target_model), progress_callback=report, cancel_event=cancel_event)
                         elif backend == "cohere":
-                            download_cohere_model(model_dir(target_model), progress_callback=report, cancel_event=cancel_event)
+                            download_cohere_model(model_dir(target_model), progress_callback=report,
+                                                  cancel_event=cancel_event, model=target_model)
                         else:
                             download_model(_selection_from_config(target_config).parakeet_model, model_dir(target_model),
                                            quantization=target_config.parakeet_quantization,

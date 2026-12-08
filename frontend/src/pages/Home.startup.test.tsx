@@ -62,7 +62,7 @@ function renderStartup(
       onRequestOpenLanguagePopup={() => {}}
       onRequestLanguageChange={() => {}}
       onSelectionModeChange={() => {}}
-      onSttBackendChange={() => {}}
+      onSttModelChange={() => {}}
       onShowStatus={() => {}}
       downloadInFlight={false}
       onConfigReload={() => {}}

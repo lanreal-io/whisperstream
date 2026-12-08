@@ -1,4 +1,4 @@
-"""Native-free parent manager for the macOS FluidAudio Parakeet worker."""
+"""Native-free parent managers for the macOS FluidAudio worker (Parakeet, Transcribe 2)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
+from .cohere2_manager import Cohere2Manager
 from .config_manager import get_log_dir
 from .stt_contracts import SttCapabilities
 from .stt_supervisor import SttWorkerSupervisor
@@ -81,6 +82,40 @@ def macos_stt_model_present() -> bool:
     root = macos_stt_model_root()
     return root is not None and all(
         (root / relative).is_file() for relative in MACOS_STT_REQUIRED_ASSETS
+    )
+
+
+def macos_native_model_root(model_id: object) -> Path | None:
+    """FluidAudio folder of the native asset serving ``model_id``, if any."""
+
+    try:
+        from .macos_model_lifecycle import (
+            create_macos_model_storage,
+            native_stt_asset_for_model,
+        )
+
+        asset = native_stt_asset_for_model(model_id)
+        if asset is None:
+            return None
+        return create_macos_model_storage().model_root(asset)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def macos_native_model_present(model_id: object) -> bool:
+    """Whether every pinned file of the native asset serving ``model_id`` exists.
+
+    Presence only, as for Parakeet: the lifecycle verifies hashes on acquire.
+    """
+
+    from .macos_model_lifecycle import native_stt_asset_for_model
+
+    asset = native_stt_asset_for_model(model_id)
+    root = macos_native_model_root(model_id)
+    return (
+        asset is not None
+        and root is not None
+        and all((root / item.path).is_file() for item in asset.inventory)
     )
 
 
@@ -167,7 +202,67 @@ class MacosFluidAudioManager(SupervisedSttManager):
         )
 
 
+class MacosCohere2Manager(Cohere2Manager):
+    """Transcribe 2 / 2 Nano on FluidAudio CoreML in the native macOS worker.
+
+    Same contract as the Windows ONNX manager (text-only preview, dynamic
+    language hint, clean or verbatim, no alignment); the native worker loads
+    the pinned CoreML folder for the artifact from the lifecycle-owned home.
+    """
+
+    _log_tag = "macos-cohere2"
+
+    def __init__(
+        self,
+        *,
+        model_name: str,
+        logger: logging.Logger,
+        worker_path: Path | None = None,
+        worker_environment: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if worker_environment is None:
+            from .macos_model_lifecycle import create_macos_model_storage
+
+            worker_environment = create_macos_model_storage().worker_environment()
+        supervisor = SttWorkerSupervisor(
+            backend=self.engine_id,
+            model_identifier=model_name,
+            diagnostic_dir=get_log_dir() / "stt-workers",
+            logger=logger,
+            command=(str(Path(worker_path or default_macos_stt_worker_path())),),
+            cwd=Path(__file__).resolve().parents[2],
+            environment=dict(worker_environment),
+        )
+        kwargs.pop("model_dir", None)
+        super().__init__(
+            model_name=model_name,
+            logger=logger,
+            model_dir=Path("."),
+            _supervisor=supervisor,
+            **kwargs,
+        )
+
+    def _load_body(self) -> dict[str, Any]:
+        # The worker resolves the folder itself; no path or thread count
+        # crosses the pipe (CoreML schedules its own compute).
+        return {
+            "model_name": self._model_name,
+            "transcript_mode": self._transcript_mode,
+            "forced_language": self._forced_language,
+        }
+
+    def _log_loading(self, *, reason: str) -> None:
+        self._logger.info(
+            "macos cohere2 model loading model=%s mode=%s reason=%s",
+            self._model_name, self._transcript_mode, reason,
+        )
+
+
 __all__ = [
+    "MacosCohere2Manager",
+    "macos_native_model_present",
+    "macos_native_model_root",
     "MACOS_STT_MODEL_NAME",
     "MACOS_STT_REQUIRED_ASSETS",
     "MACOS_STT_WORKER_ENV_VAR",

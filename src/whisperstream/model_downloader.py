@@ -461,6 +461,10 @@ class ModelId(str, Enum):
     PARAKEET_V2_INT8 = "nemo-parakeet-tdt-0.6b-v2"
     QWEN3_ASR_06B_INT8 = "qwen3-asr-0.6b-int8"
     COHERE_TRANSCRIBE_INT8 = "cohere-transcribe-03-2026-int8"
+    # Cohere Transcribe 2 family: Lanreal's ONNX INT8 export of the official
+    # CohereLabs weights, run by the onnxruntime ``cohere2`` worker.
+    COHERE_TRANSCRIBE_2_NANO_INT8 = "cohere-transcribe-2-nano-int8"
+    COHERE_TRANSCRIBE_2_INT8 = "cohere-transcribe-2-int8"
     # Local-LLM GGUFs (kind="gguf" in DOWNLOAD_REGISTRY below). Values match
     # enhancement_models.LOCAL_BUNDLED_MODELS ids exactly.
     STREAM_1_MINI_Q4 = "stream-1-mini"
@@ -562,6 +566,23 @@ COHERE_TRANSCRIBE_FILES = (
 )
 
 
+# Must match cohere2_onnx.REQUIRED_FILES (the worker's load-time check).
+COHERE_TRANSCRIBE_2_FILES = (
+    "preprocessor.onnx",
+    "encoder.int8.onnx",
+    "decoder.int8.onnx",
+    "tokens.txt",
+)
+# The 2B encoder exceeds protobuf's 2 GB limit and keeps external weights.
+COHERE_TRANSCRIBE_2_LARGE_FILES = (
+    "preprocessor.onnx",
+    "encoder.int8.onnx",
+    "encoder.int8.onnx.data",
+    "decoder.int8.onnx",
+    "tokens.txt",
+)
+
+
 DOWNLOAD_REGISTRY: dict[ModelId, ModelSpec] = {
     ModelId.PARAKEET_V3_INT8: ModelSpec(
         id=ModelId.PARAKEET_V3_INT8.value,
@@ -585,6 +606,18 @@ DOWNLOAD_REGISTRY: dict[ModelId, ModelSpec] = {
         id=ModelId.COHERE_TRANSCRIBE_INT8.value,
         files=COHERE_TRANSCRIBE_FILES,
         dir_name="cohere-transcribe-03-2026-int8",
+        backend="cohere",
+    ),
+    ModelId.COHERE_TRANSCRIBE_2_NANO_INT8: ModelSpec(
+        id=ModelId.COHERE_TRANSCRIBE_2_NANO_INT8.value,
+        files=COHERE_TRANSCRIBE_2_FILES,
+        dir_name="cohere-transcribe-2-nano-int8",
+        backend="cohere",
+    ),
+    ModelId.COHERE_TRANSCRIBE_2_INT8: ModelSpec(
+        id=ModelId.COHERE_TRANSCRIBE_2_INT8.value,
+        files=COHERE_TRANSCRIBE_2_LARGE_FILES,
+        dir_name="cohere-transcribe-2-int8",
         backend="cohere",
     ),
     # -------------------------------------------------------------------
@@ -1163,6 +1196,11 @@ def download(
         return
 
     if spec.id not in MODEL_SOURCES:
+        if spec.kind == "stt":
+            raise ValueError(
+                "This speech model is not available to download yet. "
+                "Choose another model, or try again after updating Whisperstream."
+            )
         raise ValueError(
             "This model has no public download. Restore its existing model file "
             "locally, or select an available model in AI Enhancement."

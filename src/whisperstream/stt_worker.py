@@ -373,6 +373,10 @@ def _runtime_for_backend(backend: str) -> Any:
         from .stt_worker_cohere import CohereWorkerRuntime
 
         return CohereWorkerRuntime()
+    if backend == "cohere2":
+        from .stt_worker_cohere2 import Cohere2WorkerRuntime
+
+        return Cohere2WorkerRuntime()
     raise SttWorkerValidationError("worker backend is unavailable")
 
 
