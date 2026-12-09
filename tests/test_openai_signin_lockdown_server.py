@@ -36,6 +36,6 @@ def test_entering_lockdown_ends_a_pending_sign_in(env) -> None:
     client, app = env
     guard = app.openai_session.set_egress_guard.call_args.args[0]
     assert guard() is False
-    assert client.post("/api/lockdown/enable", json={"password": "test-pass-one"}).status_code == 200
+    assert client.post("/api/lockdown/enable", json={"password": "test-pass-one", "keychain_consent": True}).status_code == 200
     app.openai_session.cancel.assert_called()
     assert guard() is True
