@@ -11,7 +11,7 @@ AI Enhancement optionally cleans a completed dictation before Whisperstream inse
 | Local | On this computer | Stream-1 Mini (default), Stream-1, or Customizable (Gemma 4 E2B), each with its own speed check |
 | Ollama | Where the selected Ollama model runs: this computer, another computer, or Ollama Cloud | **Endpoint** and exact **Model** name |
 | Gemini | Google Gemini | **API key** and **Model** |
-| OpenAI | OpenAI | **API key** and **Model** |
+| OpenAI | OpenAI | **ChatGPT plan** sign-in or **API key**, and **Model** |
 | Anthropic | Anthropic | **API key** and **Model** |
 | Custom | The OpenAI-compatible service at your **Base URL** | **Base URL**, **Model**, and **API key** |
 
@@ -27,11 +27,23 @@ For a configured service, wait for the status to show **Connected**. Local setup
 
 The provider controls where cleanup runs. To choose how text is rewritten, see [Profiles and routing](enhancement-profiles-routing.md).
 
+## When Whisperstream asks again
+
+Whisperstream asks for your permission before it first sends text to Ollama, a cloud provider, or a Custom service. Local cleanup does not ask. What your permission covers depends on the provider:
+
+- **Gemini, OpenAI, and Anthropic:** permission covers any model from that provider. Choosing another model does not ask again, and switching back to a provider you already allowed does not ask again either.
+- **OpenAI with a ChatGPT plan or an API key:** each connection method needs its own permission, so switching between them asks again.
+- **Ollama and Custom:** permission covers the endpoint and model shown in the notice. Changing either asks again.
+
+Switching to a provider you have not allowed yet asks first.
+
 ## Choose a cloud model
 
 For Gemini, OpenAI, or Anthropic, open **Model** to choose from a curated list. The **Recommended** label identifies a suggested starting point for that provider.
 
-Whisperstream uses the list bundled with the app and makes no model-list requests. A new release can update the list without changing your saved model IDs or selections. To use a model that is not listed, choose **Custom model name…** and enter its exact identifier. Your provider account must have access to that model.
+Whisperstream uses the list bundled with the app and makes no model-list requests. A new release can update the list without changing your saved model IDs or selections. OpenAI with a ChatGPT plan is the exception: the list shows the models your plan offers, and a saved model the plan does not offer changes to the plan's recommended model.
+
+To use a model that is not listed, choose **Add custom model** and enter its exact model ID. Your provider account must have access to that model.
 
 Cloud providers still need an internet connection and their own account or API access. The bundled model list does not make cloud cleanup available offline.
 
@@ -93,11 +105,34 @@ Google may offer a free tier for eligible accounts and models. Regional availabi
 
 Follow the official [Ollama quickstart](https://docs.ollama.com/quickstart), then enter the server address in **Endpoint** and the exact model name in **Model**. Ollama supports [local and cloud models](https://docs.ollama.com/cloud), so confirm where the selected model runs before enabling enhancement.
 
-### OpenAI or Anthropic
+### OpenAI
 
-Create a provider key, paste it into **API key**, and choose a **Model**. Use the official [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart) or [Anthropic API keys](https://platform.claude.com/settings/keys) page for current account steps. Provider terms and billing apply.
+Under **Connect with**, choose **ChatGPT plan** to use your ChatGPT Plus or Pro plan, or **API key** to use an OpenAI API key. New OpenAI setups without a saved key start on ChatGPT plan.
 
-For Anthropic, the **Workspace ID** field appears only after a connection check reports a workspace problem. Copy the value from Anthropic Console and try again, or use a workspace-scoped API key that does not need this field. The field stays editable while you remain on the page with the same provider and key. Replacing or removing the Anthropic key also clears the saved workspace.
+To use your ChatGPT plan:
+
+1. Select **OpenAI** under **Provider** and review the privacy notice.
+2. Choose **Continue with ChatGPT** and finish signing in on the page that opens in your browser. If you closed it, choose **Open sign-in page again**.
+3. Keep the recommended **Model** or choose another one your plan offers, then complete the standard enablement steps above.
+
+Once you are signed in, **Connection** shows **Using ChatGPT plan** in place of the API key. Cleanup counts toward your plan's usage, and your ChatGPT account's terms and data controls apply. Choose **Manage usage** to review usage in your ChatGPT settings. The same sign-in also serves meeting notes, so you do not need to sign in twice.
+
+If something needs attention, dictation is typed without cleanup until you fix it:
+
+- **Sign in again:** your sign-in expired. Choose **Continue with ChatGPT**.
+- **Usage limit reached:** choose **Manage usage** to review your plan or this app's limit.
+- **This ChatGPT plan can't be used here:** sign-in works with ChatGPT Plus or Pro. Choose **Use an API key** to connect with a key instead.
+- **Model not on your plan:** choose another model.
+
+To stop using your plan, choose **Sign out** in **Connection**, then confirm. This removes the saved sign-in from this device. If enhancement was using your plan, signing out turns AI Enhancement off. ChatGPT sign-in is unavailable while [Lockdown Mode](lockdown-mode.md) is on.
+
+To use an API key instead, create one with the official [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart), paste it into **API key**, and choose a **Model**. OpenAI's API terms and billing apply.
+
+### Anthropic
+
+Create a provider key on the [Anthropic API keys](https://platform.claude.com/settings/keys) page, paste it into **API key**, and choose a **Model**. Provider terms and billing apply.
+
+The the **Workspace ID** field appears only after a connection check reports a workspace problem. Copy the value from Anthropic Console and try again, or use a workspace-scoped API key that does not need this field. The field stays editable while you remain on the page with the same provider and key. Replacing or removing the Anthropic key also clears the saved workspace.
 
 ### Custom
 

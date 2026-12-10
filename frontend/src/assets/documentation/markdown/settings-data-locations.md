@@ -12,7 +12,7 @@ Whisperstream groups settings by feature. Use this map when you know what you wa
 | **Audio** | Input device, recording chimes, chime volume, and Audio While Recording. |
 | **Controls** | Recording shortcuts, last-transcript shortcuts, insertion method, and Live Preview. |
 | **Dictionary** | Boost words, filtered words, word replacements, and CSV import. |
-| **Enhancement** | Provider, model, API key, profile, and app or site routing. |
+| **Enhancement** | Provider, model, API key or ChatGPT sign-in, profile, and app or site routing. |
 | **Transcripts** | History saving, audio saving, retention, search, and deletion. |
 | **Agents** | Agent Speak, voices, and Whisperstream CLI setup for coding agent sessions. |
 | **About** | Version, updates, support, offline documentation, legal documents, and log export. |

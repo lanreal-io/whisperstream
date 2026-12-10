@@ -2,7 +2,7 @@
 
 **Version 1.3**
 
-**Effective 2026-12-08**
+**Effective 2026-12-10**
 
 This Privacy Policy explains how Lanreal Technologies Inc. ("Lanreal,"
 "we," "us," or "our") collects, uses, shares, and retains personal

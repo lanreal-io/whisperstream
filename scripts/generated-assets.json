@@ -4,7 +4,7 @@
   "assets": [
     {
       "path": "frontend/src/assets/documentation/Whisperstream-Documentation.pdf",
-      "sha256": "51e003a79dce33ada9e80ab0ed5f6a4a8defb5c73ca19e5ff29bb07ddcecfb2c",
+      "sha256": "f24b4ab47d1fc99a8f5fe9652787cf4f3e0f377c4da31bda4b7deb7543d2e735",
       "generator": "npm --prefix docs/offline/toolchain run docs:offline"
     },
     {
@@ -14,7 +14,7 @@
     },
     {
       "path": "frontend/src/assets/legal/PRIVACY.pdf",
-      "sha256": "c2df79909fcc2263d8d1be4d63d8b2af4126b5d68b8557583f815ac839424760",
+      "sha256": "bd8722d96cdd910bf69c111a1ee4a47adcbd922b6985896015522374ff4697de",
       "generator": "uv run python scripts/generate-legal-pdfs.py"
     },
     {
