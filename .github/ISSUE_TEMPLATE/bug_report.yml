@@ -24,7 +24,7 @@ body:
       options:
         - Windows 11
         - Windows 10
-        - macOS (beta)
+        - macOS
     validations:
       required: true
   - type: input

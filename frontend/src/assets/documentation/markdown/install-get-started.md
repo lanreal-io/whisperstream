@@ -4,9 +4,8 @@ Whisperstream 2.0.0.
 
 ## Install Whisperstream
 
-Whisperstream supports Windows 10 and Windows 11 on x64 computers. A Mac version
-is available as a beta for Macs with Apple silicon running macOS 14 Sonoma or
-later. Download the free official installer from [Whisperstream](https://whisperstream.io).
+Whisperstream supports Windows 10 and Windows 11 on x64 computers, and
+Macs with Apple silicon running macOS 14 Sonoma or later. Download the free official installer from [Whisperstream](https://whisperstream.io).
 
 ### Windows
 
@@ -20,7 +19,7 @@ Choose **Install just for me** for your Windows account. Choose **Install for an
 
 If you are switching from an earlier installation, back up your data and keep its installer before installing the open-source edition. The switch requires running the new installer yourself.
 
-### Mac (beta)
+### Mac
 
 1. Download and open the Whisperstream disk image (DMG).
 2. Drag Whisperstream to your Applications folder.
