@@ -45,7 +45,7 @@ const INFO: NotesModelInfo = {
 };
 
 const CONFIG = { meeting_keep_audio: true, meeting_audio_retention_days: 0 } as unknown as AppConfig;
-const FINISHED = { meeting_keep_audio: true, meeting_audio_retention_days: 0, meeting_setup_done: true, meeting_consent_shown: true };
+const FINISHED = { meeting_keep_audio: true, meeting_audio_retention_days: 0, meeting_detection_mode: "ask", meeting_setup_done: true, meeting_consent_shown: true };
 const HYDROGEN_PATCH = {
   meeting_notes_mode: "model",
   meeting_notes_provider: "gemini",
@@ -183,6 +183,34 @@ describe("MeetingSetup", () => {
     expect(onCommitConfig).toHaveBeenNthCalledWith(2, FINISHED);
     expect(mockedConsent.getBYOKConsentContext).not.toHaveBeenCalled();
     expect(mocked.getNotesProfiles).not.toHaveBeenCalled();
+  });
+
+  it("asks what happens when a meeting starts first, with Ask first selected", () => {
+    renderSetup();
+    const group = screen.getByRole("radiogroup", { name: "When a meeting starts" });
+    const groups = screen.getAllByRole("radiogroup");
+    expect(groups.indexOf(group)).toBe(0);
+    expect(radio(/^Ask first$/).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByText("Recording starts as soon as a call begins.")).toBeNull();
+  });
+
+  it("saves Record automatically on Done without a separate confirmation", async () => {
+    const { onCommitConfig } = renderSetup();
+    fireEvent.click(radio(/Don't draft notes/));
+    fireEvent.click(radio(/^Record automatically$/));
+    expect(screen.getByText("Recording starts as soon as a call begins.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await done();
+    expect(onCommitConfig).toHaveBeenLastCalledWith({ ...FINISHED, meeting_detection_mode: "auto" });
+  });
+
+  it("saves Do nothing on Done and says how to start meetings", async () => {
+    const { onCommitConfig } = renderSetup();
+    fireEvent.click(radio(/Don't draft notes/));
+    fireEvent.click(radio(/^Do nothing$/));
+    expect(screen.getByText("Start meetings yourself from the tray or your meeting shortcut.")).toBeTruthy();
+    await done();
+    expect(onCommitConfig).toHaveBeenLastCalledWith({ ...FINISHED, meeting_detection_mode: "off" });
   });
 
   it("writes only the finished flags on Skip", async () => {

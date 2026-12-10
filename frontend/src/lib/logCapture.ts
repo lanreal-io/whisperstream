@@ -272,6 +272,7 @@ function getSource(): string {
   if (path === "/hud") return "hud";
   if (path === "/snap-guide") return "snap-guide";
   if (path === "/recording-control") return "recording-control";
+  if (path === "/meeting-indicator") return "meeting-indicator";
   return "main";
 }
 

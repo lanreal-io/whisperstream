@@ -43,6 +43,8 @@ export interface AppConfig {
   meeting_notes_endpoint?: string;
   /** True once the first-meeting consent reminder was shown. */
   meeting_consent_shown?: boolean;
+  /** When another app starts a meeting call: record, ask first, or do nothing. */
+  meeting_detection_mode?: "auto" | "ask" | "off";
   /** True once the first-visit Meetings setup was finished or skipped. */
   meeting_setup_done?: boolean;
   /** `"automatic"` follows Whisperstream's recommended speech model for

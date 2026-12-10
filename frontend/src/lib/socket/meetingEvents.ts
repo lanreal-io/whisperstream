@@ -1,4 +1,5 @@
-import type { LiveSpeakers, LiveSpeakerSpan, MeetingStateSnapshot, MeetingTurn, ProcessingStep } from "../api/meetings";
+import type { LiveSpeakers, LiveSpeakerSpan, MeetingDetectionState, MeetingStateSnapshot, MeetingTurn, ProcessingStep } from "../api/meetings";
+import { parseMeetingDetection } from "../api/meetings";
 import { isPlainRecord } from "./validation";
 
 // Meeting socket events (src/whisperstream/meetings/controller.py and
@@ -37,7 +38,14 @@ export interface MeetingNotesEvent {
   error?: string;
 }
 
+/** Meeting detection for the indicator (meetings/detection.py). Content-free
+ *  apart from the meeting app's display name and icon. */
+export interface MeetingDetectionEvent extends MeetingDetectionState {
+  type: "meeting.detection";
+}
+
 export type MeetingEvent =
+  | MeetingDetectionEvent
   | MeetingStateEvent
   | MeetingTranscriptEvent
   | MeetingSpeakersEvent
@@ -128,6 +136,10 @@ export function parseMeetingEvent(value: Record<string, unknown>): MeetingEvent 
       const live = parseLiveSpeakers(value);
       if (!isStr(value.meeting_id) || !live) return null;
       return { type: "meeting.speakers", meeting_id: value.meeting_id, ...live };
+    }
+    case "meeting.detection": {
+      const detection = parseMeetingDetection(value);
+      return detection ? { type: "meeting.detection", ...detection } : null;
     }
     case "meetings.changed":
       if (!isNullableStr(value.meeting_id ?? null)) return null;

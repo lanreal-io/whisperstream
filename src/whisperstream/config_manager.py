@@ -293,6 +293,9 @@ MEETING_NOTES_ENDPOINT_FIELDS: Dict[str, str] = {
 # Which notes choice is selected: the notes' own model, Same as Enhancement,
 # or Don't draft notes.
 MEETING_NOTES_MODES: tuple[str, ...] = ("model", "enhancement", "off")
+# What happens when another app starts a meeting call: record it, ask first,
+# or do nothing.
+MEETING_DETECTION_MODES: tuple[str, ...] = ("auto", "ask", "off")
 
 
 def _meeting_notes_model_id_ok(value: Any) -> bool:
@@ -523,6 +526,8 @@ class WhisperstreamConfig:
     # Unknown values (including the removed "sherpa") normalize to "auto".
     meeting_diarizer: str = "auto"
     meeting_consent_shown: bool = False
+    # "auto", "ask" or "off"; unknown values load as "ask".
+    meeting_detection_mode: str = "ask"
     # The first-visit Meetings setup was finished or skipped.
     meeting_setup_done: bool = False
     setup_completed: bool = False
@@ -952,6 +957,11 @@ class WhisperstreamConfig:
         if _notes_mode not in MEETING_NOTES_MODES:
             _notes_mode = "enhancement" if _notes_provider == "" else "model"
         merged["meeting_notes_mode"] = _notes_mode
+        _detection_mode = merged.get("meeting_detection_mode")
+        _detection_mode = _detection_mode.strip().lower() if isinstance(_detection_mode, str) else ""
+        merged["meeting_detection_mode"] = (
+            _detection_mode if _detection_mode in MEETING_DETECTION_MODES else "ask"
+        )
 
         content = merged.get("agent_speech_content", "summary")
         merged["agent_speech_content"] = content if content in ("summary", "short", "full") else "summary"
@@ -1539,6 +1549,8 @@ class WhisperstreamConfig:
             normalize_endpoint(self.meeting_notes_endpoint)
         if self.meeting_notes_mode not in MEETING_NOTES_MODES:
             raise ValueError(f"meeting_notes_mode must be one of {MEETING_NOTES_MODES}")
+        if self.meeting_detection_mode not in MEETING_DETECTION_MODES:
+            raise ValueError(f"meeting_detection_mode must be one of {MEETING_DETECTION_MODES}")
         if self.meeting_diarizer not in MEETING_DIARIZER_CHOICES:
             raise ValueError(f"meeting_diarizer must be one of {MEETING_DIARIZER_CHOICES}")
 

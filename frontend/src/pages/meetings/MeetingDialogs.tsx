@@ -208,6 +208,30 @@ export function DeleteAllAudioDialog({
   );
 }
 
+export function AutoRecordDialog({
+  onConfirm,
+  onCancel,
+}: {
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Frame
+      labelledBy="auto-record-heading"
+      title="Record meetings automatically?"
+      confirmLabel="Turn on"
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+      qa="auto-record-dialog"
+    >
+      <p className="text-[12.5px] text-steel leading-relaxed">
+        Whisperstream will start recording as soon as a call begins. Some places require everyone
+        on a call to agree to be recorded, so let people know.
+      </p>
+    </Frame>
+  );
+}
+
 export function MergeSpeakersDialog({
   source,
   speakers,

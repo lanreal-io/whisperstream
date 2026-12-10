@@ -496,3 +496,16 @@ describe("meeting socket events", () => {
     expect(parseAppSocketEvent({ type: "meeting.transcript", meeting_id: "m1", turns: [{ speaker_id: "mic" }] })).toBeNull();
   });
 });
+
+describe("meeting indicator handoff", () => {
+  it("a start request opens the Start dialog", async () => {
+    renderMeetings(IDLE, { request: { view: { view: "list" }, nonce: 1, start: true } });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("an open request shows that meeting", async () => {
+    renderMeetings(IDLE, { request: { view: { view: "meeting", id: "m1" }, nonce: 1 } });
+    await waitFor(() => expect(mocked.getMeeting).toHaveBeenCalledWith("m1"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

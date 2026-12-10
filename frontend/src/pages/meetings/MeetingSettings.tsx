@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnchoredPopover } from "../../components/AnchoredPopover";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
+import { ModeSelector } from "../../components/ModeSelector";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import { SettingsGroup } from "../../components/SettingsGroup";
 import { SettingsSection as Section } from "../../components/SettingsSection";
@@ -22,7 +23,7 @@ import { errorType } from "../../lib/logCapture";
 import { meetingShortcutConflict } from "../../lib/shortcutConflict";
 import type { AppEvent } from "../../lib/socket/events";
 import { ChevronGlyph } from "./icons";
-import { DeleteAllAudioDialog } from "./MeetingDialogs";
+import { AutoRecordDialog, DeleteAllAudioDialog } from "./MeetingDialogs";
 import { NotesProfileMenu, WhereBadge } from "./NotesProfileMenu";
 import { NotesModelOptions, notesMode, useNotesModelFlow } from "./notesModel";
 import { BackLink } from "./ProcessingView";
@@ -199,7 +200,14 @@ export function MeetingSettings({
       </div>
 
       <div>
-        <SettingsGroup first title="Notes" id="meeting-settings-notes">
+        <SettingsGroup first title="Detection" id="meeting-settings-detection">
+          <DetectionModeRow
+            mode={config.meeting_detection_mode ?? "ask"}
+            onChange={(mode) => onConfigChange({ meeting_detection_mode: mode })}
+          />
+        </SettingsGroup>
+
+        <SettingsGroup title="Notes" id="meeting-settings-notes">
           {/* Don't draft notes dims these two and shows auto-draft off; both
               come back as they were when a model is chosen again. */}
           <Section
@@ -492,5 +500,59 @@ function ProfilePicker({
         </AnchoredPopover>
       )}
     </>
+  );
+}
+
+export type DetectionMode = "auto" | "ask" | "off";
+
+export const DETECTION_OPTIONS: { value: DetectionMode; label: string }[] = [
+  { value: "auto", label: "Record automatically" },
+  { value: "ask", label: "Ask first" },
+  { value: "off", label: "Do nothing" },
+];
+
+/** "When a meeting starts": Record automatically saves only after the
+ *  one-time confirmation's Turn on; Cancel keeps the previous mode. */
+function DetectionModeRow({
+  mode,
+  onChange,
+}: {
+  mode: DetectionMode;
+  onChange: (mode: DetectionMode) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <div className="py-3" data-testid="meeting-settings-detection-mode">
+      <Section
+        index={0}
+        title="When a meeting starts"
+        description="Works with Zoom, Teams, Google Meet, Slack, FaceTime and Webex."
+      >
+        <ModeSelector
+          value={mode}
+          options={DETECTION_OPTIONS}
+          ariaLabel="When a meeting starts"
+          onChange={(next) => {
+            if (next === mode) return;
+            if (next === "auto") setConfirming(true);
+            else onChange(next);
+          }}
+        />
+        {mode === "off" && (
+          <div className="text-[11px] text-steel mt-2" aria-live="polite">
+            Start meetings yourself from the tray or your meeting shortcut.
+          </div>
+        )}
+      </Section>
+      {confirming && (
+        <AutoRecordDialog
+          onConfirm={() => {
+            setConfirming(false);
+            onChange("auto");
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </div>
   );
 }

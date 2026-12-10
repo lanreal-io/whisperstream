@@ -48,6 +48,19 @@ def _no_platform_diarizer_engines(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_native_meeting_detection(monkeypatch):
+    """Server tests never poll the real microphone for other apps' calls.
+
+    Meeting detection tests pass a fake probe to ``MeetingDetector``.
+    """
+    from whisperstream.meetings import mic_activity
+
+    monkeypatch.setattr(
+        mic_activity, "create_mic_activity_probe", mic_activity.UnavailableMicActivityProbe
+    )
+
+
+@pytest.fixture(autouse=True)
 def _isolate_agent_plugin_variant(monkeypatch):
     """Plugin fixtures default to production grammar even from a dev terminal.
 
@@ -111,6 +124,7 @@ _BACKGROUND_OWNERS = (
     ("whisperstream.keyboard_shortcuts", "WindowsShortcutAdapter", lambda owner: owner._queue, _close_shortcut_adapter),
     ("whisperstream.meetings.controller", "MeetingController", None, lambda owner, _: owner.shutdown()),
     ("whisperstream.meetings.notes_service", "MeetingNotesService", None, lambda owner, _: owner.shutdown()),
+    ("whisperstream.meetings.detection", "MeetingDetector", None, lambda owner, _: owner.close()),
 )
 _owned_by_test: list | None = None
 _broader_fixture_depth = 0

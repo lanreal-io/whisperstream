@@ -30,7 +30,8 @@ Apple references (CoreAudio ``AudioHardware.h`` / ``AudioHardwareBase.h``):
 ``kAudioStreamPropertyTerminalType``, ``kAudioHardwarePropertyDevices``,
 ``kAudioDevicePropertyDeviceIsRunningSomewhere``,
 ``kAudioHardwarePropertyProcessObjectList``, ``kAudioProcessPropertyPID`` and
-``kAudioProcessPropertyIsRunningOutput`` (macOS 14.2+).
+``kAudioProcessPropertyIsRunningOutput`` (macOS 14.2+), plus
+``kAudioProcessPropertyIsRunningInput`` (macOS 14.4+) for meeting detection.
 """
 
 from __future__ import annotations
@@ -69,6 +70,7 @@ _SELECTOR_RUNNING_SOMEWHERE = _fourcc("gone")
 _SELECTOR_PROCESSES = _fourcc("prs#")
 _SELECTOR_PROCESS_PID = _fourcc("ppid")
 _SELECTOR_PROCESS_RUNNING_OUTPUT = _fourcc("piro")
+_SELECTOR_PROCESS_RUNNING_INPUT = _fourcc("piri")
 
 # kAudioDeviceTransportType* values.
 TRANSPORT_BUILT_IN = _fourcc("bltn")
@@ -230,6 +232,11 @@ class _NativeOutputRouteBridge:
 
     def process_running_output(self, process: int) -> bool:
         return self._u32(process, _SELECTOR_PROCESS_RUNNING_OUTPUT) == 1
+
+    def process_running_input(self, process: int) -> bool | None:
+        """Whether the process is capturing audio; None when unreadable (pre-14.4)."""
+        raw = self._u32(process, _SELECTOR_PROCESS_RUNNING_INPUT)
+        return None if raw is None else raw == 1
 
     def default_output_device(self) -> int | None:
         device = self._u32(_AUDIO_OBJECT_SYSTEM, _SELECTOR_DEFAULT_OUTPUT)

@@ -2,6 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { StartupFailureCurtain } from "./components/StartupFailureCurtain";
 import { LoadingCurtain } from "./components/LoadingCurtain";
 import {
+  type ComponentProps,
   type ComponentType,
   lazy,
   Suspense,
@@ -20,6 +21,7 @@ import { Agents } from "./pages/Agents";
 import { Dictionary } from "./pages/Dictionary";
 import { Transcripts } from "./pages/Transcripts";
 import { Meetings } from "./pages/Meetings";
+import { MEETING_INDICATOR_REQUEST_EVENT, parseMeetingIndicatorRequest } from "./lib/meetingIndicator";
 import { useMeetingState } from "./pages/meetings/useMeetingState";
 import { Enhancement } from "./pages/Enhancement";
 import { About } from "./pages/About";
@@ -420,6 +422,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     !lockStatus.enabled && lockStatus.historyDisabled !== true,
   );
   const [recoverySetupRequest, setRecoverySetupRequest] = useState(0);
+  /** The meeting indicator's Open (a saved meeting) or Record (Start dialog). */
+  const [meetingsRequest, setMeetingsRequest] = useState<ComponentProps<typeof Meetings>["request"]>(null);
   // Where to go back to once the required recovery setup finishes (Meetings
   // opens it on Transcripts); null stays on Transcripts.
   const [recoverySetupReturn, setRecoverySetupReturn] = useState<TabId | null>(null);
@@ -921,6 +925,29 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       backendDisconnectPopupShown = false;
     }
   }, [connected, everConnected, reconnectAttempt, lastDisconnectAt]);
+
+  // The meeting indicator hands over to Meetings: Open shows the saved
+  // meeting; Record opens the Start dialog with its recording reminder.
+  useEffect(() => {
+    let unlistenPromise: Promise<() => void> | null = null;
+    try {
+      unlistenPromise = listen(MEETING_INDICATOR_REQUEST_EVENT, (event) => {
+        const request = parseMeetingIndicatorRequest(event.payload);
+        if (!request) return;
+        setTab("meetings");
+        setMeetingsRequest((prev) => ({
+          view: request.kind === "open" ? { view: "meeting", id: request.meeting_id } : { view: "list" },
+          start: request.kind === "start",
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      });
+    } catch {
+      /* not in Tauri context */
+    }
+    return () => {
+      unlistenPromise?.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
 
   // popup-update:fetch responder; see lastUpdatePayload.
   useEffect(() => {
@@ -2119,6 +2146,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             capabilities={dailyCapabilities}
             recovery={historyRecovery}
             onNavigate={(t) => setTab(t)}
+            request={meetingsRequest}
             advancedCapabilities={advancedCapabilities}
             onOpenRecoverySetup={() => {
               setRecoverySetupReturn("meetings");

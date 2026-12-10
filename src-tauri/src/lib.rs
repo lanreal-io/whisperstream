@@ -185,6 +185,21 @@ fn show_main_window(window: &tauri::WebviewWindow) {
     }
 }
 
+/// The meeting indicator's Open and Record bring Settings forward on Meetings.
+/// It emits the navigation itself; this only shows the main window.
+#[tauri::command]
+fn show_main_window_from_overlay(app: tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    windows_window_lifecycle::show_main_window(&app);
+    #[cfg(target_os = "macos")]
+    macos_window_lifecycle::show_main_window(&app);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    if let Some(window) = app.get_webview_window("main") {
+        show_main_window(&window);
+        let _ = window.set_focus();
+    }
+}
+
 fn starts_minimized<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
@@ -572,6 +587,7 @@ pub fn run() {
             set_hud_window_borderless_visibility,
             redraw_current_window,
             hide_recording_control_window,
+            show_main_window_from_overlay,
             set_hud_window_region,
             hide_and_clear_hud_window_region,
             set_hud_window_focusable,

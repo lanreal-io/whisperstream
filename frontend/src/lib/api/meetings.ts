@@ -261,6 +261,49 @@ export function getMeetingState(): Promise<MeetingStateSnapshot> {
   return request("/api/meetings/state");
 }
 
+/** What meeting detection shows: a call to offer recording (`detected`), a
+ *  meeting it just started (`auto_started`), or a call that seems over while
+ *  recording (`ended`). `app` is a display name such as "Zoom". */
+export type MeetingDetectionPhase = "idle" | "detected" | "auto_started" | "ended";
+
+export interface MeetingDetectionState {
+  state: MeetingDetectionPhase;
+  app: string | null;
+  /** A data: URI for the app icon or site favicon, when one was found. */
+  icon: string | null;
+}
+
+export const IDLE_MEETING_DETECTION: MeetingDetectionState = { state: "idle", app: null, icon: null };
+
+export function parseMeetingDetection(value: unknown): MeetingDetectionState | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const state = v.state;
+  if (state !== "idle" && state !== "detected" && state !== "auto_started" && state !== "ended") return null;
+  const app = typeof v.app === "string" && v.app ? v.app : null;
+  const icon = typeof v.icon === "string" && v.icon.startsWith("data:image/") ? v.icon : null;
+  return { state, app, icon };
+}
+
+async function detectionRequest(path: string, method: "GET" | "POST"): Promise<MeetingDetectionState> {
+  const raw = await request<unknown>(path, method === "POST" ? { method } : undefined);
+  return parseMeetingDetection(raw) ?? IDLE_MEETING_DETECTION;
+}
+
+export function getMeetingDetection(): Promise<MeetingDetectionState> {
+  return detectionRequest("/api/meetings/detection", "GET");
+}
+
+/** Not now: quiet this call until its app lets go of the microphone. */
+export function dismissMeetingDetection(): Promise<MeetingDetectionState> {
+  return detectionRequest("/api/meetings/detection/dismiss", "POST");
+}
+
+/** Keep recording: clear the call-ended suggestion. */
+export function keepMeetingRecording(): Promise<MeetingDetectionState> {
+  return detectionRequest("/api/meetings/detection/keep", "POST");
+}
+
 /** Explicit user action only: ask macOS for System Audio Recording, or open
  *  its Privacy & Security pane. Content-free outcome. */
 export interface ComputerAudioPermissionOutcome {
