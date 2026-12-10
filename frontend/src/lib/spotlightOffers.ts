@@ -218,19 +218,19 @@ const COHERE2_FROM_T1_MAC: SpotlightParagraph[] = [
 const COHERE2_FROM_PARAKEET_WINDOWS: SpotlightParagraph[] = [
   {
     lead: "Cohere Transcribe 2 Nano",
-    text: "makes about 18% fewer mistakes than NVIDIA Parakeet and runs about 1.5 times as fast.",
+    text: "is our new default, replacing NVIDIA Parakeet, the leading local model for years. It makes about 18% fewer mistakes and runs about 1.5 times as fast.",
   },
   {
-    text: "For the best accuracy, Cohere Transcribe 2 makes about 30% fewer mistakes than Parakeet. It's a larger download and takes about 3 times as long as Nano.",
+    text: "For even higher accuracy, Cohere Transcribe 2 is slower but makes about 30% fewer mistakes than Parakeet.",
   },
 ];
 const COHERE2_FROM_PARAKEET_MAC: SpotlightParagraph[] = [
   {
     lead: "Cohere Transcribe 2 Nano",
-    text: "makes about 18% fewer mistakes than NVIDIA Parakeet.",
+    text: "is our new default, replacing NVIDIA Parakeet, the leading local model for years. It makes about 18% fewer mistakes.",
   },
   {
-    text: "For the best accuracy, Cohere Transcribe 2 makes about 30% fewer mistakes than Parakeet. It's a larger download and takes about 4 times as long as Nano.",
+    text: "For even higher accuracy, Cohere Transcribe 2 is slower but makes about 30% fewer mistakes than Parakeet.",
   },
 ];
 const joinParagraphs = (paragraphs: SpotlightParagraph[]) =>

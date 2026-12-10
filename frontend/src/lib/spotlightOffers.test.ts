@@ -120,6 +120,10 @@ describe("Cohere Transcribe 2 offers", () => {
     expect(mac[0].paragraphs![1].text).toContain("twice as fast");
     expect(windows[0].paragraphs![0].text).toContain("1.7 times as fast");
     expect(windows[1].headline).toBe("Faster, more accurate dictation");
+    expect(windows[1].paragraphs![0].text).toContain("1.5 times as fast");
+    for (const offer of [mac[1], windows[1]]) {
+      expect(offer.paragraphs![0].text).toContain("our new default, replacing NVIDIA Parakeet");
+    }
     expect(windows[1].body).toBe(fromParakeet.body);
   });
 
