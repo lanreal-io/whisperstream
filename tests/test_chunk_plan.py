@@ -88,7 +88,7 @@ def test_user_set_plan_applies_to_every_model():
 
 def test_client_payload_reports_the_effective_plan():
     payload = ConfigManager.client_dict(_local(FINETUNED_ID))
-    assert payload["enhancement_words_per_chunk"] == 300
+    assert payload["enhancement_words_per_chunk"] == 150
     assert payload["enhancement_limit_first_chunk"] is False
     assert payload["enhancement_chunk_plan_custom"] is False
 
@@ -117,7 +117,7 @@ class TestApplyChunkPlanEdit:
             _local(FINETUNED_ID), {"enhancement_limit_first_chunk": True}
         )
         assert updated.enhancement_chunk_plan_custom is True
-        assert updated.enhancement_words_per_chunk == 300
+        assert updated.enhancement_words_per_chunk == 150
         assert updated.enhancement_limit_first_chunk is True
 
     def test_unrelated_save_keeps_automatic(self):
@@ -167,7 +167,7 @@ def test_config_route_follows_model_until_user_edits():
 
     with TestClient(server.fastapi) as client:
         shown = client.get("/api/config").json()
-        assert (shown["enhancement_words_per_chunk"], shown["enhancement_limit_first_chunk"]) == (300, False)
+        assert (shown["enhancement_words_per_chunk"], shown["enhancement_limit_first_chunk"]) == (150, False)
 
         # Switching to a general model changes the automatic plan.
         saved = client.put(
@@ -188,4 +188,4 @@ def test_config_route_follows_model_until_user_edits():
         saved = client.put(
             "/api/config", json={"enhancement_chunk_plan_custom": False}
         ).json()
-        assert (saved["enhancement_words_per_chunk"], saved["enhancement_limit_first_chunk"]) == (300, False)
+        assert (saved["enhancement_words_per_chunk"], saved["enhancement_limit_first_chunk"]) == (150, False)

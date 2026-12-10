@@ -42,10 +42,11 @@ class ChunkPlan:
 # onto different chunk boundaries. The active model selects one through
 # enhancement_models.cleanup_chunk_plan until the user sets their own values.
 # Standard: round 03's plan, chosen from the GPU spike, for cloud and general
-# models. Fine-tuned: the evaluated November 2026 plan (owner decision) for
-# models trained on Whisperstream's cleanup task.
+# models. Fine-tuned: 150-word chunks for models trained on Whisperstream's
+# cleanup task (owner decision, December 2026 chunk-size sweep: level with 300
+# on quality, and Stream-1's largest chunk fits the 5 s timeout on Apple M5).
 STANDARD_CHUNK_PLAN = ChunkPlan(target_words=120, limit_first_chunk=True)
-FINETUNED_CHUNK_PLAN = ChunkPlan(target_words=300, limit_first_chunk=False)
+FINETUNED_CHUNK_PLAN = ChunkPlan(target_words=150, limit_first_chunk=False)
 # Size of the optional shorter first chunk (enhancement_limit_first_chunk).
 PRODUCTION_FIRST_TARGET_WORDS = 60
 
@@ -84,7 +85,7 @@ def chunk_for_cleanup(
         return []
 
     first_target = first_target_words if first_target_words is not None else target_words
-    # Keep the one-third tail rule (120 -> 40, 300 -> 100) while scaling with a user's
+    # Keep the one-third tail rule (120 -> 40, 150 -> 50) while scaling with a user's
     # target. A fixed 40-word tail would otherwise swallow an entire extra
     # chunk when the configured target is small.
     tail_target = (
