@@ -1,26 +1,17 @@
 """Regression tests for the keyboard modifier-mirror desync bugs.
 
-Root cause (shared by both bugs): ``suppress_self_events()`` makes
-``_on_press`` / ``_on_release`` early-return WITHOUT updating ``_pressed`` so
-synthetic injection keystrokes can't re-enter the hotkey logic. That also
-swallows genuine user key events that land inside the injection window + its
-grace tail, so the ``_pressed`` software mirror drifts from the real keyboard.
+- **Bug A (keystroke contamination):** the ``_pressed`` mirror can miss a
+  physically-held Ctrl/Alt (a press the hook never saw), so the injector's
+  modifier-release guard would release nothing and keystroke-mode typing would
+  run with the modifier held. ``snapshot_held_modifiers`` is authoritative on
+  the real OS key state (``GetAsyncKeyState``), unioned with the mirror.
 
-- **Bug A (keystroke contamination):** the mirror MISSES a physically-held
-  Ctrl/Alt, so the injector's modifier-release guard (which reads
-  ``snapshot_held_modifiers``) releases nothing and keystroke-mode typing runs
-  with the modifier held -> every char becomes a chord (VSCode opens/creates
-  files). Fixed by making ``snapshot_held_modifiers`` authoritative on the real
-  OS key state (``GetAsyncKeyState``), unioned with the mirror.
+- **Bug B (phantom paste_last):** releases made during an injection used to be
+  swallowed by a suppression window, leaving phantom keys that re-fired
+  paste_last. Synthetic input is now excluded by marker instead
+  (``test_windows_synthetic_marker.py``), so those releases reach the mirror.
 
-- **Bug B (phantom paste_last):** the mirror RETAINS phantom keys after a
-  paste_last (the ctrl+alt+v releases land during suppression), so a bare Left
-  Ctrl press completes the stuck ctrl+alt+v and re-fires paste_last "every other
-  time." Fixed by reconciling ``_pressed`` to OS truth when the suppression
-  window closes.
-
-These tests monkeypatch ``_physical_key_down`` so the OS oracle is deterministic
-and the mirror can be driven into divergence on purpose.
+These tests monkeypatch ``_physical_key_down`` so the OS oracle is deterministic.
 """
 
 from __future__ import annotations
@@ -39,16 +30,10 @@ if sys.platform != "win32":
 
 from pynput.keyboard import Key, KeyCode
 
-from whisperstream import keyboard_shortcuts
 from whisperstream.keyboard_shortcuts import (
     KeyboardShortcutManager,
     _canon_to_vk,
-    _SUPPRESS_GRACE_S,
 )
-
-# One grace cycle plus a small buffer for Timer scheduling jitter (mirrors
-# test_self_event_suppression).
-_GRACE_WAIT = _SUPPRESS_GRACE_S + 0.05
 
 pytestmark = pytest.mark.usefixtures("mock_shortcut_listeners")
 
@@ -79,20 +64,6 @@ def _flush_queue(m: KeyboardShortcutManager) -> None:
     done = __import__("threading").Event()
     m._queue.put(done.set)
     done.wait(timeout=2.0)
-
-
-@pytest.fixture
-def controlled_timers(monkeypatch):
-    """Capture suppression timers so these tests do not depend on thread timing."""
-    timers = []
-
-    def make_timer(delay_s, callback):
-        timer = MagicMock(delay_s=delay_s, callback=callback)
-        timers.append(timer)
-        return timer
-
-    monkeypatch.setattr(keyboard_shortcuts, "_new_suppress_timer", make_timer)
-    return timers
 
 
 def _vk(key: Key) -> int:
@@ -165,108 +136,29 @@ class TestSnapshotUsesOsState:
 
 
 # ---------------------------------------------------------------------------
-# Bug B: _reconcile_pressed_with_os repairs the mirror
-# ---------------------------------------------------------------------------
-
-class TestReconcilePressedWithOs:
-    def test_drops_phantom_keys(self):
-        m = _make_manager()
-        m._pressed.update({Key.ctrl_l, Key.alt_l, ord("v")})
-        m._physical_key_down = lambda vk: False  # nothing physically down
-
-        m._reconcile_pressed_with_os()
-
-        assert m._pressed == set()
-
-    def test_keeps_genuinely_held_and_drops_phantom(self):
-        m = _make_manager()
-        m._pressed.update({Key.ctrl_l, Key.alt_l, ord("v")})
-        down = {_vk(Key.ctrl_l)}  # user still holds Ctrl; alt+v are phantom
-        m._physical_key_down = lambda vk: vk in down
-
-        m._reconcile_pressed_with_os()
-
-        assert Key.ctrl_l in m._pressed
-        assert Key.alt_l not in m._pressed
-        assert ord("v") not in m._pressed
-
-    def test_adds_held_modifier_missing_from_mirror(self):
-        m = _make_manager()
-        assert m._pressed == set()
-        down = {_vk(Key.ctrl_l)}
-        m._physical_key_down = lambda vk: vk in down
-
-        m._reconcile_pressed_with_os()
-
-        assert Key.ctrl_l in m._pressed
-
-    def test_leaves_unmappable_phantom_alone(self):
-        """An ordinal with no resolvable VK can't be verified, so it is
-        conservatively left in place rather than dropped."""
-        m = _make_manager()
-        m._pressed.add(ord("§"))
-        m._physical_key_down = lambda vk: False
-
-        m._reconcile_pressed_with_os()
-
-        assert ord("§") in m._pressed
-
-
-# ---------------------------------------------------------------------------
-# Wiring: closing the suppression window reconciles the mirror
-# ---------------------------------------------------------------------------
-
-class TestSuppressionCloseReconciles:
-    def test_grace_timer_reconciles_pressed(self, controlled_timers):
-        m = _make_manager()
-        m._physical_key_down = lambda vk: False
-        # Phantom: user pressed ctrl+alt+v then released them while suppression
-        # was active, so the releases were swallowed and the mirror still holds.
-        m._pressed.update({Key.ctrl_l, Key.alt_l, ord("v")})
-
-        with m.suppress_self_events():
-            _release(m, KeyCode.from_char("v"), Key.alt_l, Key.ctrl_l)
-
-        # Mirror is still phantom until the grace timer fires + reconciles.
-        assert m._pressed
-        assert len(controlled_timers) == 1
-        controlled_timers[0].callback()
-        assert m._pressed == set()
-
-
-# ---------------------------------------------------------------------------
-# End-to-end Bug B: no spurious paste_last on a bare Ctrl after a paste_last
-# whose key releases were swallowed by the suppression window.
+# Bug B: no spurious paste_last on a bare Ctrl after a paste_last
 # ---------------------------------------------------------------------------
 
 class TestNoSpuriousPasteLast:
-    def test_bare_ctrl_does_not_refire_paste_last(self, controlled_timers):
+    def test_bare_ctrl_does_not_refire_paste_last(self):
         m = _make_manager()
         cb = MagicMock()
         m.register_extra_hotkey("ctrl+alt+v", cb, key="paste_last")
         m._physical_key_down = lambda vk: False
 
-        # Genuine paste_last fires once.
         _press(m, Key.ctrl_l, Key.alt_l, KeyCode.from_char("v"))
         _flush_queue(m)
         assert cb.call_count == 1
 
-        # The key releases land inside the injection's suppression window and are
-        # swallowed -- without reconciliation, alt+v stay phantom-stuck.
+        # Releases made while paste_last delivers are ordinary physical events.
         with m.suppress_self_events():
             _release(m, KeyCode.from_char("v"), Key.alt_l, Key.ctrl_l)
-        assert len(controlled_timers) == 1
-        controlled_timers[0].callback()
-        assert m._pressed == set()  # reconciled away the phantom keys
+        assert m._pressed == set()
 
-        # Bare Left Ctrl cycles must NOT re-fire paste_last ("every other time").
         _press(m, Key.ctrl_l)
         _flush_queue(m)
         _release(m, Key.ctrl_l)
         _press(m, Key.ctrl_l)
         _flush_queue(m)
 
-        assert cb.call_count == 1, (
-            "paste_last re-fired on a bare Ctrl press -- phantom alt+v are stuck "
-            "in _pressed (suppression window swallowed their release)"
-        )
+        assert cb.call_count == 1

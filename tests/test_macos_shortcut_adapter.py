@@ -978,7 +978,20 @@ def test_standalone_letter_recording_binding_does_not_consume_typing(letter) -> 
 
 @pytest.mark.parametrize("gesture", ["push_to_talk", "toggle"])
 def test_extra_modifier_rejects_activation_without_swallowing_chord(gesture) -> None:
-    manager, factory = _manager()
+    held: set[int] = set()
+    manager, factory = _manager(physical=lambda code: code in held)
+    original = manager._handle_event
+
+    def track_physical(event: MacKeyEvent) -> bool:
+        # The physical keyboard state follows the keys this test holds.
+        if event.identity is not None and event.identity[0] == "key":
+            if event.transition is ShortcutTransition.PRESSED:
+                held.add(event.identity[1])
+            else:
+                held.discard(event.identity[1])
+        return original(event)
+
+    manager._handle_event = track_physical
     calls = []
     register = getattr(manager, f"register_{gesture}")
     register("right shift", lambda: calls.append("begin"), lambda: calls.append("end"))
@@ -1531,3 +1544,168 @@ def test_closed_adapter_rejects_capture_without_listener_or_callback() -> None:
     assert not manager.capture_active
     assert factory.listeners == []
     assert manager.last_listener_failure is ShortcutFailure.LISTENER_DISABLED
+
+
+# ---------------------------------------------------------------------------
+# Stale modifier repair and content-free rejection diagnostics (Windows parity)
+# ---------------------------------------------------------------------------
+
+
+def _diagnosing_manager(
+    physical: Callable[[int], bool],
+) -> tuple[MacosShortcutAdapter, FakeListenerFactory, MagicMock]:
+    manager, factory = _manager(physical=physical)
+    logger = MagicMock()
+    manager._logger = logger
+    return manager, factory, logger
+
+
+def _info_lines(manager: MacosShortcutAdapter, logger: MagicMock) -> list[str]:
+    done = threading.Event()
+    manager._queue_callback(done.set)
+    assert done.wait(1.0)
+    return [call.args[0] % call.args[1:] for call in logger.info.call_args_list]
+
+
+def test_stale_command_no_longer_blocks_a_right_shift_toggle() -> None:
+    manager, factory, logger = _diagnosing_manager(lambda _code: False)
+    calls: list[str] = []
+    manager.register_toggle("right shift", lambda: calls.append("start"), lambda: calls.append("stop"))
+    listener = factory.listeners[0]
+    try:
+        listener.emit_key(55, ShortcutTransition.PRESSED)  # its release was lost
+        listener.emit_key(60, ShortcutTransition.PRESSED)
+        _wait_for(lambda: calls == ["start"])
+        assert ("key", 55) not in manager._pressed
+        assert any(
+            line == "hotkey modifier state repaired dropped=cmd"
+            for line in _info_lines(manager, logger)
+        )
+    finally:
+        manager.close()
+
+
+def test_held_extra_modifier_rejection_logs_once_per_cooldown() -> None:
+    manager, factory, logger = _diagnosing_manager(lambda code: code == 55)
+    calls: list[str] = []
+    manager.register_toggle("right shift", lambda: calls.append("start"), lambda: calls.append("stop"))
+    listener = factory.listeners[0]
+    try:
+        listener.emit_key(55, ShortcutTransition.PRESSED)
+        for _ in range(3):
+            listener.emit_key(60, ShortcutTransition.PRESSED)
+            listener.emit_key(60, ShortcutTransition.RELEASED)
+        assert _info_lines(manager, logger) == [
+            "hotkey press rejected key=right shift mode=toggle "
+            "reason=extra_modifiers held=cmd",
+        ]
+        assert calls == []
+    finally:
+        manager.close()
+
+
+def test_profile_rejection_logs_slot_name_not_profile_identity() -> None:
+    manager, factory, logger = _diagnosing_manager(lambda code: code == 56)
+    manager.register_profile_hotkeys({"client-alpha": "cmd+k"}, lambda _p: None)
+    listener = factory.listeners[0]
+    try:
+        listener.emit_key(56, ShortcutTransition.PRESSED)
+        listener.emit_key(55, ShortcutTransition.PRESSED)
+        listener.emit_key(40, ShortcutTransition.PRESSED)
+        lines = _info_lines(manager, logger)
+        assert any("mode=profile reason=extra_modifiers" in line for line in lines)
+        assert not any("client-alpha" in line for line in lines)
+    finally:
+        manager.close()
+
+
+def test_missed_toggle_release_recovers_on_the_next_press(monkeypatch) -> None:
+    clock = [100.0]
+    monkeypatch.setattr(macos_shortcuts_module.time, "monotonic", lambda: clock[0])
+    manager, factory, logger = _diagnosing_manager(lambda _code: False)
+    calls: list[str] = []
+    manager.register_toggle("f5", lambda: calls.append("start"), lambda: calls.append("stop"))
+    listener = factory.listeners[0]
+    try:
+        listener.emit_key(96, ShortcutTransition.PRESSED)  # release never arrives
+        clock[0] += 5.0
+        listener.emit_key(96, ShortcutTransition.PRESSED)
+        _wait_for(lambda: calls == ["start", "stop"])
+        assert (
+            "hotkey press recovered key=f5 mode=toggle reason=already_active"
+            in _info_lines(manager, logger)
+        )
+    finally:
+        manager.close()
+
+
+def test_auto_repeat_neither_recovers_nor_logs(monkeypatch) -> None:
+    clock = [100.0]
+    monkeypatch.setattr(macos_shortcuts_module.time, "monotonic", lambda: clock[0])
+    manager, factory, logger = _diagnosing_manager(lambda _code: False)
+    calls: list[str] = []
+    manager.register_toggle("f5", lambda: calls.append("start"), lambda: calls.append("stop"))
+    listener = factory.listeners[0]
+    try:
+        for _ in range(20):
+            listener.emit_key(96, ShortcutTransition.PRESSED)
+            clock[0] += 0.03
+        _wait_for(lambda: calls == ["start"])
+        assert _info_lines(manager, logger) == []
+    finally:
+        manager.close()
+
+
+def test_failed_physical_check_counts_as_down() -> None:
+    def broken(_code: int) -> bool:
+        raise OSError("synthetic key-state failure")
+
+    manager, factory, _logger = _diagnosing_manager(broken)
+    calls: list[str] = []
+    manager.register_toggle("right shift", lambda: calls.append("start"), lambda: calls.append("stop"))
+    listener = factory.listeners[0]
+    try:
+        listener.emit_key(55, ShortcutTransition.PRESSED)
+        listener.emit_key(60, ShortcutTransition.PRESSED)
+        assert ("key", 55) in manager._pressed
+        assert calls == []
+    finally:
+        manager.close()
+
+
+def test_native_key_state_builds_the_core_graphics_api_once(monkeypatch) -> None:
+    built: list[object] = []
+
+    class FakeApi:
+        def __init__(self) -> None:
+            built.append(self)
+
+        def key_down(self, keycode: int) -> bool:
+            return keycode == 60
+
+    monkeypatch.setattr(macos_shortcuts_module, "_CoreGraphicsApi", FakeApi)
+    monkeypatch.setattr(macos_shortcuts_module, "_cached_api", None)
+
+    assert MacosShortcutAdapter._native_key_state(60) is True
+    assert MacosShortcutAdapter._native_key_state(55) is False
+    assert len(built) == 1
+
+
+def test_slowest_mac_key_repeat_does_not_restart_a_held_push_to_talk(monkeypatch) -> None:
+    """macOS's slowest initial key repeat is 1.8 s."""
+    clock = [100.0]
+    monkeypatch.setattr(macos_shortcuts_module.time, "monotonic", lambda: clock[0])
+    manager, factory, logger = _diagnosing_manager(lambda _code: True)
+    calls: list[str] = []
+    manager.register_push_to_talk("f5", lambda: calls.append("begin"), lambda: calls.append("end"))
+    listener = factory.listeners[0]
+    try:
+        listener.emit_key(96, ShortcutTransition.PRESSED)
+        for _ in range(3):
+            clock[0] += 1.8
+            listener.emit_key(96, ShortcutTransition.PRESSED)
+        _wait_for(lambda: calls == ["begin"])
+        assert _info_lines(manager, logger) == []
+        assert calls == ["begin"]
+    finally:
+        manager.close()

@@ -150,7 +150,9 @@ def test_adapter_runtime_protocol_and_native_listener_isolation() -> None:
         assert "win32_event_filter" in keyboard.created[0].kwargs
         assert "on_press" in keyboard.created[0].kwargs
         assert "on_release" in keyboard.created[0].kwargs
-        assert set(mouse.created[0].kwargs) == {"on_click"}
+        # The mouse filter only records hook activity for the watchdog.
+        assert set(mouse.created[0].kwargs) == {"on_click", "win32_event_filter"}
+        assert mouse.created[0].kwargs["win32_event_filter"](0x0200, object()) is True
     finally:
         adapter.close()
     _assert_all_stopped(keyboard)

@@ -18,6 +18,7 @@ import ctypes.util
 import logging
 import queue
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Iterator, Protocol
@@ -61,6 +62,13 @@ _CG_HEAD_INSERT_EVENT_TAP = 0
 _CG_EVENT_TAP_OPTION_DEFAULT = 0
 _CG_HID_SYSTEM_STATE = 1
 _SYNTHETIC_EVENT_MARKER = 0x5753485354524D31  # ``WSHSTRM1``
+# A down for a held key this long after its previous down follows a release
+# the tap never delivered. It must exceed the slowest macOS initial key repeat
+# (1.8 s) so a held key's first repeat is never mistaken for a new press.
+# Matches the Windows adapter.
+_MISSED_RELEASE_S = 3.0
+# Each diagnostic (slot, reason) pair logs at most once per this many seconds.
+_DIAGNOSTIC_COOLDOWN_S = 10.0
 
 # Modifier state carried by a ``flagsChanged`` event. These are the public
 # ``CGEventFlags`` values from CGEventTypes.h. Reading the event itself matters:
@@ -263,6 +271,23 @@ class _CoreGraphicsApi:
 
     def key_down(self, keycode: int) -> bool:
         return bool(self.cg.CGEventSourceKeyState(_CG_HID_SYSTEM_STATE, keycode))
+
+
+_cached_api: "_CoreGraphicsApi | None" = None
+_cached_api_lock = threading.Lock()
+
+
+def _shared_core_graphics_api() -> "_CoreGraphicsApi":
+    """One lazily built binding set, so the tap thread never loads frameworks."""
+
+    global _cached_api
+    api = _cached_api
+    if api is None:
+        with _cached_api_lock:
+            if _cached_api is None:
+                _cached_api = _CoreGraphicsApi()
+            api = _cached_api
+    return api
 
 
 class _CoreGraphicsEventListener:
@@ -706,6 +731,8 @@ class MacosShortcutAdapter:
         self._early_suppressed: set[_KeyIdentity] = set()
         self._standalone_suppressed: set[_KeyIdentity] = set()
         self._passthrough_until_release: set[_KeyIdentity] = set()
+        self._press_seen_at: dict[_KeyIdentity, float] = {}
+        self._diagnostic_at: dict[tuple[str, str], float] = {}
         self._last_cleanup_failure: ShortcutFailure | None = None
         self._last_listener_failure: ShortcutFailure | None = None
         self._listener_reenable_count = 0
@@ -725,7 +752,7 @@ class MacosShortcutAdapter:
 
     @staticmethod
     def _native_key_state(keycode: int) -> bool:
-        return _CoreGraphicsApi().key_down(keycode)
+        return _shared_core_graphics_api().key_down(keycode)
 
     @staticmethod
     def native_symbols_available() -> bool:
@@ -911,6 +938,7 @@ class MacosShortcutAdapter:
                 cleanup_ok = self._stop_native_listener(listener)
                 with self._lock:
                     self._pressed.clear()
+                    self._press_seen_at.clear()
                     # A partially started tap can survive stop/join too. Keep
                     # its exact owner so retry/close can finish its teardown.
                     self._listener = None if cleanup_ok else listener
@@ -921,6 +949,7 @@ class MacosShortcutAdapter:
             with self._lock:
                 self._listener = listener
                 self._pressed.clear()
+                self._press_seen_at.clear()
                 self._last_listener_failure = None
 
     @staticmethod
@@ -949,6 +978,7 @@ class MacosShortcutAdapter:
                 listener = self._listener
                 self._listener_generation = None
                 self._pressed.clear()
+                self._press_seen_at.clear()
                 self._early_suppressed.clear()
                 self._standalone_suppressed.clear()
                 self._passthrough_until_release.clear()
@@ -1335,9 +1365,25 @@ class MacosShortcutAdapter:
             if name is None:
                 return False
 
+            first_down = False
             if event.transition is ShortcutTransition.RELEASED:
                 self._pressed.discard(identity)
+                self._press_seen_at.pop(identity, None)
             else:
+                now = time.monotonic()
+                last_seen = self._press_seen_at.get(identity)
+                self._press_seen_at[identity] = now
+                if (
+                    identity in self._pressed
+                    and self._mode == "none"
+                    and last_seen is not None
+                    and now - last_seen > _MISSED_RELEASE_S
+                ):
+                    # Auto-repeat never leaves a gap this long, so this down
+                    # follows a release the tap never delivered.
+                    self._recover_missed_release(event)
+                    self._press_seen_at[identity] = now
+                first_down = identity not in self._pressed
                 self._pressed.add(identity)
 
             passthrough = identity in self._passthrough_until_release
@@ -1393,6 +1439,9 @@ class MacosShortcutAdapter:
                 elif identity in self._early_suppressed:
                     return True
 
+            if first_down:
+                self._repair_blocked_press(identity)
+
             bindings = tuple(self._bindings.values())
             for registered in bindings:
                 active = self._targets_active(
@@ -1405,24 +1454,6 @@ class MacosShortcutAdapter:
                 if event.transition is ShortcutTransition.PRESSED and active:
                     for action in registered.state.apply(ShortcutTransition.PRESSED):
                         self._dispatch_action(registered, action)
-                elif (
-                    event.transition is ShortcutTransition.PRESSED
-                    and not registered.state.active
-                    and any(identity in options for options in registered.targets)
-                    and self._targets_active(
-                        registered.targets, self._pressed, allow_extra_modifiers=True
-                    )
-                ):
-                    extra = sum(
-                        1 for held in self._pressed
-                        if held[0] == "key" and held[1] in _MODIFIER_CODES
-                        and not any(held in options for options in registered.targets)
-                    )
-                    self._queue_callback(
-                        lambda count=extra: self._logger.debug(
-                            "hotkey press ignored reason=extra_modifier held=%d", count
-                        )
-                    )
                 elif event.transition is ShortcutTransition.RELEASED and not active:
                     for action in registered.state.apply(ShortcutTransition.RELEASED):
                         self._dispatch_action(registered, action)
@@ -1440,6 +1471,128 @@ class MacosShortcutAdapter:
                 self._standalone_suppressed.add(identity)
                 return True
             return False
+
+    # ------------------------------------------------------------------ diagnostics and repair
+
+    @staticmethod
+    def _slot_name(registered: _RegisteredBinding) -> str:
+        """A fixed slot name: profile and action ids never enter diagnostics."""
+
+        gesture = registered.binding.gesture
+        if gesture is ShortcutGesture.HOLD:
+            return "push_to_talk"
+        if gesture is ShortcutGesture.TOGGLE:
+            return "toggle"
+        if registered.binding.action_id.startswith("profile:"):
+            return "profile"
+        return "extra"
+
+    def _diagnostic(self, key: tuple[str, str], message: str, *args: object) -> None:
+        """Queue a content-free diagnostic, at most once per cooldown per key."""
+
+        now = time.monotonic()
+        last = self._diagnostic_at.get(key)
+        if last is not None and now - last < _DIAGNOSTIC_COOLDOWN_S:
+            return
+        self._diagnostic_at[key] = now
+        self._queue_callback(lambda: self._logger.info(message, *args))
+
+    def _blocking_modifiers(
+        self, targets: tuple[frozenset[_KeyIdentity], ...],
+    ) -> set[_KeyIdentity]:
+        """Unconfigured held modifiers that alone keep *targets* from matching."""
+
+        if not self._targets_active(targets, self._pressed, allow_extra_modifiers=True):
+            return set()
+        allowed = {
+            identity for options in targets for identity in options
+            if identity[0] == "key" and identity[1] in _MODIFIER_CODES
+        }
+        if not allowed:
+            return set()
+        return {
+            identity for identity in self._pressed
+            if identity[0] == "key" and identity[1] in _MODIFIER_CODES
+            and identity not in allowed
+        }
+
+    @staticmethod
+    def _modifier_names(identities: set[_KeyIdentity]) -> str:
+        return ",".join(sorted({_identity_name(i) or "unknown" for i in identities}))
+
+    def _recover_missed_release(self, event: MacKeyEvent) -> None:
+        """Settle a release the tap never delivered before a fresh press."""
+
+        identity = event.identity
+        assert identity is not None
+        for registered in tuple(self._bindings.values()):
+            if registered.state.active and any(
+                identity in options for options in registered.targets
+            ):
+                slot = self._slot_name(registered)
+                self._diagnostic(
+                    (slot, "already_active"),
+                    "hotkey press recovered key=%s mode=%s reason=already_active",
+                    registered.binding.configured,
+                    slot,
+                )
+        self._handle_event(
+            MacKeyEvent(
+                identity=identity,
+                transition=ShortcutTransition.RELEASED,
+                modifiers=event.modifiers,
+            )
+        )
+
+    def _repair_blocked_press(self, identity: _KeyIdentity) -> None:
+        """Drop stale modifiers that block a bound shortcut, then log any block.
+
+        A modifier whose release the tap never saw stays in ``_pressed`` and
+        rejects every exact shortcut. Only modifiers blocking this press are
+        checked against the physical key state. A failed check counts as
+        down, and keys this adapter suppresses are never dropped.
+        """
+
+        blocked = [
+            registered
+            for registered in tuple(self._bindings.values())
+            if not registered.state.active
+            and any(identity in options for options in registered.targets)
+            and self._blocking_modifiers(registered.targets)
+        ]
+        if not blocked:
+            return
+        candidates: set[_KeyIdentity] = set()
+        for registered in blocked:
+            candidates |= self._blocking_modifiers(registered.targets)
+        dropped: set[_KeyIdentity] = set()
+        for held in candidates - self._standalone_suppressed:
+            try:
+                down = bool(self._physical_key_state(held[1]))
+            except Exception:
+                down = True
+            if not down:
+                dropped.add(held)
+        if dropped:
+            self._pressed.difference_update(dropped)
+            for held in dropped:
+                self._press_seen_at.pop(held, None)
+            self._diagnostic(
+                ("modifiers", "repaired"),
+                "hotkey modifier state repaired dropped=%s",
+                self._modifier_names(dropped),
+            )
+        for registered in blocked:
+            still = self._blocking_modifiers(registered.targets)
+            if still:
+                slot = self._slot_name(registered)
+                self._diagnostic(
+                    (slot, "extra_modifiers"),
+                    "hotkey press rejected key=%s mode=%s reason=extra_modifiers held=%s",
+                    registered.binding.configured,
+                    slot,
+                    self._modifier_names(still),
+                )
 
     def _is_suppressible_recording_identity(self, identity: _KeyIdentity) -> bool:
         kind, code = identity
@@ -1628,6 +1781,7 @@ class MacosShortcutAdapter:
         self._capture_on_captured = None
         self._capture_contract_callback = None
         self._pressed.clear()
+        self._press_seen_at.clear()
 
     @contextmanager
     def suppress_self_events(self) -> Iterator[None]:
