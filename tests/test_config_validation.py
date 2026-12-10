@@ -2271,6 +2271,20 @@ icon = ["chat"]
         with self.assertRaises(ValueError):
             WhisperstreamConfig(meeting_shortcut=5).validate()
 
+    # --- Meeting detection ---
+
+    def test_meeting_detection_mode_defaults_to_ask(self):
+        for conf in (WhisperstreamConfig(), WhisperstreamConfig.from_dict({})):
+            self.assertEqual(conf.meeting_detection_mode, "ask")
+
+    def test_meeting_detection_mode_normalizes_and_validates(self):
+        cases = {"auto": "auto", " ASK ": "ask", "off": "off", "always": "ask", 5: "ask", None: "ask"}
+        for raw, expected in cases.items():
+            conf = WhisperstreamConfig.from_dict({"meeting_detection_mode": raw})
+            self.assertEqual(conf.meeting_detection_mode, expected, raw)
+        with self.assertRaises(ValueError):
+            WhisperstreamConfig(meeting_detection_mode="always").validate()
+
     # --- Meeting notes model ---
 
     def test_meeting_notes_model_defaults_to_following_enhancement(self):

@@ -73,6 +73,9 @@ async function loadWindowRoot(): Promise<ComponentType> {
     case "recording-control":
       return (await import("./pages/RecordingControlWindow"))
         .RecordingControlWindow;
+    case "meeting-indicator":
+      return (await import("./pages/MeetingIndicatorWindow"))
+        .MeetingIndicatorWindow;
     case "snap-guide":
       return (await import("./pages/SnapGuide")).SnapGuide;
     case "review-popup":

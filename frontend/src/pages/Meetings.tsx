@@ -67,8 +67,9 @@ interface MeetingsProps {
   onNavigate: (tab: MeetingsNavTarget) => void;
   /** Open Transcripts' required recovery setup. */
   onOpenRecoverySetup: () => void;
-  /** Deep link into a view (tray, spotlight); bumped `nonce` re-applies it. */
-  request?: { view: MeetingsView; nonce: number } | null;
+  /** Deep link into a view (tray, spotlight, meeting indicator); bumped
+   *  `nonce` re-applies it. `start` also opens the Start dialog. */
+  request?: { view: MeetingsView; nonce: number; start?: boolean } | null;
   /** App and site routing capabilities, for the notes profile editor. */
   advancedCapabilities?: AdvancedCapabilityReport | null;
 }
@@ -123,7 +124,9 @@ export function Meetings({
   const [recordingTitle, setRecordingTitle] = useState("");
 
   useEffect(() => {
-    if (request) setView(request.view);
+    if (!request) return;
+    setView(request.view);
+    if (request.start) setStartOpen(true);
   }, [request]);
 
   const showToast = useCallback((t: Omit<ToastState, "id">) => setToast({ ...t, id: Date.now() + Math.random() }), []);

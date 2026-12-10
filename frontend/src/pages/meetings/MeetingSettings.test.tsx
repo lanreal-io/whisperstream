@@ -259,3 +259,36 @@ describe("Mac computer audio permission", () => {
     expect(screen.getByTestId("computer-audio-access").textContent).not.toContain("—");
   });
 });
+
+describe("When a meeting starts", () => {
+  it("defaults to Ask first and saves Do nothing directly with its helper", () => {
+    const { onConfigChange } = renderSettings();
+    const group = screen.getByRole("group", { name: "When a meeting starts" });
+    expect(within(group).getByRole("button", { name: "Ask first" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(group).getByRole("button", { name: "Do nothing" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ meeting_detection_mode: "off" });
+  });
+
+  it("shows the Do nothing helper", () => {
+    renderSettings({ meeting_detection_mode: "off" });
+    expect(screen.getByText("Start meetings yourself from the tray or your meeting shortcut.")).toBeInTheDocument();
+  });
+
+  it("saves Record automatically only after Turn on", () => {
+    const { onConfigChange } = renderSettings();
+    const group = screen.getByRole("group", { name: "When a meeting starts" });
+    fireEvent.click(within(group).getByRole("button", { name: "Record automatically" }));
+    expect(screen.getByRole("dialog", { name: "Record meetings automatically?" })).toBeInTheDocument();
+    expect(onConfigChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ meeting_detection_mode: "auto" });
+  });
+
+  it("Cancel keeps the previous mode", () => {
+    const { onConfigChange } = renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: "Record automatically" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onConfigChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

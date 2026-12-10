@@ -10,12 +10,13 @@ import { subscribeToDownloadEvents } from "../../lib/socket/downloads";
 import type { AppEvent } from "../../lib/socket/events";
 import { InfoGlyph, PeopleGlyph } from "./icons";
 import { NotesModelOptions, notesTarget, targetConnected, useNotesModelFlow, type NotesMode } from "./notesModel";
-import { audioRetentionPatch, audioRetentionValue, UNTIL_PROCESSED } from "./MeetingSettings";
+import { audioRetentionPatch, audioRetentionValue, DETECTION_OPTIONS, UNTIL_PROCESSED, type DetectionMode } from "./MeetingSettings";
 import { frostInk, tileSurface } from "./ui";
 
-// First visit to Meetings: the notes model and how long to keep meeting audio,
-// in place of the empty state until Done or Skip. Writes only what the person
-// picks; Skip writes nothing but the finished flags.
+// First visit to Meetings: what happens when a meeting starts, the notes
+// model and how long to keep meeting audio, in place of the empty state until
+// Done or Skip. Writes only what the person picks; Skip writes nothing but the
+// finished flags (detection stays on its Ask first default).
 
 export const GEMMA_MODEL_ID = "gemma4-e2b-instruct";
 
@@ -60,6 +61,7 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
   /** The person's pick; undefined until they pick (the preselection shows). */
   const [choice, setChoice] = useState<NotesMode | null | undefined>(undefined);
   const [audio, setAudio] = useState(() => audioRetentionValue(config));
+  const [detection, setDetection] = useState<DetectionMode>(() => config.meeting_detection_mode ?? "ask");
   const [gemma, setGemma] = useState<GemmaState>(initialGemma ?? "ready");
   const [gemmaMb, setGemmaMb] = useState<number | null>(null);
   const [downloaded, setDownloaded] = useState<{ done: number; total: number } | null>(null);
@@ -193,7 +195,9 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
           return;
         }
       }
-      await finish(audioRetentionPatch(audio));
+      // The footer's recording reminder covers Record automatically here, so
+      // setup needs no separate confirmation.
+      await finish({ ...audioRetentionPatch(audio), meeting_detection_mode: detection });
     } catch (err) {
       console.error(`[Meetings] setup save failed error_type=${errorType(err)}`);
       setError("Couldn't save these settings. Try again.");
@@ -284,6 +288,22 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
         </div>
       </div>
 
+      <Group id="meeting-setup-detection" title="When a meeting starts" description="Works with Zoom, Teams, Google Meet, Slack, FaceTime and Webex.">
+        <ChoiceTrack
+          labelledBy="meeting-setup-detection"
+          value={detection}
+          options={DETECTION_OPTIONS}
+          onChange={(v) => setDetection(v as DetectionMode)}
+        />
+        {detection !== "ask" && (
+          <p className="text-[11.5px] text-steel mt-2" aria-live="polite">
+            {detection === "auto"
+              ? "Recording starts as soon as a call begins."
+              : "Start meetings yourself from the tray or your meeting shortcut."}
+          </p>
+        )}
+      </Group>
+
       <Group id="meeting-setup-notes" title="Notes model" description="Drafts the summary, decisions and action items. Dictation keeps its own model.">
         <NotesModelOptions
           config={config}
@@ -297,28 +317,7 @@ export function MeetingSetup({ config, onCommitConfig, subscribe, initialInfo, i
       </Group>
 
       <Group id="meeting-setup-audio" title="Keep meeting audio" description="Used for playback and fixing speakers. Transcripts and notes stay until you delete them.">
-        <div
-          className="inline-flex p-[3px] gap-0.5 rounded-full mt-2.5"
-          role="radiogroup"
-          aria-labelledby="meeting-setup-audio"
-          style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
-        >
-          {AUDIO_CHOICES.map((a) => (
-            <span key={a.value} className="flex">
-              {a.value === UNTIL_PROCESSED && <span aria-hidden="true" className="w-px my-1.5 mx-[3px]" style={{ background: "var(--tab-rule)" }} />}
-              <button
-                type="button"
-                role="radio"
-                aria-checked={audio === a.value}
-                onClick={() => setAudio(a.value)}
-                className={`h-7 px-[13px] rounded-full text-[12px] font-medium cursor-pointer whitespace-nowrap ${audio === a.value ? "text-white" : "text-steel hover:text-slate"}`}
-                style={audio === a.value ? { background: "var(--accent-fill)" } : undefined}
-              >
-                {a.label}
-              </button>
-            </span>
-          ))}
-        </div>
+        <ChoiceTrack labelledBy="meeting-setup-audio" value={audio} options={AUDIO_CHOICES} onChange={setAudio} dividerBefore={UNTIL_PROCESSED} />
       </Group>
 
       {error && <p className="mt-3 text-[11.5px]" style={{ color: "var(--color-rose-text)" }}>{error}</p>}
@@ -359,6 +358,47 @@ function Group({ id, title, description, children }: { id: string; title: string
       </div>
       <p className="text-[12px] text-steel leading-[1.55] mt-0.5">{description}</p>
       {children}
+    </div>
+  );
+}
+
+/** The setup panel's single-choice track, shared by its detection and audio
+ *  rows so both read as one control family. */
+function ChoiceTrack({
+  labelledBy,
+  value,
+  options,
+  onChange,
+  dividerBefore,
+}: {
+  labelledBy: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  dividerBefore?: string;
+}) {
+  return (
+    <div
+      className="inline-flex p-[3px] gap-0.5 rounded-full mt-2.5"
+      role="radiogroup"
+      aria-labelledby={labelledBy}
+      style={{ background: "var(--surface-control)", border: "1px solid var(--border-hairline-steel)" }}
+    >
+      {options.map((a) => (
+        <span key={a.value} className="flex">
+          {a.value === dividerBefore && <span aria-hidden="true" className="w-px my-1.5 mx-[3px]" style={{ background: "var(--tab-rule)" }} />}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={value === a.value}
+            onClick={() => onChange(a.value)}
+            className={`h-7 px-[13px] rounded-full text-[12px] font-medium cursor-pointer whitespace-nowrap ${value === a.value ? "text-white" : "text-steel hover:text-slate"}`}
+            style={value === a.value ? { background: "var(--accent-fill)" } : undefined}
+          >
+            {a.label}
+          </button>
+        </span>
+      ))}
     </div>
   );
 }

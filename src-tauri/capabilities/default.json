@@ -6,6 +6,7 @@
     "main",
     "hud",
     "recording-control",
+    "meeting-indicator",
     "snap-guide",
     "popup-review",
     "popup-update",

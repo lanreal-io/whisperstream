@@ -897,3 +897,20 @@ input::-webkit-caps-lock-indicator {
   color: var(--color-steel);
   opacity: 0.75;
 }
+
+/* Meeting indicator recording dot (pages/MeetingIndicatorWindow.tsx): the
+   Meetings tab's RecDot pulse, in CSS because the pill re-renders each second. */
+@keyframes meeting-indicator-pulse {
+  50% {
+    box-shadow: 0 0 0 4px var(--meet-ring);
+  }
+}
+.meeting-indicator-pulse {
+  box-shadow: 0 0 0 0 var(--meet-ring);
+  animation: meeting-indicator-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-indicator-pulse {
+    animation: none;
+  }
+}

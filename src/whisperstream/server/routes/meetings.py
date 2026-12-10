@@ -131,6 +131,7 @@ def register_meeting_routes(
     diagnostics_locked: Callable[[], bool], note_activity: Callable[[], None],
     unavailable_response: Callable,
     notes: Callable[[], MeetingNotesService | None] = lambda: None,
+    detector: Callable[[], Any] = lambda: None,
 ) -> Callable[[Any], str | None]:
     """Register the routes; return the shortcut's gated start (see below)."""
 
@@ -201,6 +202,30 @@ def register_meeting_routes(
             return require_controller().state()
         except MeetingControllerError as exc:
             return _error(exc)
+
+    # ------------------------------------------------------------- detection
+
+    def detection_action(request: Request, action: str):
+        grant = request_grant(request)
+        if not acceptance_is_current(grant):
+            return blocked_response(request.url.path)
+        meeting_detector = detector()
+        if meeting_detector is None:
+            return {"state": "idle", "app": None, "icon": None}
+        return getattr(meeting_detector, action)()
+
+    @api.get("/api/meetings/detection")
+    async def meeting_detection_state(request: Request):
+        # Content-free: a state plus the meeting app's display name and icon.
+        return detection_action(request, "state")
+
+    @api.post("/api/meetings/detection/dismiss")
+    async def meeting_detection_dismiss(request: Request):
+        return detection_action(request, "dismiss")
+
+    @api.post("/api/meetings/detection/keep")
+    async def meeting_detection_keep(request: Request):
+        return detection_action(request, "keep")
 
     @api.post("/api/meetings/start")
     async def start_meeting(request: Request, body: Optional[StartBody] = None):

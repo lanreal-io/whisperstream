@@ -557,6 +557,7 @@ class WhisperstreamServer:
         # Event-driven screen-reader state, run only while the persistent
         # recording control (its only idle consumer) is enabled. The SPI probe
         # resolves through main at call time so tests patch one definition.
+        self._meeting_detector = self._make_meeting_detector()
         self._screen_reader_monitor = ScreenReaderMonitor(
             flag_probe=_spi_screen_reader_flag_probe,
             on_change=self._broadcast_screen_reader_state,
@@ -5659,6 +5660,7 @@ class WhisperstreamServer:
             diagnostics_locked=self._diagnostics_locked,
             note_activity=lambda: self._lockdown_state.note_activity(),
             unavailable_response=self._history_unavailable_response,
+            detector=lambda: getattr(self, "_meeting_detector", None),
         )
         # The meeting shortcut starts through the same gates as POST /start.
         self._app._meeting_shortcut_start = lambda: start_meeting_from_shortcut(
@@ -5848,6 +5850,7 @@ class WhisperstreamServer:
         async def stop_screen_reader_monitor():
             # Signal only, never join: shutdown is not held by the event thread.
             self._stop_screen_reader_monitor()
+            self._stop_meeting_detector()
             if self._managed_expiry_timer is not None:
                 self._managed_expiry_timer.cancel()
                 self._managed_expiry_timer = None
@@ -5860,6 +5863,7 @@ class WhisperstreamServer:
             if sys.platform == "darwin" and getattr(self._app, "_headless", False) is True:
                 self._app.initialize_accepted_content_services()
             self._sync_screen_reader_monitor()
+            self._sync_meeting_detector()
             asyncio.create_task(self._app.license_manager.maybe_revalidate())
 
             if self._diagnostics_locked():
@@ -6033,6 +6037,54 @@ class WhisperstreamServer:
                 self._logger.info("ws disconnect reason=%s", disconnect_reason)
 
         return api
+
+    # ------------------------------------------------------------------
+    # Meeting detection
+    # ------------------------------------------------------------------
+
+    def _make_meeting_detector(self):
+        """Polls for other apps' meeting calls while detection is on."""
+        from ..meetings.detection import MeetingDetector
+        from ..meetings.mic_activity import create_mic_activity_probe, own_process_ids
+
+        def controller_state() -> dict[str, Any]:
+            controller = getattr(self._app, "meeting_controller", None)
+            if controller is None:
+                return {}
+            try:
+                return controller.state()
+            except Exception:  # noqa: BLE001 - an unreadable state is unavailable
+                return {}
+
+        def start_meeting() -> str | None:
+            start = getattr(self._app, "_meeting_shortcut_start", None)
+            return start() if callable(start) else "unavailable"
+
+        return MeetingDetector(
+            probe=create_mic_activity_probe(),
+            mode=lambda: getattr(self._app.config, "meeting_detection_mode", "ask"),
+            meetings_available=lambda: controller_state().get("available") is True,
+            meeting_phase=lambda: str(controller_state().get("phase") or "idle"),
+            start_meeting=start_meeting,
+            broadcast=self.broadcast,
+            exclude_pids=own_process_ids,
+        )
+
+    def _stop_meeting_detector(self) -> None:
+        detector = getattr(self, "_meeting_detector", None)
+        if detector is not None:
+            detector.stop()
+
+    def _sync_meeting_detector(self) -> None:
+        detector = getattr(self, "_meeting_detector", None)
+        if detector is None:
+            return
+        try:
+            detector.sync()
+        except Exception as exc:  # noqa: BLE001 - detection is best-effort
+            self._logger.warning(
+                "[Meetings] detection sync=failed error_type=%s", type(exc).__name__
+            )
 
     # ------------------------------------------------------------------
     # Screen-reader state
@@ -7532,6 +7584,7 @@ class WhisperstreamServer:
     ) -> None:
         """Publish agent state only after the config transaction has committed."""
         self._sync_screen_reader_monitor()
+        self._sync_meeting_detector()
         agents_before = self._agents_enabled_published
         agents_now = getattr(new_config, "agents_enabled", True) is not False
         self._agents_enabled_published = agents_now
@@ -11102,6 +11155,7 @@ class WhisperstreamServer:
             self._imports.cancel()
             # Idempotent; the shutdown hook normally stopped it already.
             self._stop_screen_reader_monitor()
+            self._stop_meeting_detector()
             self._loop = None
             self._uvicorn_server = None
             self._app.set_server_loop(None)

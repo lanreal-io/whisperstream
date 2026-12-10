@@ -1244,3 +1244,40 @@ def test_api_audio_routes_respect_gates(api, store):
     gates.accepted = False
     assert client.delete(f"/api/meetings/{mid}/audio").status_code == 403
     assert store.get_meeting(mid)["has_audio"] is True
+
+
+def test_detection_routes_report_and_act(store):
+    from fastapi.responses import JSONResponse
+
+    calls: list[str] = []
+
+    class Detector:
+        def state(self):
+            return {"state": "detected", "app": "Zoom", "icon": None}
+
+        def dismiss(self):
+            calls.append("dismiss")
+            return {"state": "idle", "app": None, "icon": None}
+
+        def keep(self):
+            calls.append("keep")
+            return {"state": "idle", "app": None, "icon": None}
+
+    accepted = {"value": True}
+    app = FastAPI()
+    register_meeting_routes(
+        app, controller=lambda: None, current_store=lambda: store,
+        request_grant=lambda r: None, acceptance_is_current=lambda g: accepted["value"],
+        blocked_response=lambda p: JSONResponse(status_code=403, content={"error": "blocked"}),
+        locked_response=lambda: None,
+        history_availability=lambda: SecurityAvailability.READY,
+        diagnostics_locked=lambda: False, note_activity=lambda: None,
+        unavailable_response=lambda a: None, detector=lambda: Detector(),
+    )
+    client = TestClient(app)
+    assert client.get("/api/meetings/detection").json()["state"] == "detected"
+    assert client.post("/api/meetings/detection/dismiss").json()["state"] == "idle"
+    assert client.post("/api/meetings/detection/keep").json()["state"] == "idle"
+    assert calls == ["dismiss", "keep"]
+    accepted["value"] = False
+    assert client.get("/api/meetings/detection").status_code == 403

@@ -768,10 +768,10 @@ fn rearm_kvo(object: &AnyObject, panel: &AnyClass, keys: &[String]) {
     }
 }
 
-/// Apply the approved Spaces and panel policy only to the three dictation
-/// overlays. Neither changes activation, focusability or window level.
+/// Apply the approved Spaces and panel policy only to the dictation and
+/// meeting overlays. Neither changes activation, focusability or window level.
 fn install_overlay_spaces_policy(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    for label in ["hud", "recording-control", "snap-guide"] {
+    for label in ["hud", "recording-control", "meeting-indicator", "snap-guide"] {
         if let Some(window) = app.get_webview_window(label) {
             let pointer = window.ns_window()?;
             // setup runs on AppKit's main thread; Tauri owns the live NSWindow.
@@ -828,16 +828,29 @@ fn install_main_window_chrome(app: &tauri::AppHandle) -> Result<(), Box<dyn std:
 
 /// Native hover signal for the recording control's webview.
 pub(crate) const RECORDING_CONTROL_HOVER_EVENT: &str = "recording-control-hover";
+/// Native hover signal for the meeting indicator's webview.
+pub(crate) const MEETING_INDICATOR_HOVER_EVENT: &str = "meeting-indicator-hover";
 
 static RECORDING_CONTROL_HOVER_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+/// Tracking-area owner address -> (window label, event). Owners live for the
+/// whole process, so their addresses stay unique.
+static HOVER_TARGETS: OnceLock<std::sync::Mutex<Vec<(usize, &'static str, &'static str)>>> =
+    OnceLock::new();
 
-fn emit_recording_control_hover(entered: bool) {
+fn emit_overlay_hover(owner: usize, entered: bool) {
     let Some(app) = RECORDING_CONTROL_HOVER_APP.get() else {
         return;
     };
-    eprintln!("[HUD] dedicated control native hover entered={entered}");
-    if let Err(error) = app.emit_to("recording-control", RECORDING_CONTROL_HOVER_EVENT, entered) {
-        eprintln!("[HUD] dedicated control native hover emit failed reason={error}");
+    let target = HOVER_TARGETS
+        .get()
+        .and_then(|targets| targets.lock().ok())
+        .and_then(|targets| targets.iter().find(|(id, _, _)| *id == owner).map(|(_, l, e)| (*l, *e)));
+    let Some((label, event)) = target else {
+        return;
+    };
+    eprintln!("[HUD] overlay native hover window={label} entered={entered}");
+    if let Err(error) = app.emit_to(label, event, entered) {
+        eprintln!("[HUD] overlay native hover emit failed window={label} reason={error}");
     }
 }
 
@@ -851,12 +864,12 @@ define_class!(
     impl RecordingControlHover {
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &AnyObject) {
-            emit_recording_control_hover(true);
+            emit_overlay_hover(self as *const Self as usize, true);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &AnyObject) {
-            emit_recording_control_hover(false);
+            emit_overlay_hover(self as *const Self as usize, false);
         }
     }
 );
@@ -866,18 +879,32 @@ define_class!(
 /// expanded it, and a click's enter was never matched by a leave. AppKit still
 /// reports an always-active tracking area in any window, so a native owner
 /// forwards enter/exit to the control's own hover handlers as an event.
+/// The meeting indicator is the same kind of non-focusable panel and uses the
+/// same tracking, reported on its own event.
 fn install_recording_control_hover_tracking(app: &tauri::AppHandle) -> tauri::Result<()> {
-    let Some(window) = app.get_webview_window("recording-control") else {
+    install_overlay_hover_tracking(app, "recording-control", RECORDING_CONTROL_HOVER_EVENT)?;
+    install_overlay_hover_tracking(app, "meeting-indicator", MEETING_INDICATOR_HOVER_EVENT)
+}
+
+fn install_overlay_hover_tracking(
+    app: &tauri::AppHandle,
+    label: &'static str,
+    event: &'static str,
+) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window(label) else {
         return Ok(());
     };
     let _ = RECORDING_CONTROL_HOVER_APP.set(app.clone());
-    window.with_webview(|webview| {
+    window.with_webview(move |webview| {
         let Some(mtm) = MainThreadMarker::new() else {
-            eprintln!("[HUD] dedicated control native hover unavailable reason=off_main_thread");
+            eprintln!("[HUD] overlay native hover unavailable window={label} reason=off_main_thread");
             return;
         };
         let owner: Retained<RecordingControlHover> =
             unsafe { msg_send![RecordingControlHover::alloc(mtm), init] };
+        if let Ok(mut targets) = HOVER_TARGETS.get_or_init(Default::default).lock() {
+            targets.push((Retained::as_ptr(&owner) as usize, label, event));
+        }
         // SAFETY: with_webview runs on AppKit's main thread; inner() is the
         // live WKWebView, an NSView that retains the added tracking area.
         unsafe {
@@ -896,7 +923,7 @@ fn install_recording_control_hover_tracking(app: &tauri::AppHandle) -> tauri::Re
         // Tracking areas do not retain their owner; the control lives for the
         // whole process, so its owner does too.
         std::mem::forget(owner);
-        eprintln!("[HUD] dedicated control native hover installed");
+        eprintln!("[HUD] overlay native hover installed window={label}");
     })
 }
 

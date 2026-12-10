@@ -2,6 +2,7 @@ export type WindowRootId =
   | "app"
   | "hud"
   | "recording-control"
+  | "meeting-indicator"
   | "snap-guide"
   | "review-popup"
   | "update-popup"
@@ -15,6 +16,7 @@ const WINDOW_ROOTS: Readonly<Record<string, WindowRootId>> = {
   "/": "app",
   "/hud": "hud",
   "/recording-control": "recording-control",
+  "/meeting-indicator": "meeting-indicator",
   "/snap-guide": "snap-guide",
   "/popup/review": "review-popup",
   "/popup/update": "update-popup",
@@ -43,6 +45,7 @@ export const WINDOW_ROOT_MODULE_SUFFIXES = {
   app: "/src/App.tsx",
   hud: "/src/pages/HUD.tsx",
   "recording-control": "/src/pages/RecordingControlWindow.tsx",
+  "meeting-indicator": "/src/pages/MeetingIndicatorWindow.tsx",
   "snap-guide": "/src/pages/SnapGuide.tsx",
   "review-popup": "/src/pages/ReviewPopup.tsx",
   "eula-popup": "/src/pages/EulaPopup.tsx",
