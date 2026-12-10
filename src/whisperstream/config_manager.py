@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import platform
@@ -120,6 +121,19 @@ CHUNK_PLAN_VERSION = 3
 # A present-but-empty {} is a deliberate user state and is NEVER re-seeded.
 # Do NOT reference this constant from default_factory (the dataclass default must
 # stay empty so the absence gate in from_dict can distinguish absent vs. empty).
+def _macos_app_id(bundle_identifier: str) -> str:
+    """Mac routing key for a bundle ID, matching the Mac adapter's logical id.
+
+    Shared config must not import the adapter; a test pins this to
+    ``macos_app_context._opaque``. Each platform hides the other's defaults as
+    "not installed", so one shared map serves both.
+    """
+    digest = hashlib.sha256(bundle_identifier.strip().lower().encode("utf-8")).hexdigest()
+    return f"macos-app:sha256:{digest}"
+
+
+_APPLE_MAIL_APP_ID = _macos_app_id("com.apple.mail")
+
 _DEFAULT_POWER_MODE_MAP: Dict[str, str] = {
     "code.exe": "code",
     "devenv.exe": "code",
@@ -132,6 +146,7 @@ _DEFAULT_POWER_MODE_MAP: Dict[str, str] = {
     # seed-on-absence gate in from_dict) with the email built-in profile.
     "outlook.exe": "email",
     "thunderbird.exe": "email",
+    _APPLE_MAIL_APP_ID: "email",
 }
 
 
