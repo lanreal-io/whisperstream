@@ -4,7 +4,7 @@
   <p>Private, local dictation for Windows and macOS.</p>
 
 [![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue)](LICENSE)
-[![Platforms: Windows | macOS (beta)](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%28beta%29-lightgrey)](#-get-whisperstream)
+[![Platforms: Windows | macOS](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey)](#-get-whisperstream)
 [![GitHub stars](https://img.shields.io/github/stars/lanreal-io/whisperstream?style=social)](https://github.com/lanreal-io/whisperstream/stargazers)
 
   <p>
@@ -45,8 +45,8 @@ See the full feature tour at [whisperstream.io](https://whisperstream.io).
 ## 📥 Get Whisperstream
 
 Download the free official installer from [whisperstream.io](https://whisperstream.io).
-It's available for Windows, and macOS is in beta. The official Windows app
-updates automatically.
+It's available for Windows and for Macs with Apple silicon. The official Windows
+app updates automatically.
 
 Or you can [build it from source](docs/development/building-from-source.md).
 Source builds don't update themselves, so you install new versions manually.

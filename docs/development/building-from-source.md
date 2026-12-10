@@ -5,7 +5,7 @@ You'll need Python 3.12 to 3.14 with [uv](https://docs.astral.sh/uv/), Node.js
 
 - **Windows 10 or 11 (x64):** also install the Rust MSVC toolchain and Visual
   Studio C++ Build Tools with the **Desktop development with C++** workload.
-- **macOS (beta):** Apple Silicon with macOS 14 or later, native arm64 Python
+- **macOS:** Apple Silicon with macOS 14 or later, native arm64 Python
   and Node, and the Xcode Command Line Tools.
 
 From the repository root on Windows:
