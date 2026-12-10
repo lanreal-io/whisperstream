@@ -324,12 +324,12 @@ class TestTextInjector(unittest.TestCase):
 
     @patch("whisperstream.text_injector.pyperclip")
     @patch("whisperstream.text_injector.time.sleep")
-    def test_inject_does_not_repress_modifier_released_during_suppression(
+    def test_inject_does_not_repress_modifier_released_during_delivery(
         self, mock_sleep, mock_pyperclip
     ):
         """Regression (PTT/NVDA stuck-shift): when the tracked _pressed mirror is
-        STALE -- it still lists right shift because the user's release was dropped
-        while suppression was active -- the re-press must be gated on the real OS
+        STALE -- it still lists right shift because the hook missed the user's
+        release -- the re-press must be gated on the real OS
         key state, NOT the mirror. With the key physically up, it must NOT be
         re-pressed (else it sticks down: dings, broken typing, screen-reader chaos).
         """

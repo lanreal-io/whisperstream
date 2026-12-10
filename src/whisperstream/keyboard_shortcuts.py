@@ -24,6 +24,9 @@ from typing import Callable, Iterator, Optional, Union
 
 from pynput.keyboard import Controller, Key, KeyCode, Listener
 
+# The genuine listener class, kept even where tests replace ``Listener``.
+_PYNPUT_LISTENER = Listener
+
 from .shortcut_contract import (
     CanonicalShortcut,
     ShortcutAction,
@@ -40,12 +43,11 @@ from .shortcut_contract import (
 )
 
 
-# Grace period (seconds) that the self-event suppression guard stays active
-# after `suppress_self_events()` exits. pynput's low-level keyboard hook fires
-# on a separate OS thread and may lag the synthetic press/release that
-# triggered it; without this grace window, our own injected keystrokes can
-# re-enter the hotkey logic on the trailing edge.
-_SUPPRESS_GRACE_S: float = 0.05
+# ``dwExtraInfo`` carried by every keyboard event Whisperstream synthesizes
+# (``WSHSTRM1``, the same value the Mac adapter stamps on its events). The
+# low-level filter drops marked events before shortcut matching, so our own
+# keystrokes never fire a shortcut while physical input stays visible.
+_SYNTHETIC_EVENT_MARKER = 0x5753485354524D31
 _WM_KEYDOWN = 0x0100
 _WM_KEYUP = 0x0101
 _WM_SYSKEYDOWN = 0x0104
@@ -82,18 +84,195 @@ _LISTENER_JOIN_TIMEOUT_S = 2.0
 # last one cannot be auto-repeat, so it is treated as a fresh press instead of
 # being swallowed forever.
 _EARLY_REPEAT_STALE_S = 1.0
+# A down for a key already held, this long after its previous down, follows a
+# release the hook never delivered. It must exceed the slowest auto-repeat
+# Windows allows (1 s delay, 2 s with FilterKeys) so a held push-to-talk key's
+# first repeat is never mistaken for a new press.
+_MISSED_RELEASE_S = 3.0
+# Each diagnostic (slot, reason) pair logs at most once per this many seconds.
+_DIAGNOSTIC_COOLDOWN_S = 10.0
 _DISPATCH_STOP = object()
+
+# Hook watchdog. Windows silently removes a low-level hook whose callback runs
+# past LowLevelHooksTimeout; the listener thread stays alive but stops seeing
+# input. GetLastInputInfo still advances, so input newer than anything the hook
+# recorded means the hook is gone.
+_WATCHDOG_INTERVAL_S = 1.0
+# GetLastInputInfo and hook timestamps come from the same tick source but are
+# stamped at slightly different points, so allow a little skew.
+_WATCHDOG_SKEW_TOLERANCE_MS = 50
+# Unrecorded input must be this old before it counts, so a hook that is merely
+# behind is never restarted.
+_WATCHDOG_MIN_INPUT_AGE_MS = 500
+_WATCHDOG_RESTART_INTERVAL_MS = 30_000
+# An event the hook receives this late means its callback is slow enough to
+# risk removal.
+_HOOK_SLOW_LAG_MS = 300
+
+
+def _tick_delta(later: int, earlier: int) -> int:
+    """Signed difference of two 32-bit millisecond ticks, safe across wrap."""
+
+    delta = (int(later) - int(earlier)) & 0xFFFFFFFF
+    return delta - 0x1_0000_0000 if delta & 0x8000_0000 else delta
+
+
+class _Win32HookSources:
+    """Real Win32 inputs for the hook watchdog. Tests inject fakes instead."""
+
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _TOKEN_QUERY = 0x0008
+    _TOKEN_ELEVATION = 20
+
+    def __init__(self) -> None:
+        from ctypes import wintypes  # noqa: PLC0415
+
+        self._wintypes = wintypes
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        self._kernel32.GetTickCount.argtypes = []
+        self._kernel32.GetTickCount.restype = wintypes.DWORD
+        self._kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self._kernel32.OpenProcess.restype = wintypes.HANDLE
+        self._kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._kernel32.CloseHandle.restype = wintypes.BOOL
+        self._user32.GetForegroundWindow.argtypes = []
+        self._user32.GetForegroundWindow.restype = wintypes.HWND
+        self._user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.DWORD),
+        ]
+        self._user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        self._user32.GetLastInputInfo.restype = wintypes.BOOL
+        self._advapi32.OpenProcessToken.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE),
+        ]
+        self._advapi32.OpenProcessToken.restype = wintypes.BOOL
+        self._advapi32.GetTokenInformation.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+        ]
+        self._advapi32.GetTokenInformation.restype = wintypes.BOOL
+
+        class _LastInputInfo(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+        self._last_input_type = _LastInputInfo
+
+    def tick_ms(self) -> int:
+        return int(self._kernel32.GetTickCount()) & 0xFFFFFFFF
+
+    def last_input_ms(self) -> Optional[int]:
+        info = self._last_input_type()
+        info.cbSize = ctypes.sizeof(info)
+        if not self._user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        return int(info.dwTime) & 0xFFFFFFFF
+
+    def foreground_unseen(self) -> bool:
+        """Whether input to the foreground cannot reach this process's hook.
+
+        No foreground window means the secure desktop (lock screen, UAC,
+        Ctrl+Alt+Del). An elevated foreground process does not deliver input
+        to a non-elevated low-level hook. A process this one cannot query is
+        treated as elevated.
+        """
+
+        wintypes = self._wintypes
+        hwnd = self._user32.GetForegroundWindow()
+        if not hwnd:
+            return True
+        pid = wintypes.DWORD(0)
+        self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return True
+        process = self._kernel32.OpenProcess(
+            self._PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value,
+        )
+        if not process:
+            return True
+        token = wintypes.HANDLE()
+        try:
+            if not self._advapi32.OpenProcessToken(
+                process, self._TOKEN_QUERY, ctypes.byref(token),
+            ):
+                return True
+            try:
+                elevated = wintypes.DWORD(0)
+                returned = wintypes.DWORD(0)
+                if not self._advapi32.GetTokenInformation(
+                    token, self._TOKEN_ELEVATION, ctypes.byref(elevated),
+                    ctypes.sizeof(elevated), ctypes.byref(returned),
+                ):
+                    return True
+                return bool(elevated.value)
+            finally:
+                self._kernel32.CloseHandle(token)
+        finally:
+            self._kernel32.CloseHandle(process)
 
 
 class _ListenerDisabledError(RuntimeError):
     """Raised when a native listener reports that it did not remain alive."""
 
 
-def _new_suppress_timer(
-    delay_s: float, callback: Callable[[], None],
-) -> threading.Timer:
-    """Construct the delayed suppression-release Timer."""
-    return threading.Timer(delay_s, callback)
+def _is_synthetic_event(data: object) -> bool:
+    """True when a hook event carries Whisperstream's synthetic marker."""
+
+    try:
+        return int(getattr(data, "dwExtraInfo", 0) or 0) == _SYNTHETIC_EVENT_MARKER
+    except (TypeError, ValueError):
+        return False
+
+
+class _MarkedController(Controller):
+    """pynput keyboard Controller whose events carry the synthetic marker.
+
+    pynput's Windows ``Controller._handle`` always sends ``dwExtraInfo=0``.
+    This mirrors it, including the surrogate-pair path, with the marker set.
+    Other platforms use pynput's own implementation unchanged.
+    """
+
+    def _handle(self, key, is_press):  # noqa: ANN001 - pynput signature
+        if sys.platform != "win32":
+            super()._handle(key, is_press)
+            return
+        from pynput._util.win32 import (  # noqa: PLC0415
+            INPUT, INPUT_union, KEYBDINPUT, SendInput,
+        )
+
+        try:
+            params = dict(key._parameters(is_press))
+        except ValueError:
+            # A character outside one UTF-16 unit is sent as its surrogates.
+            data = bytearray(key.char.encode("utf-16le"))
+            surrogates = [data[i] | (data[i + 1] << 8) for i in range(0, len(data), 2)]
+            flags = KEYBDINPUT.UNICODE | (0 if is_press else KEYBDINPUT.KEYUP)
+            SendInput(
+                len(surrogates),
+                (INPUT * len(surrogates))(*(
+                    INPUT(
+                        INPUT.KEYBOARD,
+                        INPUT_union(ki=KEYBDINPUT(
+                            dwFlags=flags,
+                            wScan=scan,
+                            dwExtraInfo=_SYNTHETIC_EVENT_MARKER,
+                        )),
+                    )
+                    for scan in surrogates
+                )),
+                ctypes.sizeof(INPUT),
+            )
+            return
+        params["dwExtraInfo"] = _SYNTHETIC_EVENT_MARKER
+        SendInput(
+            1,
+            ctypes.byref(INPUT(
+                type=INPUT.KEYBOARD,
+                value=INPUT_union(ki=KEYBDINPUT(**params)),
+            )),
+            ctypes.sizeof(INPUT),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -160,9 +339,9 @@ def _inject_unicode_char(ch: str) -> None:
     bypassing the active keyboard layout and Caps Lock state. The character
     arrives at the focused window exactly as typed, regardless of lock state.
 
-    Uses pynput's win32 primitives so the injected event is indistinguishable
-    from pynput's own Unicode-path events (mirrors _win32.py:204-222 for
-    above-BMP surrogates, adapted for single BMP codepoints).
+    Uses pynput's win32 primitives, mirroring its own Unicode-path events for
+    single BMP codepoints, and carries the synthetic marker so the shortcut
+    listener ignores it.
     """
     from pynput._util.win32 import INPUT, INPUT_union, KEYBDINPUT, SendInput  # noqa: PLC0415
 
@@ -177,7 +356,7 @@ def _inject_unicode_char(ch: str) -> None:
                 wScan=scan,
                 dwFlags=KEYBDINPUT.UNICODE,
                 time=0,
-                dwExtraInfo=0,
+                dwExtraInfo=_SYNTHETIC_EVENT_MARKER,
             )),
         )),
         ctypes.sizeof(INPUT),
@@ -192,7 +371,7 @@ def _inject_unicode_char(ch: str) -> None:
                 wScan=scan,
                 dwFlags=KEYBDINPUT.UNICODE | KEYBDINPUT.KEYUP,
                 time=0,
-                dwExtraInfo=0,
+                dwExtraInfo=_SYNTHETIC_EVENT_MARKER,
             )),
         )),
         ctypes.sizeof(INPUT),
@@ -392,6 +571,10 @@ _SUPPRESSIBLE_VK_TO_KEY: dict[int, Key] = {
         for key in _SUPPRESSIBLE_STANDALONE_KEYS
         if getattr(key.value, "vk", None) is not None
     },
+    # Key.alt_r and Key.alt_gr share VK_RMENU, so the comprehension above keeps
+    # whichever the unordered set yields last. Pin AltGr: the parser adds it to
+    # every Right Alt binding, so both stored names match it.
+    0xA5: Key.alt_gr,
 }
 
 
@@ -581,9 +764,10 @@ class WindowsShortcutAdapter:
         keyboard_listener_factory: Optional[Callable[..., object]] = None,
         mouse_listener_factory: Optional[Callable[..., object]] = None,
         controller_factory: Optional[Callable[[], object]] = None,
+        hook_sources: Optional[object] = None,
     ) -> None:
         self._logger = logger
-        self._controller = (controller_factory or Controller)()
+        self._controller = (controller_factory or _MarkedController)()
         self._keyboard_listener_factory = keyboard_listener_factory or Listener
         self._mouse_listener_factory = (
             mouse_listener_factory
@@ -593,20 +777,39 @@ class WindowsShortcutAdapter:
         self._listener: Optional[object] = None
         self._mouse_listener: Optional[object] = None
         self._lock = threading.Lock()
+        # Listener start and stop nest (start stops first) and the watchdog
+        # restarts under it, so this one is re-entrant.
+        self._lifecycle_lock = threading.RLock()
+
+        # Hook watchdog. Checks run against real Win32 sources or ones a test
+        # injects. The background thread starts only for real sources and real
+        # pynput listeners, so a fake listener never reacts to live input on
+        # the machine running tests; tests drive ``_watchdog_tick`` directly.
+        self._hook_sources = hook_sources
+        self._watchdog_thread_enabled = (
+            hook_sources is None
+            and sys.platform == "win32"
+            and self._keyboard_listener_factory is _PYNPUT_LISTENER
+        )
+        self._watchdog_enabled = (
+            hook_sources is not None or self._watchdog_thread_enabled
+        )
+        self._last_hook_event_time: Optional[int] = None
+        self._watchdog_armed = True
+        self._last_restart_tick: Optional[int] = None
+        self._restart_pending = False
+        self._watchdog_stop = threading.Event()
+        self._watchdog_thread: Optional[threading.Thread] = None
         self._close_lock = threading.Lock()
         self._pressed: set[Union[Key, int]] = set()
         self._wait_event = threading.Event()
         self._closed = False
         self._last_cleanup_failure: Optional[ShortcutFailure] = None
-
-        # Self-event suppression: depth counter incremented by
-        # suppress_self_events(). While > 0, _on_press / _on_release ignore
-        # incoming events so synthetic keystrokes from send() or direct
-        # Controller.press calls (e.g. text_injector's modifier-release
-        # guard) don't re-enter the hotkey logic. Re-entrant: nested
-        # suppress() blocks stack their depths.
-        self._suppress_depth: int = 0
-        self._suppress_lock = threading.Lock()
+        # Monotonic time of each held key's latest down (including repeats).
+        # A down for a held key long after the last one means its release was
+        # missed, so it is handled as a fresh press.
+        self._press_seen_at: dict[object, float] = {}
+        self._diagnostic_at: dict[tuple[str, ...], float] = {}
 
         # Dedicated early system-key interception. Unlike secondary hotkeys,
         # Enter/Escape must be suppressed before they reach the focused app.
@@ -627,6 +830,9 @@ class WindowsShortcutAdapter:
         # pynput callbacks run on the OS hook thread — blocking there freezes
         # all system input.  Heavy user callbacks are dispatched here instead.
         self._queue: queue.Queue[object] = queue.Queue()
+        # Diagnostics always go to the worker's own queue, even where a test
+        # substitutes ``_queue`` to observe dispatched actions.
+        self._log_queue: queue.Queue[object] = self._queue
         self._worker = threading.Thread(
             target=self._dispatch_loop, daemon=True, name="KbdDispatch",
         )
@@ -720,10 +926,15 @@ class WindowsShortcutAdapter:
 
     # ------------------------------------------------------------------ listener lifecycle
 
-    def _start_listener(self) -> None:
+    def _start_listener(self, *, clear_pressed: bool = True) -> None:
+        with self._lifecycle_lock:
+            self._start_listener_locked(clear_pressed=clear_pressed)
+        self._ensure_watchdog()
+
+    def _start_listener_locked(self, *, clear_pressed: bool) -> None:
         if self._closed:
             raise _ListenerDisabledError("shortcut adapter is closed")
-        self._stop_listener()
+        self._stop_listener(clear_state=clear_pressed)
         listener_kwargs = {
             "on_press": self._on_press,
             "on_release": self._on_release,
@@ -739,7 +950,10 @@ class WindowsShortcutAdapter:
             if callable(is_alive) and is_alive() is False:
                 raise _ListenerDisabledError("keyboard listener disabled")
             if self._mouse_listener_factory is not None:
-                mouse_listener = self._mouse_listener_factory(on_click=self._on_click)
+                mouse_kwargs: dict[str, object] = {"on_click": self._on_click}
+                if sys.platform == "win32":
+                    mouse_kwargs["win32_event_filter"] = self._win32_mouse_event_filter
+                mouse_listener = self._mouse_listener_factory(**mouse_kwargs)
                 mouse_listener.start()
                 is_alive = getattr(mouse_listener, "is_alive", None)
                 if callable(is_alive) and is_alive() is False:
@@ -755,7 +969,12 @@ class WindowsShortcutAdapter:
         with self._lock:
             self._listener = keyboard_listener
             self._mouse_listener = mouse_listener
-            self._pressed.clear()
+            if clear_pressed:
+                self._pressed.clear()
+                self._press_seen_at.clear()
+        # Seed the hook clock so input from before this start never reads as
+        # input the new hook missed.
+        self._last_hook_event_time = self._hook_tick()
 
     @staticmethod
     def _stop_native_listener(listener: Optional[object]) -> bool:
@@ -784,18 +1003,26 @@ class WindowsShortcutAdapter:
                 ok = False
         return ok
 
-    def _stop_listener(self) -> Optional[ShortcutFailure]:
+    def _stop_listener(self, *, clear_state: bool = True) -> Optional[ShortcutFailure]:
+        with self._lifecycle_lock:
+            if clear_state:
+                self._restart_pending = False
+            return self._stop_listener_locked(clear_state=clear_state)
+
+    def _stop_listener_locked(self, *, clear_state: bool) -> Optional[ShortcutFailure]:
         with self._lock:
             mouse_listener = self._mouse_listener
             keyboard_listener = self._listener
             self._mouse_listener = None
             self._listener = None
-            self._pressed.clear()
-            with self._early_key_lock:
-                self._early_suppressed_vks.clear()
-                self._early_suppressed_at.clear()
-            with self._recording_suppression_lock:
-                self._recording_suppressed_keys.clear()
+            if clear_state:
+                self._pressed.clear()
+                self._press_seen_at.clear()
+                with self._early_key_lock:
+                    self._early_suppressed_vks.clear()
+                    self._early_suppressed_at.clear()
+                with self._recording_suppression_lock:
+                    self._recording_suppressed_keys.clear()
         ok = self._stop_native_listener(mouse_listener)
         ok = self._stop_native_listener(keyboard_listener) and ok
         failure = None if ok else ShortcutFailure.CLEANUP_FAILED
@@ -822,6 +1049,10 @@ class WindowsShortcutAdapter:
     def _win32_event_filter(self, msg, data) -> bool:
         """Selectively consume routed system keys and standalone recording keys."""
 
+        self._record_hook_event(data)
+        if _is_synthetic_event(data):
+            # Our own keystroke: apps receive it, shortcut matching never does.
+            return False
         if getattr(data, "flags", 0) & _LLKHF_INJECTED_MASK:
             return True
         vk = int(getattr(data, "vkCode", -1))
@@ -877,10 +1108,14 @@ class WindowsShortcutAdapter:
             predicate, callback = handler
             try:
                 if _routed_key_modifier_down():
-                    self._logger.debug("routed key pass vk=%d reason=modifier_down", vk)
+                    self._queue_log(
+                        logging.DEBUG, "routed key pass vk=%d reason=modifier_down", vk,
+                    )
                     should_consume = False
                 elif vk == _VK_ENTER and _foreground_uses_ime_layout():
-                    self._logger.debug("routed key pass vk=%d reason=ime_layout", vk)
+                    self._queue_log(
+                        logging.DEBUG, "routed key pass vk=%d reason=ime_layout", vk,
+                    )
                     should_consume = False
                 else:
                     should_consume = predicate() is True
@@ -912,6 +1147,151 @@ class WindowsShortcutAdapter:
             listener.suppress_event()
         return False
 
+    def _win32_mouse_event_filter(self, _msg, data) -> bool:
+        """Record mouse hook activity for the watchdog; never filter."""
+
+        self._record_hook_event(data, check_lag=False)
+        return True
+
+    # ------------------------------------------------------------------ hook watchdog
+
+    def _sources(self) -> Optional[object]:
+        if self._hook_sources is None and self._watchdog_enabled:
+            try:
+                self._hook_sources = _Win32HookSources()
+            except Exception:  # noqa: BLE001 - watchdog is best-effort
+                self._watchdog_enabled = False
+        return self._hook_sources
+
+    def _hook_tick(self) -> Optional[int]:
+        sources = self._sources()
+        if sources is None:
+            return None
+        try:
+            return int(sources.tick_ms()) & 0xFFFFFFFF
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _record_hook_event(self, data: object, *, check_lag: bool = True) -> None:
+        """Note that the hook is alive. Runs on the hook thread: no I/O."""
+
+        event_time = getattr(data, "time", None)
+        if not isinstance(event_time, int):
+            return
+        event_time &= 0xFFFFFFFF
+        self._last_hook_event_time = event_time
+        self._watchdog_armed = True
+        if not check_lag or self._hook_sources is None:
+            return
+        try:
+            lag = _tick_delta(self._hook_sources.tick_ms(), event_time)
+        except Exception:  # noqa: BLE001
+            return
+        if lag > _HOOK_SLOW_LAG_MS:
+            self._diagnostic(("hook", "slow"), "hotkey hook slow lag_ms=%d", lag)
+
+    def _ensure_watchdog(self) -> None:
+        if not self._watchdog_thread_enabled or self._closed:
+            return
+        thread = self._watchdog_thread
+        if thread is not None and thread.is_alive():
+            return
+        self._watchdog_thread = threading.Thread(
+            target=self._watchdog_loop, daemon=True, name="KbdHookWatchdog",
+        )
+        self._watchdog_thread.start()
+
+    def _watchdog_loop(self) -> None:
+        while not self._watchdog_stop.wait(_WATCHDOG_INTERVAL_S):
+            try:
+                self._watchdog_tick()
+            except Exception:  # noqa: BLE001 - keep watching
+                self._queue_log(logging.WARNING, "hotkey watchdog check failed")
+
+    def _watchdog_tick(self) -> None:
+        """Restart listeners Windows stopped delivering to. One check."""
+
+        with self._lifecycle_lock:
+            if self._closed or self._mode != "none" or not self._has_bindings():
+                return
+            if self._listener is None:
+                if self._restart_pending:
+                    sources = self._sources()
+                    if sources is not None:
+                        now = int(sources.tick_ms()) & 0xFFFFFFFF
+                        if not self._restart_rate_limited(now):
+                            self._restart_listeners("listener_dead", now)
+                return
+            sources = self._sources()
+            hook_time = self._last_hook_event_time
+            if sources is None or hook_time is None:
+                return
+            now = int(sources.tick_ms()) & 0xFFFFFFFF
+            if self._restart_rate_limited(now):
+                return
+            for listener in (self._listener, self._mouse_listener):
+                is_alive = getattr(listener, "is_alive", None)
+                if callable(is_alive) and is_alive() is False:
+                    self._restart_listeners("listener_dead", now)
+                    return
+            last_input = sources.last_input_ms()
+            if last_input is None:
+                return
+            last_input &= 0xFFFFFFFF
+            unrecorded = _tick_delta(last_input, hook_time)
+            if (
+                unrecorded <= _WATCHDOG_SKEW_TOLERANCE_MS
+                or _tick_delta(now, last_input) < _WATCHDOG_MIN_INPUT_AGE_MS
+            ):
+                return
+            if sources.foreground_unseen():
+                # Secure desktop or an elevated app: the hook is not expected
+                # to see this input, so accept it as seen.
+                self._last_hook_event_time = last_input
+                return
+            if not self._watchdog_armed:
+                return
+            self._watchdog_armed = False
+            self._restart_listeners("missed_input", now)
+
+    def _restart_rate_limited(self, now: int) -> bool:
+        last = self._last_restart_tick
+        return last is not None and 0 <= _tick_delta(now, last) < _WATCHDOG_RESTART_INTERVAL_MS
+
+    def _restart_listeners(self, reason: str, now: int) -> None:
+        """Replace both listeners, keeping held keys and settling released ones."""
+
+        self._last_restart_tick = now
+        self._stop_listener(clear_state=False)
+        with self._recording_suppression_lock:
+            hidden = {_canonical(k) for k in self._recording_suppressed_keys.values()}
+        released = []
+        for canon in list(self._pressed):
+            if canon in hidden:
+                # Suppressed keys never reached Windows, so they read as up.
+                continue
+            vk = _canon_to_vk(canon)
+            if vk is not None and not self._physical_key_down(vk):
+                released.append(canon)
+        for canon in released:
+            # Today's release rule: HOLD_END, toggle and tap rearm.
+            self._release_canon(canon)
+        for modifier in _ALL_TRACKED_MODIFIERS:
+            vk = _canon_to_vk(modifier)
+            if vk is not None and self._physical_key_down(vk):
+                self._pressed.add(modifier)
+        self._queue_log(logging.WARNING, "hotkey listener restarted reason=%s", reason)
+        try:
+            self._start_listener_locked(clear_pressed=False)
+            self._restart_pending = False
+        except Exception as exc:  # noqa: BLE001 - a later tick retries after the limit
+            self._restart_pending = True
+            self._queue_log(
+                logging.WARNING,
+                "hotkey listener restart failed reason=%s",
+                type(exc).__name__,
+            )
+
     def _recording_suppression_key(
         self, vk: int,
     ) -> Optional[Union[Key, KeyCode]]:
@@ -941,15 +1321,23 @@ class WindowsShortcutAdapter:
             self._on_release(button)
 
     def _on_press(self, key: Union[Key, KeyCode, "_MouseButton", None]) -> None:
-        # Skip self-injected events to prevent synthetic keystrokes from
-        # send() / Controller.press from re-entering the hotkey logic
-        # (would otherwise produce phantom recordings on shortcuts whose
-        # set includes a key we synthesize, e.g. left shift / insert).
-        if self._suppress_depth > 0:
-            return
         canon = _canonical(key)
         if canon is None:
             return
+        now = time.monotonic()
+        was_pressed = canon in self._pressed
+        last_seen = self._press_seen_at.get(canon)
+        self._press_seen_at[canon] = now
+        if (
+            was_pressed
+            and self._mode == "none"
+            and last_seen is not None
+            and now - last_seen > _MISSED_RELEASE_S
+        ):
+            # Auto-repeat never leaves a gap this long, so this down follows a
+            # release the hook never saw. Settle that release first.
+            self._recover_missed_release(canon)
+            was_pressed = False
         self._pressed.add(canon)
 
         # Capture mode short-circuits both recording slots: a shortcut being
@@ -966,6 +1354,9 @@ class WindowsShortcutAdapter:
                 if cb:
                     self._queue.put(lambda c=combo, f=cb: f(c))
             return
+
+        if not was_pressed:
+            self._repair_blocked_press(canon)
 
         # The remaining slots are co-resident: each is checked independently on
         # every event (NOT mutually exclusive), gated only on its own target
@@ -1010,7 +1401,11 @@ class WindowsShortcutAdapter:
                 actions = self._ptt_state.apply(ShortcutTransition.PRESSED)
                 self._ptt_pressed = self._ptt_state.active
                 for action in actions:
-                    self._logger.info("hotkey pressed key=%s mode=push_to_talk", self._ptt_shortcut_name)
+                    self._queue_log(
+                        logging.INFO,
+                        "hotkey pressed key=%s mode=push_to_talk",
+                        self._ptt_shortcut_name,
+                    )
                     if self._ptt_contract_callback is not None:
                         self._queue_action_callback(
                             lambda aid=self._ptt_action_id or "push-to-talk", a=action,
@@ -1025,7 +1420,11 @@ class WindowsShortcutAdapter:
                 actions = self._toggle_state.apply(ShortcutTransition.PRESSED)
                 self._toggle_debounce = self._toggle_state.active
                 for action in actions:
-                    self._logger.info("hotkey pressed key=%s mode=toggle", self._toggle_shortcut_name)
+                    self._queue_log(
+                        logging.INFO,
+                        "hotkey pressed key=%s mode=toggle",
+                        self._toggle_shortcut_name,
+                    )
                     if self._toggle_contract_callback is not None:
                         self._queue_action_callback(
                             lambda aid=self._toggle_action_id or "toggle-recording", a=action,
@@ -1041,13 +1440,14 @@ class WindowsShortcutAdapter:
                             self._queue_action_callback(self._toggle_on_start)
 
     def _on_release(self, key: Union[Key, KeyCode, "_MouseButton", None]) -> None:
-        # See _on_press — drop self-injected releases for the same reason.
-        if self._suppress_depth > 0:
-            return
         canon = _canonical(key)
         if canon is None:
             return
+        self._release_canon(canon)
+
+    def _release_canon(self, canon: object) -> None:
         self._pressed.discard(canon)
+        self._press_seen_at.pop(canon, None)
 
         # Capture mode short-circuits both recording slots (see _on_press).
         if self._mode == "capture":
@@ -1057,7 +1457,7 @@ class WindowsShortcutAdapter:
                 self._capture_names = []
                 self._capture_canonical = set()
                 self._mode = "capture-pending"
-                self._logger.info("capture mode exited key=%s", hotkey)
+                self._queue_log(logging.INFO, "capture mode exited key=%s", hotkey)
                 self._queue.put(lambda h=hotkey: self._complete_capture(h))
             return
         if self._mode != "none":
@@ -1087,7 +1487,11 @@ class WindowsShortcutAdapter:
                 actions = self._ptt_state.apply(ShortcutTransition.RELEASED)
                 self._ptt_pressed = self._ptt_state.active
                 for action in actions:
-                    self._logger.info("hotkey released key=%s mode=push_to_talk", self._ptt_shortcut_name)
+                    self._queue_log(
+                        logging.INFO,
+                        "hotkey released key=%s mode=push_to_talk",
+                        self._ptt_shortcut_name,
+                    )
                     if self._ptt_contract_callback is not None:
                         self._queue_action_callback(
                             lambda aid=self._ptt_action_id or "push-to-talk", a=action,
@@ -1101,6 +1505,124 @@ class WindowsShortcutAdapter:
             if not self._check_toggle_hotkey():
                 self._toggle_state.apply(ShortcutTransition.RELEASED)
                 self._toggle_debounce = self._toggle_state.active
+
+    # ------------------------------------------------------------------ diagnostics and repair
+
+    def _queue_log(self, level: int, message: str, *args: object) -> None:
+        """Log from the dispatch worker, never inside the low-level hook."""
+
+        self._log_queue.put(lambda: self._logger.log(level, message, *args))
+
+    def _diagnostic(self, key: tuple[str, ...], message: str, *args: object) -> None:
+        """Queue a content-free diagnostic, at most once per cooldown per key."""
+
+        now = time.monotonic()
+        last = self._diagnostic_at.get(key)
+        if last is not None and now - last < _DIAGNOSTIC_COOLDOWN_S:
+            return
+        self._diagnostic_at[key] = now
+        self._queue_log(logging.INFO, message, *args)
+
+    def _slots_containing(
+        self, canon: object,
+    ) -> list[tuple[str, str, list[frozenset], bool]]:
+        """Bound slots whose shortcut includes *canon*.
+
+        Each item is ``(mode, configured shortcut, targets, active)``. ``mode``
+        is a fixed slot name: profile and action ids never enter diagnostics.
+        """
+
+        slots: list[tuple[str, str, list[frozenset], bool]] = []
+
+        def add(mode: str, name: str, targets: list[frozenset], active: bool) -> None:
+            if targets and any(canon in alts for alts in targets):
+                slots.append((mode, name, targets, active))
+
+        for entry in list(self._extra_hotkeys.values()):
+            add("extra", entry.get("shortcut", ""), entry["targets"], entry["state"].active)
+        for entry in list(self._profile_hotkeys.values()):
+            add("profile", entry.get("shortcut", ""), entry["targets"], entry["state"].active)
+        add("push_to_talk", self._ptt_shortcut_name, self._ptt_targets, self._ptt_state.active)
+        add("toggle", self._toggle_shortcut_name, self._toggle_targets, self._toggle_state.active)
+        return slots
+
+    def _blocking_modifiers(self, targets: list[frozenset]) -> frozenset:
+        """Unconfigured held modifiers that alone keep *targets* from matching."""
+
+        if not targets or not all(alts & self._pressed for alts in targets):
+            return frozenset()
+        allowed = frozenset().union(*(alts & _ALL_TRACKED_MODIFIERS for alts in targets))
+        if not allowed:
+            return frozenset()
+        return frozenset((self._pressed & _ALL_TRACKED_MODIFIERS) - allowed)
+
+    @staticmethod
+    def _modifier_names(modifiers: frozenset) -> str:
+        return ",".join(sorted({_key_to_display(k) for k in modifiers}))
+
+    def _recover_missed_release(self, canon: object) -> None:
+        """Settle a release the hook never delivered before a fresh press."""
+
+        for mode, name, _targets, active in self._slots_containing(canon):
+            if active:
+                self._diagnostic(
+                    (mode, "already_active"),
+                    "hotkey press recovered key=%s mode=%s reason=already_active",
+                    name,
+                    mode,
+                )
+        self._release_canon(canon)
+
+    def _repair_blocked_press(self, canon: object) -> None:
+        """Drop stale modifiers that block a bound shortcut, then log any block.
+
+        A modifier whose release the hook never saw (Win+L, Ctrl+Alt+Del and
+        other secure-desktop switches, a briefly lost hook) stays in
+        ``_pressed`` and rejects every exact shortcut. Only the modifiers that
+        block this press are checked against the physical key state. Keys
+        hidden by recording suppression never reached Windows, so they read as
+        up while held and are never dropped.
+        """
+
+        blocked = [
+            (mode, name, targets)
+            for mode, name, targets, _active in self._slots_containing(canon)
+            if self._blocking_modifiers(targets)
+        ]
+        if not blocked:
+            return
+        if sys.platform == "win32":
+            with self._recording_suppression_lock:
+                hidden = {
+                    _canonical(key) for key in self._recording_suppressed_keys.values()
+                }
+            candidates = frozenset().union(
+                *(self._blocking_modifiers(targets) for _m, _n, targets in blocked)
+            ) - hidden
+            dropped = frozenset(
+                key
+                for key in candidates
+                if (vk := _canon_to_vk(key)) is not None and not self._physical_key_down(vk)
+            )
+            if dropped:
+                self._pressed.difference_update(dropped)
+                for key in dropped:
+                    self._press_seen_at.pop(key, None)
+                self._diagnostic(
+                    ("modifiers", "repaired"),
+                    "hotkey modifier state repaired dropped=%s",
+                    self._modifier_names(dropped),
+                )
+        for mode, name, targets in blocked:
+            still = self._blocking_modifiers(targets)
+            if still:
+                self._diagnostic(
+                    (mode, "extra_modifiers"),
+                    "hotkey press rejected key=%s mode=%s reason=extra_modifiers held=%s",
+                    name,
+                    mode,
+                    self._modifier_names(still),
+                )
 
     def _check_targets(self, targets: list[frozenset]) -> bool:
         """Return True iff every alternative-set in *targets* is satisfied by a
@@ -1259,6 +1781,7 @@ class WindowsShortcutAdapter:
             return None
         entry = {
             "targets": targets,
+            "shortcut": binding.configured,
             "on_press": None,
             "contract_callback": callback,
             "state": ShortcutGestureState(ShortcutGesture.TAP),
@@ -1427,6 +1950,7 @@ class WindowsShortcutAdapter:
             raise ValueError(f"Could not parse extra shortcut: {shortcut!r}")
         self._extra_hotkeys[key] = {
             "targets": targets,
+            "shortcut": shortcut,
             "on_press": on_press,
             "contract_callback": None,
             "state": ShortcutGestureState(ShortcutGesture.TAP),
@@ -1486,6 +2010,7 @@ class WindowsShortcutAdapter:
                 continue
             registry[profile_id] = {
                 "targets": targets,
+                "shortcut": shortcut,
                 "on_press": lambda pid=profile_id: on_press(pid),
                 "contract_callback": None,
                 "state": ShortcutGestureState(ShortcutGesture.TAP),
@@ -1722,7 +2247,11 @@ class WindowsShortcutAdapter:
             if self._closed:
                 return
             self._closed = True
+        self._watchdog_stop.set()
         self.unhook_all()
+        thread = self._watchdog_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=_LISTENER_JOIN_TIMEOUT_S)
         self._queue.put(_DISPATCH_STOP)
         if self._worker is not threading.current_thread():
             self._worker.join(timeout=_LISTENER_JOIN_TIMEOUT_S)
@@ -1733,58 +2262,15 @@ class WindowsShortcutAdapter:
 
     @contextmanager
     def suppress_self_events(self) -> Iterator[None]:
-        """Context manager that drops self-injected key events.
+        """Contract no-op kept for callers that bracket synthetic input.
 
-        While the guard is active (``_suppress_depth > 0``),
-        ``_on_press`` and ``_on_release`` early-return without touching
-        ``_pressed`` or firing hotkey callbacks. This prevents synthetic
-        keystrokes from ``send()`` or direct ``Controller.press`` /
-        ``Controller.release`` calls (e.g. text_injector's
-        modifier-release guard around the paste combo) from re-entering
-        the global hotkey listener and triggering phantom recordings on
-        shortcuts whose key set overlaps a synthesized key (the original
-        bug case: PTT bound to ``shift`` / ``left shift`` / ``insert``,
-        all of which we synthesize during paste injection).
-
-        Re-entrant: nested ``with`` blocks stack their depths so an
-        outer ``text_injector`` block that itself calls ``send()``
-        (which also enters this guard) Just Works.
-
-        On exit, the depth decrement is delayed by ``_SUPPRESS_GRACE_S``
-        seconds via a daemon Timer. This grace window absorbs the lag
-        between when we issue a synthetic release and when pynput's
-        low-level keyboard hook (running on its own OS thread) delivers
-        the corresponding event to ``_on_release``. Without it, the
-        trailing edge of an injection can leak through.
+        Every keystroke this adapter synthesizes carries
+        ``_SYNTHETIC_EVENT_MARKER`` and the low-level filter drops marked
+        events, so nothing needs hiding: physical presses and releases made
+        during a delivery stay visible and nothing has to be reconciled
+        afterwards. This matches the Mac adapter.
         """
-        with self._suppress_lock:
-            self._suppress_depth += 1
-        try:
-            yield
-        finally:
-            timer = _new_suppress_timer(
-                _SUPPRESS_GRACE_S, self._suppress_release_one,
-            )
-            timer.daemon = True
-            timer.start()
-
-    def _suppress_release_one(self) -> None:
-        """Decrement the suppression depth by 1. Called from the grace Timer.
-
-        When the decrement closes the suppression window (depth returns to 0),
-        reconcile the ``_pressed`` mirror with the real OS keyboard state: the
-        window may have swallowed genuine user press/release events, leaving the
-        mirror out of sync (phantom-stuck keys that spuriously satisfy a hotkey
-        combo, or missing modifiers). See ``_reconcile_pressed_with_os``.
-        """
-        reached_zero = False
-        with self._suppress_lock:
-            if self._suppress_depth > 0:
-                self._suppress_depth -= 1
-                reached_zero = self._suppress_depth == 0
-        # Reconcile OUTSIDE _suppress_lock to avoid nesting it with _lock.
-        if reached_zero:
-            self._reconcile_pressed_with_os()
+        yield
 
     def send(self, combination: str) -> None:
         """Simulate a key combination (e.g. ``'ctrl+v'``, ``'volume mute'``)."""
@@ -1796,20 +2282,15 @@ class WindowsShortcutAdapter:
                 self._logger.warning("hotkey send failed reason=unknown_key key=%r combination=%r", part, combination)
                 return
             keys.append(resolved)
-        # Wrap inside the suppress guard so the synthetic press/release
-        # cannot re-enter the global hotkey listener as a real keystroke.
-        # Re-entrant: callers may nest this inside their own
-        # suppress_self_events() block (text_injector does this).
-        with self.suppress_self_events():
-            for k in keys:
-                self._controller.press(k)
-            for k in reversed(keys):
-                self._controller.release(k)
+        # The marked controller keeps these keystrokes out of shortcut matching.
+        for k in keys:
+            self._controller.press(k)
+        for k in reversed(keys):
+            self._controller.release(k)
 
     def type_text(self, text: str, *, delay_ms: int = 0) -> None:
-        """Type *text* char-by-char via the pynput Controller, inside the
-        self-event-suppression guard so synthetic keystrokes can't re-enter the
-        hotkey listener.  When delay_ms > 0, sleep delay_ms/1000 between chars
+        """Type *text* char-by-char via the marked pynput Controller, so the
+        synthetic keystrokes never re-enter shortcut matching.  When delay_ms > 0, sleep delay_ms/1000 between chars
         (paced path for slow remote sessions); when 0, use Controller.type() for
         the fast path.  NEVER touches the clipboard.
 
@@ -1824,19 +2305,18 @@ class WindowsShortcutAdapter:
         """
         if not text:
             return
-        with self.suppress_self_events():
-            if _caps_lock_on():
-                # Unicode-inject path: case-exact, Caps Lock state-immune.
-                for ch in text:
-                    _inject_unicode_char(ch)
-                    if delay_ms > 0:
-                        time.sleep(delay_ms / 1000.0)
-            elif delay_ms <= 0:
-                self._controller.type(text)
-            else:
-                for ch in text:
-                    self._controller.type(ch)
+        if _caps_lock_on():
+            # Unicode-inject path: case-exact, Caps Lock state-immune.
+            for ch in text:
+                _inject_unicode_char(ch)
+                if delay_ms > 0:
                     time.sleep(delay_ms / 1000.0)
+        elif delay_ms <= 0:
+            self._controller.type(text)
+        else:
+            for ch in text:
+                self._controller.type(ch)
+                time.sleep(delay_ms / 1000.0)
 
     def snapshot_held_modifiers(self) -> list[Key]:
         """Return the modifier Keys currently held down.
@@ -1847,10 +2327,9 @@ class WindowsShortcutAdapter:
         (e.g. ``Key.shift_r``) so they can be passed directly to
         ``Controller.release()`` / ``Controller.press()``.
 
-        Why the OS state and not just the mirror: the mirror can MISS a
-        physically-held modifier when its press was swallowed inside a
-        ``suppress_self_events`` window (and our own synthetic injection churns
-        modifier state mid-combo). The text-injector modifier-release guard reads
+        Why the OS state and not just the mirror: the mirror can miss a
+        physically-held modifier whose press the hook never saw (a hook that
+        was briefly lost, or a secure-desktop transition). The text-injector modifier-release guard reads
         this snapshot to decide which modifiers to release before typing/pasting;
         if it misses a held Ctrl/Alt, keystroke-mode typing runs with that
         modifier down and every typed char becomes a chord (e.g. VSCode opens /
@@ -1878,7 +2357,7 @@ class WindowsShortcutAdapter:
         0x8000 set => currently down). Windows only; returns False on other
         platforms or on any error (never raises -- preserves the no-admin /
         never-crash contract). The OS async key state never goes stale the way the
-        ``_pressed`` mirror can while ``suppress_self_events`` is active.
+        ``_pressed`` mirror can when the hook misses an event.
         A low-level hook runs before that state updates: a suppressed down may
         still report up, while an accepted down stays set until its up passes.
         """
@@ -1904,48 +2383,6 @@ class WindowsShortcutAdapter:
             return False
         return self._physical_key_down(int(vk))
 
-    def _reconcile_pressed_with_os(self) -> None:
-        """Resync the tracked ``_pressed`` mirror to the real OS keyboard state.
-
-        Called when the self-event suppression window closes. While suppression is
-        active ``_on_press`` / ``_on_release`` early-return WITHOUT touching
-        ``_pressed`` (so synthetic injection keystrokes can't re-enter the hotkey
-        logic) -- but that also swallows genuine user key events that land inside
-        the window + its grace tail. The mirror then drifts from physical reality
-        in two ways:
-
-        - Keys the user RELEASED stay stuck "down" -- phantom keys that keep a
-          hotkey combo falsely satisfied. This is the live bug where, after a
-          ``paste_last`` (ctrl+alt+v), the alt+v releases are swallowed, so a later
-          bare Left Ctrl press (or any Ctrl-combo like Ctrl+Tab) completes the
-          stuck ctrl+alt+v and re-fires paste_last "every other time."
-        - Keys the user PRESSED during the window go missing.
-
-        Reconciling against ``GetAsyncKeyState`` repairs both: drop any tracked key
-        the OS reports up, and add any tracked modifier the OS reports down. Hotkey
-        debounce flags (``entry["pressed"]`` etc.) are intentionally left untouched
-        -- they self-heal on the next genuine ``_on_release`` once the phantom keys
-        are gone.
-
-        Windows only; a no-op elsewhere, where there is no physical-state oracle to
-        reconcile against (and dropping on a False result would wrongly clear the
-        mirror).
-        """
-        if sys.platform != "win32":
-            return
-        with self._lock:
-            # Drop any tracked key the OS reports physically up (clears phantoms).
-            for canon in list(self._pressed):
-                vk = _canon_to_vk(canon)
-                if vk is not None and not self._physical_key_down(vk):
-                    self._pressed.discard(canon)
-            # Add any tracked modifier the OS reports physically down (restores a
-            # held modifier whose press was swallowed during suppression).
-            for k in _ALL_TRACKED_MODIFIERS:
-                vk = getattr(getattr(k, "value", None), "vk", None)
-                if vk is not None and self._physical_key_down(int(vk)):
-                    self._pressed.add(k)
-
     def wait(self) -> None:
         """Block the calling thread indefinitely (until the process exits)."""
         self._wait_event.wait()
@@ -1959,6 +2396,10 @@ class WindowsShortcutAdapter:
         for part in parts:
             result = _parse_key(part)
             if result is not None:
+                if sys.platform == "win32" and Key.alt_r in result:
+                    # Right Alt and AltGr are one physical key (VK_RMENU), and
+                    # pynput reports either one depending on the layout.
+                    result = result | {Key.alt_gr}
                 targets.append(result)
             else:
                 self._logger.warning("hotkey parse warning reason=unknown_key shortcut=%r key=%r", shortcut, part)

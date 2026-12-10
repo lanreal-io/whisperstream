@@ -423,3 +423,31 @@ def test_early_enter_lost_keyup_does_not_swallow_the_next_press(monkeypatch) -> 
     clock[0] += 5.0
     assert manager._win32_event_filter(_WM_KEYDOWN, data) is True
     assert manager._early_suppressed_vks == set()
+
+
+@pytest.mark.parametrize("configured", ["right alt", "alt gr"])
+def test_standalone_right_alt_enters_the_recording_suppression_path(configured: str) -> None:
+    """T008: VK_RMENU maps to AltGr, and both stored names now accept it."""
+    manager = KeyboardShortcutManager(logger=logging.getLogger("test.suppress"))
+    manager._listener = MagicMock()
+    manager._queue = MagicMock()
+    manager._ptt_targets = manager._parse_shortcut(configured)
+    manager._ptt_on_press = MagicMock()
+    manager._ptt_on_release = MagicMock()
+    right_alt = SimpleNamespace(vkCode=0xA5, flags=0)
+
+    assert manager._win32_event_filter(_WM_KEYDOWN, right_alt) is False
+    assert manager._win32_event_filter(_WM_KEYUP, right_alt) is False
+
+    assert manager._listener.suppress_event.call_count == 2
+    for queued in manager._queue.put.call_args_list:
+        queued.args[0]()
+    manager._ptt_on_press.assert_called_once_with()
+    manager._ptt_on_release.assert_called_once_with()
+
+
+def test_right_alt_vk_maps_deterministically_to_alt_gr() -> None:
+    from whisperstream.keyboard_shortcuts import _SUPPRESSIBLE_VK_TO_KEY
+    from pynput.keyboard import Key
+
+    assert _SUPPRESSIBLE_VK_TO_KEY[0xA5] is Key.alt_gr

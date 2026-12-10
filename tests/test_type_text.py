@@ -3,7 +3,7 @@
 Covers:
 (a) delay_ms=0 fast path: Controller.type(text) called once, time.sleep NOT called
 (b) delay_ms=10 paced path: time.sleep(0.01) called once per char
-(c) whole operation runs inside suppress_self_events guard (_suppress_depth > 0 during call)
+(c) the adapter types through the marked controller, so its keystrokes are ignored by shortcut matching
 (d) clipboard untouched: pyperclip patched into the module is never called
 (e) empty text is a no-op
 
@@ -81,23 +81,16 @@ def test_type_text_paced_path_sleeps_per_char():
 
 
 # ---------------------------------------------------------------------------
-# (c) whole operation runs inside suppress_self_events (_suppress_depth > 0)
+# (c) typed keystrokes carry the synthetic marker
 # ---------------------------------------------------------------------------
 
-def test_type_text_runs_inside_suppress_guard():
-    """The Controller.type call must happen while _suppress_depth > 0."""
-    mgr = _make_manager()
-    depths_during_call = []
-
-    def capture_depth(text_arg):
-        depths_during_call.append(mgr._suppress_depth)
-
-    with mock.patch.object(mgr._controller, "type", side_effect=capture_depth):
-        mgr.type_text("abc", delay_ms=0)
-
-    assert depths_during_call, "Controller.type was never called"
-    for d in depths_during_call:
-        assert d > 0, f"Expected _suppress_depth > 0 during type, got {d}"
+def test_type_text_uses_the_marked_controller():
+    mgr = KeyboardShortcutManager(logger=logging.getLogger("test.type_text"))
+    try:
+        # Compared by name: another test may reload the module.
+        assert type(mgr._controller).__name__ == "_MarkedController"
+    finally:
+        mgr.close()
 
 
 # ---------------------------------------------------------------------------

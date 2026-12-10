@@ -586,68 +586,65 @@ class WindowsDeliveryAdapter:
         # Never log processed_text. It crosses only the direct typing call.
         # ============================================================================
         result = _InputResult(delivered=False)
+        # Every keystroke below goes through the shortcut adapter's marked
+        # controller, so the shortcut listener ignores it while physical
+        # presses and releases made during delivery stay visible.
         try:
-            suppress = self._keyboard.suppress_self_events()
-            with suppress:
+            for key in held:
                 try:
-                    for key in held:
-                        try:
-                            self._keyboard._controller.release(key)
-                        except Exception:  # noqa: BLE001 - record and keep cleanup going
-                            result.modifiers_restored = False
-                            result.warnings.append(
-                                DeliveryWarning.MODIFIER_RESTORE_FAILED
-                            )
+                    self._keyboard._controller.release(key)
+                except Exception:  # noqa: BLE001 - record and keep cleanup going
+                    result.modifiers_restored = False
+                    result.warnings.append(
+                        DeliveryWarning.MODIFIER_RESTORE_FAILED
+                    )
 
-                    try:
-                        if style is DeliveryStyle.KEYSTROKE:
-                            self._keyboard.type_text(
-                                processed_text,
-                                delay_ms=self._keystroke_delay_ms,
-                            )
-                        else:
-                            self._keyboard.send("shift+insert")
-                        result.delivered = True
-                    except Exception as exc:  # noqa: BLE001 - no retry after input
-                        self._logger.error(
-                            "delivery input failed style=%s reason=%s",
-                            style.value,
-                            _short_exc(exc),
-                        )
-                finally:
-                    for key in held:
-                        try:
-                            physically_down = bool(
-                                self._keyboard.modifier_physically_down(key)
-                            )
-                        except Exception:  # noqa: BLE001
-                            physically_down = False
-                            result.modifiers_restored = False
-                            result.warnings.append(
-                                DeliveryWarning.MODIFIER_RESTORE_FAILED
-                            )
-                        if not physically_down:
-                            continue
-                        try:
-                            self._keyboard._controller.press(key)
-                            with self._state_lock:
-                                self._synthetic_modifiers.add(key)
-                        except Exception:  # noqa: BLE001
-                            result.modifiers_restored = False
-                            result.warnings.append(
-                                DeliveryWarning.MODIFIER_RESTORE_FAILED
-                            )
-                if submit and result.delivered:
-                    try:
-                        self._keyboard.send("enter")
-                    except Exception as exc:  # noqa: BLE001
-                        self._logger.error(
-                            "submit enter send failed reason=%s", _short_exc(exc)
-                        )
-                        result.delivered = False
-        except Exception as exc:  # noqa: BLE001 - suppressor failure is input failure
-            self._logger.error("delivery suppression failed reason=%s", _short_exc(exc))
-            result.delivered = False
+            try:
+                if style is DeliveryStyle.KEYSTROKE:
+                    self._keyboard.type_text(
+                        processed_text,
+                        delay_ms=self._keystroke_delay_ms,
+                    )
+                else:
+                    self._keyboard.send("shift+insert")
+                result.delivered = True
+            except Exception as exc:  # noqa: BLE001 - no retry after input
+                self._logger.error(
+                    "delivery input failed style=%s reason=%s",
+                    style.value,
+                    _short_exc(exc),
+                )
+        finally:
+            for key in held:
+                try:
+                    physically_down = bool(
+                        self._keyboard.modifier_physically_down(key)
+                    )
+                except Exception:  # noqa: BLE001
+                    physically_down = False
+                    result.modifiers_restored = False
+                    result.warnings.append(
+                        DeliveryWarning.MODIFIER_RESTORE_FAILED
+                    )
+                if not physically_down:
+                    continue
+                try:
+                    self._keyboard._controller.press(key)
+                    with self._state_lock:
+                        self._synthetic_modifiers.add(key)
+                except Exception:  # noqa: BLE001
+                    result.modifiers_restored = False
+                    result.warnings.append(
+                        DeliveryWarning.MODIFIER_RESTORE_FAILED
+                    )
+        if submit and result.delivered:
+            try:
+                self._keyboard.send("enter")
+            except Exception as exc:  # noqa: BLE001
+                self._logger.error(
+                    "submit enter send failed reason=%s", _short_exc(exc)
+                )
+                result.delivered = False
         result.warnings = list(dict.fromkeys(result.warnings))
         return result
 
@@ -774,15 +771,11 @@ class WindowsDeliveryAdapter:
             self._synthetic_modifiers.clear()
         if not modifiers:
             return
-        try:
-            with self._keyboard.suppress_self_events():
-                for key in modifiers:
-                    try:
-                        self._keyboard._controller.release(key)
-                    except Exception:  # noqa: BLE001 - exact best-effort release
-                        self._logger.warning("modifier cleanup failed")
-        except Exception:  # noqa: BLE001
-            self._logger.warning("modifier cleanup suppression failed")
+        for key in modifiers:
+            try:
+                self._keyboard._controller.release(key)
+            except Exception:  # noqa: BLE001 - exact best-effort release
+                self._logger.warning("modifier cleanup failed")
 
     def _failed_receipt(
         self,

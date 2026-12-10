@@ -472,3 +472,36 @@ def test_capture_normalizes_layout_characters_to_physical_punctuation(
 
     changed.assert_any_call(f"ctrl+alt+{physical_name}")
     captured.assert_called_once_with(f"ctrl+alt+{physical_name}")
+
+
+# ---------------------------------------------------------------------------
+# T008: Right Alt and AltGr are one physical key (VK_RMENU)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("configured", ["right alt", "alt gr", "alt"])
+def test_right_alt_alternatives_accept_alt_gr(configured):
+    manager = KeyboardShortcutManager(logger=logging.getLogger("test.t008"))
+    try:
+        (alternatives,) = manager._parse_shortcut(configured)
+        assert Key.alt_gr in alternatives
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize("configured", ["right alt", "alt gr", "right alt+k", "alt+k"])
+def test_alt_gr_event_fires_right_alt_bindings(configured):
+    manager = KeyboardShortcutManager(logger=logging.getLogger("test.t008"))
+    manager._start_listener = MagicMock()
+    manager._queue = MagicMock()
+    try:
+        on_start = MagicMock()
+        manager.register_toggle(configured, on_start, MagicMock())
+        manager._on_press(Key.alt_gr)
+        if "+k" in configured:
+            manager._on_press(KeyCode.from_char("k"))
+        manager._queue.put.assert_called_once()
+        manager._queue.put.call_args.args[0]()
+        on_start.assert_called_once_with()
+    finally:
+        manager.close()

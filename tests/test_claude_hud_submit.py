@@ -104,57 +104,12 @@ class TestInjectSubmitParameter(unittest.TestCase):
 
     @patch("whisperstream.text_injector.pyperclip")
     @patch("whisperstream.text_injector.time.sleep")
-    def test_inject_submit_true_enter_inside_suppress(
-        self, mock_sleep, mock_pyperclip
-    ):
-        """Both shift+insert and enter are sent within the same suppress_self_events block.
-
-        We verify this by checking that send() is only called while the
-        suppress_self_events context manager is active. We do this by
-        tracking call order: suppress must be entered before shift+insert is
-        sent, and enter must also occur within the same guard block.
-        """
-        call_log = []
-
-        @contextmanager
-        def tracking_suppress():
-            call_log.append("suppress_enter")
-            yield
-            call_log.append("suppress_exit")
-
-        self.mock_keyboard.suppress_self_events = tracking_suppress
-
-        def tracking_send(combo):
-            call_log.append(f"send:{combo}")
-
-        self.mock_keyboard.send = MagicMock(side_effect=tracking_send)
-
-        injector = self._make_injector()
-        injector.inject("hello world", submit=True)
-
-        # Verify ordering: suppress_enter -> send:shift+insert -> send:enter -> suppress_exit
-        self.assertIn("suppress_enter", call_log)
-        self.assertIn("send:shift+insert", call_log)
-        self.assertIn("send:enter", call_log)
-        self.assertIn("suppress_exit", call_log)
-
-        suppress_enter_idx = call_log.index("suppress_enter")
-        paste_idx = call_log.index("send:shift+insert")
-        enter_idx = call_log.index("send:enter")
-        suppress_exit_idx = call_log.index("suppress_exit")
-
-        self.assertLess(suppress_enter_idx, paste_idx)
-        self.assertLess(paste_idx, enter_idx)
-        self.assertLess(enter_idx, suppress_exit_idx)
-
-    @patch("whisperstream.text_injector.pyperclip")
-    @patch("whisperstream.text_injector.time.sleep")
     def test_inject_submit_true_with_held_modifier_enters_after_repress(
         self, mock_sleep, mock_pyperclip
     ):
         """With a held modifier and submit=True, enter comes after paste+repress.
 
-        The full sequence inside the guard:
+        The full sequence:
           release(key) -> send(shift+insert) -> press(key) -> send(enter)
 
         This ensures the Enter cannot be tainted by the PTT modifier (e.g.,
@@ -166,14 +121,6 @@ class TestInjectSubmitParameter(unittest.TestCase):
         self.mock_keyboard.snapshot_held_modifiers = MagicMock(return_value=[Key.shift_r])
 
         call_log = []
-
-        @contextmanager
-        def tracking_suppress():
-            call_log.append("suppress_enter")
-            yield
-            call_log.append("suppress_exit")
-
-        self.mock_keyboard.suppress_self_events = tracking_suppress
 
         def tracking_send(combo):
             call_log.append(f"send:{combo}")
@@ -193,19 +140,16 @@ class TestInjectSubmitParameter(unittest.TestCase):
         injector = self._make_injector()
         injector.inject("hello world", submit=True)
 
-        # Must have: suppress -> release -> paste -> repress -> enter -> suppress_exit
-        self.assertIn(f"release:{Key.shift_r}", call_log)
-        self.assertIn("send:shift+insert", call_log)
-        self.assertIn("send:enter", call_log)
-
-        release_idx = call_log.index(f"release:{Key.shift_r}")
-        paste_idx = call_log.index("send:shift+insert")
-        enter_idx = call_log.index("send:enter")
-        suppress_exit_idx = call_log.index("suppress_exit")
-
-        self.assertLess(release_idx, paste_idx)
-        self.assertLess(paste_idx, enter_idx)
-        self.assertLess(enter_idx, suppress_exit_idx)
+        # Must have: release -> paste -> repress -> enter
+        self.assertEqual(
+            call_log,
+            [
+                f"release:{Key.shift_r}",
+                "send:shift+insert",
+                f"press:{Key.shift_r}",
+                "send:enter",
+            ],
+        )
 
     @patch("whisperstream.text_injector.pyperclip")
     @patch("whisperstream.text_injector.time.sleep")
