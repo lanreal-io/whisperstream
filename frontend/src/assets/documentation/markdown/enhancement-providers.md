@@ -27,16 +27,6 @@ For a configured service, wait for the status to show **Connected**. Local setup
 
 The provider controls where cleanup runs. To choose how text is rewritten, see [Profiles and routing](enhancement-profiles-routing.md).
 
-## When Whisperstream asks again
-
-Whisperstream asks for your permission before it first sends text to Ollama, a cloud provider, or a Custom service. Local cleanup does not ask. What your permission covers depends on the provider:
-
-- **Gemini, OpenAI, and Anthropic:** permission covers any model from that provider. Choosing another model does not ask again, and switching back to a provider you already allowed does not ask again either.
-- **OpenAI with a ChatGPT plan or an API key:** each connection method needs its own permission, so switching between them asks again.
-- **Ollama and Custom:** permission covers the endpoint and model shown in the notice. Changing either asks again.
-
-Switching to a provider you have not allowed yet asks first.
-
 ## Choose a cloud model
 
 For Gemini, OpenAI, or Anthropic, open **Model** to choose from a curated list. The **Recommended** label identifies a suggested starting point for that provider.

@@ -94,7 +94,7 @@
     "docs/offline/articles/coding-agent-sessions.md": "sha256:f54360c1567350e2918b71f9a37502aaf10d05649763095e504a990d2134dbe3",
     "docs/offline/articles/dictionary.md": "sha256:6ca8f98bdbc6680499b073d4b7a6deb855be26c46fcefa985b2f0ad857cd6c0b",
     "docs/offline/articles/enhancement-profiles-routing.md": "sha256:135b61be1d4ae9c61b8a4c81b76f70e19eb0c4508ee97b4433a28cdc5975a70c",
-    "docs/offline/articles/enhancement-providers.md": "sha256:1bc63b15fb344a2866c7a0189960e1ce99586b3bb517df5fffd3cb1d8f9ba858",
+    "docs/offline/articles/enhancement-providers.md": "sha256:f57e68f56917919eea0ee2e8e7ff73c1e99de2cb72c7b1bf4f30558cd199629c",
     "docs/offline/articles/install-get-started.md": "sha256:60accca3c67f23bcf5c9858e1e2fc0432a10bb3af15da0d8de3c6c50e942066a",
     "docs/offline/articles/languages-models.md": "sha256:1139bd9810abd7179764114f3d20b09892e7b2f57ff3c60ed74a23898bd78166",
     "docs/offline/articles/live-preview.md": "sha256:22394daaf00d3990500323601682bfc8ca0dc3498ac179bcadc96a263b1d19dd",
@@ -124,7 +124,7 @@
     "markdown/live-preview.md": "sha256:12e67fdc27ab5b74cb05f58caa4b25a91c629231de763f98c30625dd003fb5fd",
     "markdown/text-insertion.md": "sha256:5ab4a88f237c3f3823ed613dda3ac7a64f74f3a139bafaad37ee3fe5d8c938f6",
     "markdown/dictionary.md": "sha256:9b245b6ebc5b20ce5128c59b0e0b8c4707e07749d46f6c376dcc6ba38a0d451a",
-    "markdown/enhancement-providers.md": "sha256:f30ee3569dd6e463b8c157491f8d08ba7d5fab319f97d65feae19ac2c67e7c8d",
+    "markdown/enhancement-providers.md": "sha256:a7728b193c2ca8dee0278f6fca3a314f343ffbb417f06deed3c65ea985458d94",
     "markdown/enhancement-profiles-routing.md": "sha256:188a3ee953d087c2669ffa1fe24969109b69315862531fe7f3e2d457455c9ea4",
     "markdown/transcript-history.md": "sha256:29397434fcee5170ae36ef646bbbaed3488362f65c1f3eb5093be5e9bd81d580",
     "markdown/lockdown-mode.md": "sha256:a93bb911721b46c58a8c9c7189dbbe53b2c0722c5968580c529fe96cfe37d30b",
@@ -134,6 +134,6 @@
     "markdown/settings-data-locations.md": "sha256:3243e8d69f82a925a195acb178cb9dc8659f777dca7a5869d88b4ba03e3892e4",
     "markdown/model-recovery.md": "sha256:b88a82cb4dfb96d8a6f0df4324f27b223714677f70ba67ccc9aa5186e12b6ab9",
     "markdown/README.md": "sha256:b9c9f2831ff6143b874f11ec8639e0a9b53b530020f7c9847b1ff407a0fd7e1d",
-    "Whisperstream-Documentation.pdf": "sha256:f24b4ab47d1fc99a8f5fe9652787cf4f3e0f377c4da31bda4b7deb7543d2e735"
+    "Whisperstream-Documentation.pdf": "sha256:e1b0972163016e3ec2fd836552c7a8d93af9d73e37c7f4155080cb07c5622c4f"
   }
 }
