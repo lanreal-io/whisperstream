@@ -133,7 +133,7 @@ def test_long_enhanced_dictation_takes_chunked_path():
     app.review_state.record_session.assert_called_once()
 
 
-def test_finetuned_model_uses_its_300_word_plan():
+def test_finetuned_model_uses_its_own_plan():
     from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
 
     app = _make_app(will_enhance=True, local_model="stream-1-mini")
@@ -152,10 +152,10 @@ def test_finetuned_model_uses_its_300_word_plan():
 
 
 def test_finetuned_model_skips_chunking_below_its_threshold():
-    # 160 words chunks for a general model but not for a 300-word fine-tune.
+    # 140 words chunks for a general model but not for a 150-word fine-tune.
     text = " ".join(
         f"Sentence {i} has exactly ten counted words for boundary testing."
-        for i in range(16)
+        for i in range(14)
     )
     general = _make_app(will_enhance=True)
     finetuned = _make_app(will_enhance=True, local_model="stream-1-mini")

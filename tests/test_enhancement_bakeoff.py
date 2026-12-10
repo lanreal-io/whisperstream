@@ -747,4 +747,4 @@ async def test_production_binding_uses_each_models_default_chunk_plan(
     )
     await app.enhancement_bakeoff.wait(run_id)
 
-    assert plans == {"fine-tuned": (300, False), "general": (120, True)}
+    assert plans == {"fine-tuned": (150, False), "general": (120, True)}

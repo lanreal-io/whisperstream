@@ -279,7 +279,7 @@ export interface AppConfig {
    *  appears progressively instead of after one blocking call. Advanced toggle. */
   enhancement_chunked_cleanup?: boolean;
   /** Effective word target and chunking activation threshold. Follows the
-   *  active cleanup model (fine-tuned 300, others 120) unless user-set. */
+   *  active cleanup model (fine-tuned 150, others 120) unless user-set. */
   enhancement_words_per_chunk?: number;
   /** Effective first-chunk cap (60 words). Follows the active model unless user-set. */
   enhancement_limit_first_chunk?: boolean;

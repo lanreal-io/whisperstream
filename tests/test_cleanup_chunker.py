@@ -148,7 +148,7 @@ def _chunks_for(plan, text: str) -> list[str]:
 
 
 def test_production_plans_are_pinned():
-    """Owner decision (Nov 2026): only fine-tuned models use 300-word chunks."""
+    """Owner decisions: fine-tuned models use 150-word chunks (Dec 2026), others 120."""
     from whisperstream.cleanup_chunker import (
         FINETUNED_CHUNK_PLAN,
         PRODUCTION_FIRST_TARGET_WORDS,
@@ -156,7 +156,7 @@ def test_production_plans_are_pinned():
     )
 
     assert (STANDARD_CHUNK_PLAN.target_words, STANDARD_CHUNK_PLAN.limit_first_chunk) == (120, True)
-    assert (FINETUNED_CHUNK_PLAN.target_words, FINETUNED_CHUNK_PLAN.limit_first_chunk) == (300, False)
+    assert (FINETUNED_CHUNK_PLAN.target_words, FINETUNED_CHUNK_PLAN.limit_first_chunk) == (150, False)
     assert PRODUCTION_FIRST_TARGET_WORDS == 60
 
 
@@ -178,23 +178,23 @@ def test_standard_plan_pins_exact_live_boundaries():
 def test_finetuned_plan_pins_exact_live_boundaries():
     from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
 
-    sentences = _ten_word_sentences(71)
+    sentences = _ten_word_sentences(36)
     text = " ".join(sentences)
 
     chunks = _chunks_for(FINETUNED_CHUNK_PLAN, text)
 
-    # 300-word full-size chunks; a 110-word remainder clears the 100-word tail.
-    assert [_wc(chunk) for chunk in chunks] == [300, 300, 110]
-    assert chunks[0] == " ".join(sentences[:30])
-    assert chunks[2] == " ".join(sentences[60:])
+    # 150-word full-size chunks; a 60-word remainder clears the 50-word tail.
+    assert [_wc(chunk) for chunk in chunks] == [150, 150, 60]
+    assert chunks[0] == " ".join(sentences[:15])
+    assert chunks[2] == " ".join(sentences[30:])
     assert " ".join(chunks).split() == text.split()
 
 
 def test_finetuned_tail_folds_below_one_third_of_target():
     from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
 
-    chunks = _chunks_for(FINETUNED_CHUNK_PLAN, " ".join(_ten_word_sentences(39)))
-    assert [_wc(chunk) for chunk in chunks] == [390]
+    chunks = _chunks_for(FINETUNED_CHUNK_PLAN, " ".join(_ten_word_sentences(34)))
+    assert [_wc(chunk) for chunk in chunks] == [150, 190]
 
 
 def test_production_cleanup_chunks_short_input_is_one_chunk():
