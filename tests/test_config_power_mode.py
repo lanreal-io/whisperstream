@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 from whisperstream.config_manager import (
+    _APPLE_MAIL_APP_ID,
     _DEFAULT_POWER_MODE_MAP,
     ConfigManager,
     WhisperstreamConfig,
@@ -64,6 +65,7 @@ class TestPowerModeMapDefaultAndSeedOnAbsence(unittest.TestCase):
             "firefox.exe": "chat",
             "outlook.exe": "email",
             "thunderbird.exe": "email",
+            _APPLE_MAIL_APP_ID: "email",
         }
         conf = WhisperstreamConfig.from_dict(
             {
@@ -111,6 +113,8 @@ class TestPowerModeMapNormalize(unittest.TestCase):
                     "": "code",
                     "outlook.exe": "email",
                     "thunderbird.exe": "email",
+                    _APPLE_MAIL_APP_ID: "email",
+            _APPLE_MAIL_APP_ID: "email",
                 },
                 "profiles": [{"id": "code", "name": "Code", "prompt": "p"}],
                 "default_profile_id": "code",
@@ -118,7 +122,12 @@ class TestPowerModeMapNormalize(unittest.TestCase):
         )
         self.assertEqual(
             conf.power_mode_map,
-            {"code.exe": "code", "outlook.exe": "email", "thunderbird.exe": "email"},
+            {
+                "code.exe": "code",
+                "outlook.exe": "email",
+                "thunderbird.exe": "email",
+                _APPLE_MAIL_APP_ID: "email",
+            },
         )
 
 
@@ -157,6 +166,7 @@ class TestPowerModeMapTomlRoundTrip(unittest.TestCase):
             "slack.exe": "chat",
             "outlook.exe": "email",
             "thunderbird.exe": "email",
+            _APPLE_MAIL_APP_ID: "email",
         }
         cfg = WhisperstreamConfig(
             profiles=[
@@ -303,6 +313,7 @@ class TestEmailRoutingInPowerModeMap(unittest.TestCase):
         original = {
             "outlook.exe": "email",
             "thunderbird.exe": "email",
+            _APPLE_MAIL_APP_ID: "email",
             "code.exe": "code",
         }
         conf = WhisperstreamConfig.from_dict({"power_mode_map": dict(original)})
@@ -377,3 +388,40 @@ class TestPowerModePaths(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAppleMailEmailDefault(unittest.TestCase):
+    """Apple Mail routes to the Email profile by default on Mac."""
+
+    def test_key_matches_mac_adapter_identity(self):
+        """The default key is exactly what the Mac adapter reports for Mail, so
+        the seeded rule matches the frontmost-app lookup and the picker."""
+        from whisperstream.macos_app_context import _opaque
+
+        self.assertEqual(_APPLE_MAIL_APP_ID, _opaque("app", "com.apple.mail"))
+
+    def test_default_map_routes_apple_mail_to_email(self):
+        self.assertEqual(_DEFAULT_POWER_MODE_MAP.get(_APPLE_MAIL_APP_ID), "email")
+
+    def test_fresh_load_seeds_and_validates_apple_mail(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config = _make_manager(tmpdir).load()
+        config.validate()
+        self.assertEqual(config.power_mode_map.get(_APPLE_MAIL_APP_ID), "email")
+
+    def test_existing_map_backfills_apple_mail(self):
+        conf = WhisperstreamConfig.from_dict({"power_mode_map": {"code.exe": "code"}})
+        self.assertEqual(conf.power_mode_map.get(_APPLE_MAIL_APP_ID), "email")
+
+    def test_backfill_keeps_user_apple_mail_mapping(self):
+        conf = WhisperstreamConfig.from_dict(
+            {"power_mode_map": {_APPLE_MAIL_APP_ID: "chat"}}
+        )
+        self.assertEqual(conf.power_mode_map.get(_APPLE_MAIL_APP_ID), "chat")
+
+    def test_apple_mail_rule_round_trips_through_toml(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mgr = _make_manager(tmpdir)
+            mgr.save(mgr.load())
+            reloaded = _make_manager(tmpdir).load()
+        self.assertEqual(reloaded.power_mode_map.get(_APPLE_MAIL_APP_ID), "email")

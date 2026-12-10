@@ -8,7 +8,12 @@ import textwrap
 
 import pytest
 
-from whisperstream.config_manager import ConfigManager, WhisperstreamConfig, _DEFAULT_POWER_MODE_MAP
+from whisperstream.config_manager import (
+    _APPLE_MAIL_APP_ID,
+    _DEFAULT_POWER_MODE_MAP,
+    ConfigManager,
+    WhisperstreamConfig,
+)
 from whisperstream.config_profiles import prune_profile_routing
 from whisperstream.enhancement_prompts import CHAT_PROMPT, CODE_PROMPT, EMAIL_PROMPT
 
@@ -141,7 +146,9 @@ def test_email_route_backfills_never_replace_existing_targets():
         "power_mode_map": {"OUTLOOK.EXE": "code"},
         "site_map": {"MAIL.GOOGLE.COM": "code"},
     })
-    assert config.power_mode_map == {"outlook.exe": "code", "thunderbird.exe": "email"}
+    assert config.power_mode_map == {
+        "outlook.exe": "code", "thunderbird.exe": "email", _APPLE_MAIL_APP_ID: "email",
+    }
     assert config.site_map["mail.google.com"] == "code"
     assert config.site_map["outlook.office.com"] == "email"
     restored = WhisperstreamConfig.from_dict(config.to_dict())
