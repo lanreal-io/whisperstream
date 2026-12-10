@@ -39,7 +39,7 @@ export interface MeetingNotesEvent {
 }
 
 /** Meeting detection for the indicator (meetings/detection.py). Content-free
- *  apart from the meeting app's display name and icon. */
+ *  apart from the meeting app's display name. */
 export interface MeetingDetectionEvent extends MeetingDetectionState {
   type: "meeting.detection";
 }

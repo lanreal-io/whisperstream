@@ -24,7 +24,12 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    # Annotation only: browser_domain loads comtypes and win32gui at import,
+    # which a file-only backend must not pull in.
+    from ..browser_domain import PageIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +67,31 @@ class MicCapture:
     app_key: str
 
 
+# Desktop apps whose meeting window has a fixed title, so each meeting is one
+# window: leaving one Zoom meeting and joining the next opens a new window even
+# when the microphone is back within about 2.6 s (measured 2026-12-10). Titles
+# from Zoom's localized clients; other apps' meeting windows are named after
+# the meeting, so they rely on the microphone alone.
+_ZOOM_MEETING_TITLES = frozenset(
+    {
+        "Zoom", "Zoom Meeting", "Zoom Webinar",
+        "Reunión de Zoom", "Seminario web de Zoom",
+        "Réunion Zoom", "Webinaire Zoom",
+        "Zoom-Meeting", "Zoom-Webinar",
+        "Reunião do Zoom", "Webinar do Zoom",
+        "Zoom ミーティング", "Zoom ウェビナー",
+    }
+)
+MEETING_WINDOW_TITLES: dict[str, frozenset[str]] = {
+    "zoom.exe": _ZOOM_MEETING_TITLES,
+    "us.zoom.xos": _ZOOM_MEETING_TITLES,
+}
+
+
+def is_meeting_window_title(app_key: str, title: str) -> bool:
+    return title in MEETING_WINDOW_TITLES.get(app_key, frozenset())
+
+
 class MicActivityProbe(Protocol):
     def available(self) -> bool: ...
 
@@ -69,12 +99,14 @@ class MicActivityProbe(Protocol):
         """Current captures, or None when the read failed."""
         ...
 
-    def browser_hosts(self, app_key: str) -> list[str]:
-        """Hosts open in the active tab of each window of the browser ``app_key``."""
+    def browser_pages(self, app_key: str) -> list[PageIdentity]:
+        """The active tab's host and page fingerprint in each window of the
+        browser ``app_key``. In memory only: never logged or broadcast."""
         ...
 
-    def icon(self, capture: MicCapture, host: str | None) -> str | None:
-        """A data URI for the site's favicon or the app's icon, best effort."""
+    def meeting_windows(self, app_key: str) -> list[str] | None:
+        """Opaque IDs of the app's open meeting windows, or None when the app
+        has no fixed meeting-window title or the windows can't be read."""
         ...
 
 
@@ -85,10 +117,10 @@ class UnavailableMicActivityProbe:
     def capturing(self, exclude_pids: Iterable[int]) -> list[MicCapture] | None:
         return None
 
-    def browser_hosts(self, app_key: str) -> list[str]:
+    def browser_pages(self, app_key: str) -> list[PageIdentity]:
         return []
 
-    def icon(self, capture: MicCapture, host: str | None) -> str | None:
+    def meeting_windows(self, app_key: str) -> list[str] | None:
         return None
 
 
@@ -180,8 +212,8 @@ class WindowsMicActivityProbe:
                 captures[pid] = MicCapture(pid, name)
         return list(captures.values())
 
-    def browser_hosts(self, app_key: str) -> list[str]:
-        from ..browser_domain import is_known_browser, read_active_browser_domain
+    def browser_pages(self, app_key: str) -> list[PageIdentity]:
+        from ..browser_domain import is_known_browser, read_active_browser_page
 
         if not is_known_browser(app_key):
             return []
@@ -193,29 +225,39 @@ class WindowsMicActivityProbe:
                 for proc in psutil.process_iter(["pid", "name"])
                 if (proc.info.get("name") or "").lower() == app_key
             }
-            hosts = []
+            pages = []
             for hwnd in _windows_top_level_windows(pids):
-                host = read_active_browser_domain(hwnd, app_key)
-                if host and host not in hosts:
-                    hosts.append(host)
-            return hosts
+                page = read_active_browser_page(hwnd, app_key)
+                if page and page not in pages:
+                    pages.append(page)
+            return pages
         except Exception as exc:  # noqa: BLE001 - browser identity is best effort
             logger.debug("browser host read failed error_type=%s", type(exc).__name__)
             return []
 
-    def icon(self, capture: MicCapture, host: str | None) -> str | None:
+    def meeting_windows(self, app_key: str) -> list[str] | None:
+        if app_key not in MEETING_WINDOW_TITLES or not self.available():
+            return None
         try:
-            if host:
-                from ..browser_favicons import favicon_data_uri_for_domain
-
-                return favicon_data_uri_for_domain(host)
             import psutil
 
-            from ..app_icons import icon_data_uri_for_exe
-
-            return icon_data_uri_for_exe(psutil.Process(capture.pid).exe())
-        except Exception:  # noqa: BLE001 - icons are cosmetic
+            pids = {
+                proc.info["pid"]
+                for proc in psutil.process_iter(["pid", "name"])
+                if (proc.info.get("name") or "").lower() == app_key
+            }
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            found = []
+            for hwnd in _windows_top_level_windows(pids):
+                buffer = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(ctypes.c_void_p(hwnd), buffer, 256)
+                if is_meeting_window_title(app_key, buffer.value):
+                    found.append(str(hwnd))
+            return found
+        except Exception as exc:  # noqa: BLE001 - window identity is best effort
+            logger.debug("meeting window read failed error_type=%s", type(exc).__name__)
             return None
+
 
 
 # ---------------------------------------------------------------------------
@@ -315,12 +357,12 @@ class MacMicActivityProbe:
             logger.debug("mic activity read failed error_type=%s", type(exc).__name__)
             return None
 
-    def browser_hosts(self, app_key: str) -> list[str]:
+    def browser_pages(self, app_key: str) -> list[PageIdentity]:
         try:
+            from ..browser_domain import extract_page_identity
             from ..macos_app_context import (
                 _BROWSER_BUNDLE_IDS,
                 _NativeMacosWorkspace,
-                _host_from_location,
                 _native_browser_location,
             )
 
@@ -328,35 +370,40 @@ class MacMicActivityProbe:
                 return []
             if self._workspace is None:
                 self._workspace = _NativeMacosWorkspace()
-            hosts = []
+            pages = []
             for app in self._workspace.running_applications():
                 if app.bundle_identifier.lower() != app_key:
                     continue
-                host = _host_from_location(_native_browser_location(app))
-                if host and host not in hosts:
-                    hosts.append(host)
-            return hosts
+                page = extract_page_identity(_native_browser_location(app))
+                if page and page not in pages:
+                    pages.append(page)
+            return pages
         except Exception as exc:  # noqa: BLE001 - browser identity is best effort
             logger.debug("browser host read failed error_type=%s", type(exc).__name__)
             return []
 
-    def icon(self, capture: MicCapture, host: str | None) -> str | None:
+    def meeting_windows(self, app_key: str) -> list[str] | None:
+        if app_key not in MEETING_WINDOW_TITLES or sys.platform != "darwin":
+            return None
         try:
-            if host:
-                from ..macos_app_context import _local_favicon
+            from ..macos_app_context import _NativeMacosWorkspace, _native_window_ids
 
-                home = os.environ.get("HOME", "").strip()
-                return _local_favicon(Path(home), host) if home else None
             if self._workspace is None:
-                from ..macos_app_context import _NativeMacosWorkspace
-
                 self._workspace = _NativeMacosWorkspace()
+            found: list[str] = []
             for app in self._workspace.running_applications():
-                if app.bundle_identifier.lower() == capture.app_key:
-                    return app.icon_data_uri
+                if app.bundle_identifier.lower() != app_key:
+                    continue
+                pid = app.process_identifier
+                ids = _native_window_ids(pid, lambda title: is_meeting_window_title(app_key, title))
+                if ids is None:
+                    return None
+                found.extend(f"{pid}:{window_id}" for window_id in ids)
+            return found
+        except Exception as exc:  # noqa: BLE001 - window identity is best effort
+            logger.debug("meeting window read failed error_type=%s", type(exc).__name__)
             return None
-        except Exception:  # noqa: BLE001 - icons are cosmetic
-            return None
+
 
 
 def create_mic_activity_probe() -> MicActivityProbe:

@@ -768,8 +768,20 @@ fn rearm_kvo(object: &AnyObject, panel: &AnyClass, keys: &[String]) {
     }
 }
 
-/// Apply the approved Spaces and panel policy only to the dictation and
-/// meeting overlays. Neither changes activation, focusability or window level.
+/// The overlays' window level: macOS pop-up menu level (101).
+///
+/// Tauri's `alwaysOnTop` gives the floating level, which macOS draws under
+/// system overlays such as the camera Ring Light (Edge Light, level 21), the
+/// Dock (20) and the menu bar (25). The ring then hides the HUD and the meeting
+/// prompt during a call, exactly when they matter. Other call and dictation
+/// apps sit above it (measured 2026-12-10: Zoom's floating video 99, its
+/// notices 1001; another dictation app's indicator 27, its toasts 1001). The
+/// pop-up menu level clears the ring, the Dock and the menu bar with margin,
+/// and stays below the screen saver, alert and assistive levels.
+const OVERLAY_WINDOW_LEVEL: objc2_app_kit::NSWindowLevel = 101;
+
+/// Apply the approved Spaces, panel and level policy only to the dictation and
+/// meeting overlays. Neither changes activation or focusability.
 fn install_overlay_spaces_policy(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     for label in ["hud", "recording-control", "meeting-indicator", "snap-guide"] {
         if let Some(window) = app.get_webview_window(label) {
@@ -782,6 +794,7 @@ fn install_overlay_spaces_policy(app: &tauri::AppHandle) -> Result<(), Box<dyn s
                 eprintln!("[tauri] macOS overlay panel unavailable window={label} reason={refusal:?}");
             }
             native.setCollectionBehavior(overlay_collection_behavior(native.collectionBehavior()));
+            native.setLevel(OVERLAY_WINDOW_LEVEL);
         }
     }
     Ok(())

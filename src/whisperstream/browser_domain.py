@@ -6,8 +6,12 @@ browser extension, no focus steal) and reduce it to a registrable-ish domain tha
 the resolver matches against the user's `site_map`.
 
 Exports:
-    extract_registrable_domain(raw) -- pure helper, the omnibox guard.
+    extract_registrable_domain(raw) -- pure helper, the omnibox guard (shared
+        with the Mac reader in macos_app_context.py).
+    extract_page_identity(raw) -- the host plus an opaque fingerprint of the
+        page path, so meeting detection can tell two meeting rooms apart.
     read_active_browser_domain(hwnd, process_name) -- best-effort live UIA read.
+    read_active_browser_page(hwnd, process_name) -- the same read, as a page.
 
 Privacy (locked invariant): the captured URL/domain is IN MEMORY ONLY. It is
 NEVER logged, broadcast over the WebSocket, or written to disk. The raw address
@@ -44,8 +48,12 @@ in the task's decision list (pre-generated `comtypes.gen`, then pywin32) apply.
 
 from __future__ import annotations
 
+import hashlib
 import sys
-from urllib.parse import urlparse
+from typing import NamedTuple
+from urllib.parse import urlsplit
+
+from .browser_favicons import normalize_favicon_domain
 
 # Top-level guarded imports (Nuitka-friendly static signal). Mirrors
 # foreground_window.py: import at module scope so Nuitka includes the
@@ -101,39 +109,40 @@ def is_known_browser(process_name: str | None) -> bool:
     return bool(process_name) and process_name.lower() in _KNOWN_BROWSERS
 
 
-def extract_registrable_domain(raw: str | None) -> str | None:
-    """Reduce an address-bar value to a registrable-ish domain, or None.
+def extract_registrable_domain(raw: object) -> str | None:
+    """Reduce an address-bar value to a normalized host, or None.
 
-    Ported verbatim from the verified spikes
-    (the uia_probe and firefox_combobox
-    to_domain helpers): prepend `http://` if there is no scheme,
-    `urlparse`, take `netloc`, strip `user@`, strip `:port`, strip a leading
-    `www.`, lowercase. Algorithm = "www-strip + host only"; subdomains are
-    PRESERVED (so `news.ycombinator.com` keeps its three labels -- a last-two-
-    labels / eTLD+1 reduction would corrupt it). The frontend `normalizeDomain`
-    mirrors this for instant validation; the backend stays authoritative.
+    Shared by the Windows UI Automation reader and the Mac Accessibility
+    reader; only reading the address control is platform-specific. Algorithm =
+    "www-strip + host only": a schemeless value (Chromium hides `https://` by
+    default) is treated as a web address, the scheme must be http or https,
+    the host is lowercased and IDNA-encoded, `user@` and `:port` drop away,
+    and a leading `www.` is stripped. Subdomains are PRESERVED (so
+    `news.ycombinator.com` keeps its three labels -- a last-two-labels / eTLD+1
+    reduction would corrupt it). The frontend `normalizeDomain` mirrors this
+    for instant validation; the backend stays authoritative.
 
     Omnibox guard (the value this whole feature trusts): return None unless the
-    result is a host containing a dot, and reject inputs with interior whitespace
+    result is a valid host containing a dot, and reject inputs with whitespace
     (search text), so a mid-typed query, a bare word (`localhost`), an empty
-    value, or a new-tab page never produces a spurious "domain".
+    value, a new-tab page or a `file:` URL never produces a spurious "domain".
     """
-    if not raw:
+    if not isinstance(raw, str):
         return None
     t = raw.strip()
-    if not t:
-        return None
-    # Interior whitespace => search text / multi-word query, not a URL.
-    if " " in t:
+    # Whitespace => search text / multi-word query, not a URL.
+    if not t or any(ch.isspace() for ch in t):
         return None
     if "://" not in t:
-        t = "http://" + t
+        t = "https://" + t
     try:
-        netloc = urlparse(t).netloc
-    except Exception:  # noqa: BLE001 - malformed input never raises out of here
+        parsed = urlsplit(t)
+        if parsed.scheme.lower() not in {"http", "https"}:
+            return None
+        host = normalize_favicon_domain(parsed.hostname)
+    except (TypeError, ValueError, UnicodeError):  # malformed input never raises
         return None
-    host = netloc.split("@")[-1].split(":")[0].lower()
-    if host.startswith("www."):
+    if host and host.startswith("www."):
         host = host[4:]
     # Must be a real host (contains a dot). Rejects bare words and new-tab values.
     if not host or "." not in host:
@@ -141,8 +150,37 @@ def extract_registrable_domain(raw: str | None) -> str | None:
     return host
 
 
-def _read_domain(uia, element, name_needle: str) -> str | None:
-    """Return a normalized host from the named address control.
+class PageIdentity(NamedTuple):
+    """A tab's host and an opaque, in-memory fingerprint of its page."""
+
+    host: str
+    page: str
+
+
+def extract_page_identity(raw: object) -> PageIdentity | None:
+    """Reduce an address-bar value to its host and a page fingerprint.
+
+    The fingerprint hashes the host and lowercased path (query and fragment
+    dropped), so two meeting links on one site differ while reloads or
+    `?authuser=` variants of one link match. It is a one-way digest that never
+    leaves memory, like the host itself. Same omnibox guard as
+    `extract_registrable_domain`.
+    """
+    host = extract_registrable_domain(raw)
+    if host is None:
+        return None
+    t = raw.strip() if "://" in raw else "https://" + raw.strip()
+    try:
+        path = urlsplit(t).path.lower().rstrip("/")
+    except (TypeError, ValueError):
+        path = ""
+    digest = hashlib.sha256(f"{host}{path}".encode("utf-8")).hexdigest()[:16]
+    return PageIdentity(host, digest)
+
+
+def _read_domain(uia, element, name_needle: str, parse=extract_registrable_domain):
+    """Return the parsed address (a normalized host by default) from the named
+    address control.
 
     ``element`` is already scoped to one browser window. The raw ValuePattern
     value never crosses this helper's return boundary. Controls whose names do
@@ -184,7 +222,7 @@ def _read_domain(uia, element, name_needle: str) -> str | None:
                 value_pattern = pattern.QueryInterface(
                     _UIA.IUIAutomationValuePattern
                 )
-                return extract_registrable_domain(value_pattern.CurrentValue)
+                return parse(value_pattern.CurrentValue)
             except Exception:  # noqa: BLE001
                 return None
     return None
@@ -213,6 +251,15 @@ def _make_point(x: int, y: int):
 
 
 def read_active_browser_domain(hwnd: int, process_name: str | None) -> str | None:
+    return _read_active_browser(hwnd, process_name, extract_registrable_domain)
+
+
+def read_active_browser_page(hwnd: int, process_name: str | None) -> PageIdentity | None:
+    """`read_active_browser_domain`, returning the host and page fingerprint."""
+    return _read_active_browser(hwnd, process_name, extract_page_identity)
+
+
+def _read_active_browser(hwnd: int, process_name: str | None, parse):
     """Read the registrable domain of the active tab in a browser window.
 
     Best-effort like the foreground routing probe: returns None
@@ -243,14 +290,14 @@ def read_active_browser_domain(hwnd: int, process_name: str | None) -> str | Non
 
         if pn in _CHROMIUM_BROWSERS:
             # Chromium: "Address and search bar" Edit control.
-            return _read_domain(uia, element, "address")
+            return _read_domain(uia, element, "address", parse)
 
         # Firefox: "Search with ... or enter address" ComboBox.
-        domain = _read_domain(uia, element, "address")
+        domain = _read_domain(uia, element, "address", parse)
         if domain:
             return domain
         # Cold start: a11y tree not yet instantiated. Wake it, then retry once.
         _wake_firefox_a11y(uia, hwnd)
-        return _read_domain(uia, element, "address")
+        return _read_domain(uia, element, "address", parse)
     except Exception:  # noqa: BLE001 - any COM/UIA error degrades to None
         return None

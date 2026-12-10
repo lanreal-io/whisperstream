@@ -44,8 +44,11 @@ from whisperstream.browser_domain import (
         # www. is stripped.
         ("https://www.github.com/x", "github.com"),
         ("http://www.example.com", "example.com"),
-        # Scheme-less input gets http:// prepended.
+        # Scheme-less input (Chromium hides the scheme) is read as a web address.
         ("github.com/anthropics/claude-code", "github.com"),
+        ("Meet.Google.COM/abc-defg-hij", "meet.google.com"),
+        # International hosts are IDNA-encoded.
+        ("https://bücher.example/x", "xn--bcher-kva.example"),
         ("news.ycombinator.com", "news.ycombinator.com"),
         # user@ and :port are stripped.
         ("https://user@example.com:8443/path", "example.com"),
@@ -64,6 +67,14 @@ from whisperstream.browser_domain import (
         ("   ", None),
         # New-tab style values with no host.
         ("about:newtab", None),
+        # Only http and https addresses name a site.
+        ("file:///Users/x/doc.html", None),
+        ("ftp://files.example.com/x", None),
+        ("chrome://settings", None),
+        # Invalid host labels.
+        ("https://bad_label.example.com", None),
+        # Tabs or newlines are whitespace too.
+        ("example.com\tsearch", None),
     ],
 )
 def test_extract_registrable_domain(raw, expected):
@@ -133,3 +144,18 @@ def test_uia_worker_returns_only_normalized_host(monkeypatch):
 
     assert browser_domain._read_domain(uia, element, "address") == "example.com"
     unrelated.GetCurrentPattern.assert_not_called()
+
+
+def test_page_identity_tells_meeting_rooms_apart():
+    from whisperstream.browser_domain import extract_page_identity
+
+    a = extract_page_identity("meet.google.com/abc-defg-hij")
+    assert a is not None and a.host == "meet.google.com"
+    # Same room: scheme, case, trailing slash and query don't matter.
+    assert extract_page_identity("https://meet.google.com/ABC-defg-hij/?authuser=0") == a
+    # Another room on the same site differs; the fingerprint hides the path.
+    b = extract_page_identity("meet.google.com/xyz-abcd-efg")
+    assert b is not None and b.page != a.page
+    assert "abc" not in a.page
+    assert extract_page_identity("search words") is None
+    assert extract_page_identity("chrome://settings") is None

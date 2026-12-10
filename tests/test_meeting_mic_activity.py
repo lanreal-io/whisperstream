@@ -91,5 +91,19 @@ def test_windows_probe_read_failure_returns_none(monkeypatch):
     assert WindowsMicActivityProbe().capturing(()) is None
 
 
-def test_windows_browser_hosts_skip_non_browsers():
-    assert WindowsMicActivityProbe().browser_hosts("zoom.exe") == []
+def test_windows_browser_pages_skip_non_browsers():
+    assert WindowsMicActivityProbe().browser_pages("zoom.exe") == []
+
+
+def test_meeting_window_titles_are_zoom_meeting_windows_only():
+    from whisperstream.meetings.mic_activity import is_meeting_window_title
+
+    assert is_meeting_window_title("us.zoom.xos", "Zoom Meeting")
+    assert is_meeting_window_title("zoom.exe", "Zoom-Meeting")
+    assert not is_meeting_window_title("us.zoom.xos", "Zoom Workplace")
+    assert not is_meeting_window_title("us.zoom.xos", "")
+    assert not is_meeting_window_title("com.microsoft.teams2", "Zoom Meeting")
+
+
+def test_windows_meeting_windows_skip_apps_without_fixed_titles():
+    assert WindowsMicActivityProbe().meeting_windows("ms-teams.exe") is None

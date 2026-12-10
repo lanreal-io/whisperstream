@@ -20,6 +20,7 @@ import {
   hudModeGeometry,
   RECORDING_CONTROL_NATIVE_PAD,
   RECORDING_CONTROL_LAUNCHER_W,
+  MEETING_CARD_MAX_W,
   PILL_HEIGHT,
   REPLY_SURFACE_BOTTOM_PAD,
   PILL_SPRING,
@@ -181,6 +182,14 @@ import { AgentVoiceCompletion } from "../components/agentSpeak/AgentVoiceGlyph";
 import { ResponsePanel } from "./hud/views/ResponsePanel";
 import { detectTruncation } from "./hud/views/ExpandedResponse";
 import { PreviewCard } from "./hud/views/LivePreview";
+import { recordingLabel } from "./meetingIndicator/model";
+import {
+  MEETING_DARK,
+  MEETING_LIGHT,
+  MeetingIndicatorBody,
+  meetingPillMetrics,
+} from "./meetingIndicator/pill";
+import { isLiveMeetingView, useLiveMeeting } from "./meetingIndicator/useLiveMeeting";
 
 // Bounded settle window between the card reaching seed size and the native
 // window shrinking behind it. A plain timer (not onAnimationComplete) keeps the
@@ -310,6 +319,40 @@ export interface HudProps {
 
 export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
   const { connected, send, subscribe, connectionGeneration } = useAppSocket();
+  // The live meeting shares the dictation spot (meeting-detection.md): the
+  // same vessel shows its clock, and a dictation during the meeting changes
+  // it into the recording pill and back.
+  const [overMeetingVessel, setOverMeetingVessel] = useState(false);
+  const [meetingPinned, setMeetingPinned] = useState(false);
+  const liveMeeting = useLiveMeeting({
+    connected,
+    subscribe,
+    holdSaved: overMeetingVessel,
+    logTag: "HUD",
+  });
+  const meetingLive = isLiveMeetingView(liveMeeting.view);
+  useEffect(() => {
+    if (liveMeeting.view.kind !== "recording") setMeetingPinned(false);
+  }, [liveMeeting.view.kind]);
+  const meetingMeasureRef = useRef<HTMLDivElement | null>(null);
+  const [meetingVesselWidth, setMeetingVesselWidth] = useState({ base: 120, reveal: 0 });
+  useLayoutEffect(() => {
+    const node = meetingMeasureRef.current;
+    if (node === null) return;
+    const measure = () => {
+      const reveal = node.querySelector<HTMLElement>("[data-meeting-indicator-reveal]");
+      // +2 for the vessel's 1px border on each side.
+      const base = Math.ceil(node.offsetWidth) + 2;
+      const extra = reveal ? Math.ceil(reveal.scrollWidth) : 0;
+      setMeetingVesselWidth((current) =>
+        current.base === base && current.reveal === extra ? current : { base, reveal: extra },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [meetingLive, liveMeeting.view.kind]);
   const dedicatedRecordingControlWindow =
     usesDedicatedRecordingControlWindow();
   const hudReducedMotion = useReducedMotion() ?? false;
@@ -1340,6 +1383,7 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
         finishVisualHold: hudFinishVisualHold,
         dedicatedStartPendingEligible: dedicatedRecordingControlWindow && recordingControlVisible,
         startupArmingVisible,
+        meetingLive,
       });
   const visible = presentation.mode !== "hidden";
   // Hiding is deliberately delayed for the close animation. Keep the exact
@@ -1426,6 +1470,17 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
           ? "permission"
         : presentation.mode === "preview"
           ? "preview"
+        : presentation.mode === "meeting"
+          ? "meeting"
+          // A dictation during a live meeting keeps the meeting's window, so
+          // the pill changes in CSS with no native resize either way.
+        : meetingLive &&
+            presentation.mode === "pill" &&
+            (presentation.state === "recording" ||
+              presentation.state === "processing") &&
+            dictation.origin !== "hud" &&
+            !hudOriginSessionVisual
+          ? "meeting"
           : presentation.mode === "pill" &&
               (presentation.state === "recording" ||
                 presentation.state === "processing") &&
@@ -1535,7 +1590,16 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
   // A closing reply surface keeps its layout and its clean-Tauri hide, so it
   // fades where it was instead of dropping to the window's centre.
   const replySurfaceLayout = replySurfacePresentation || closingReplySurface;
+  // The meeting's window is wider than its pill; the empty sides pass clicks
+  // through, and the same poll reports hover over the vessel.
+  const meetingGeometry = presentationGeometryMode === "meeting";
+  useHudClickThrough(
+    meetingGeometry && forcedHudState === null,
+    '[data-testid="hud-pill-vessel"]',
+    setOverMeetingVessel,
+  );
   const cleanGeometryPresentation =
+    presentation.mode === "meeting" ||
     presentation.mode === "preview" ||
     consoleOpen ||
     replySurfaceLayout ||
@@ -3282,8 +3346,18 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
     !presentedDictation.composePreview
       ? dictationProfile
       : null;
-  const pillWidth =
-    hudOriginSessionVisual || arming
+  const meetingPresentation = presentation.mode === "meeting";
+  const meetingRevealed =
+    meetingPresentation &&
+    liveMeeting.view.kind === "recording" &&
+    (overMeetingVessel || meetingPinned);
+  const meetingMetrics = meetingPillMetrics(liveMeeting.view, true);
+  const pillWidth = meetingPresentation
+    ? Math.min(
+        MEETING_CARD_MAX_W,
+        meetingVesselWidth.base + (meetingRevealed ? meetingVesselWidth.reveal : 0),
+      )
+    : hudOriginSessionVisual || arming
       ? RECORDING_CONTROL_ACTIVE_W
       // The permission pill paints its own 264px footprint
         // (CLAUDE_PERMISSION_PILL_W), not the legacy dictation pill widths.
@@ -3397,8 +3471,61 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
   // occupies the active width, so the vessel geometry is untouched here; only
   // the microphone -> X / VoiceBars / check swap is visible. Both layers are
   // absolutely positioned so the outgoing one cannot reflow the incoming one.
+  const meetingBody = (
+    <div
+      data-testid="hud-meeting"
+      data-state={liveMeeting.view.kind}
+      data-hud-resting-click="true"
+      role={liveMeeting.view.kind === "recording" ? "group" : "status"}
+      aria-label={
+        liveMeeting.view.kind === "recording"
+          ? recordingLabel(liveMeeting.elapsedS)
+          : undefined
+      }
+      aria-live={liveMeeting.view.kind === "recording" ? undefined : "polite"}
+      className="flex h-full items-center whitespace-nowrap text-[13px] font-medium select-none"
+      style={{
+        paddingLeft: meetingMetrics.paddingLeft,
+        paddingRight: meetingMetrics.paddingRight,
+        color: "var(--color-slate)",
+      }}
+      onClick={() => {
+        if (liveMeeting.view.kind === "recording") setMeetingPinned((open) => !open);
+      }}
+    >
+      <MeetingIndicatorBody
+        view={liveMeeting.view}
+        elapsedS={liveMeeting.elapsedS}
+        revealed={meetingRevealed}
+        busy={liveMeeting.busy}
+        compact
+        onEnd={liveMeeting.onEnd}
+        onKeep={liveMeeting.onKeep}
+        onOpen={liveMeeting.onOpen}
+      />
+    </div>
+  );
   const vesselBody =
-    arming || hudOriginSessionVisual ? (
+    meetingGeometry ? (
+      // The meeting and a dictation are one pill: the vessel springs between
+      // their widths while the content crossfades. Each meeting state is its
+      // own key so a wider state fades in as the vessel grows, instead of
+      // appearing at full width and being cropped by the growing pill.
+      // "wait" fades the old state out before the new one fades in, so the
+      // two never overlap and the new state arrives near its final width.
+      <AnimatePresence initial={false} mode="wait">
+        <motion.div
+          key={meetingPresentation ? `meeting-${liveMeeting.view.kind}` : "dictation"}
+          className="absolute inset-0 flex items-center justify-center"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: hudReducedMotion ? 0.01 : 0.1 }}
+        >
+          {meetingPresentation ? meetingBody : pillContent}
+        </motion.div>
+      </AnimatePresence>
+    ) : arming || hudOriginSessionVisual ? (
       <AnimatePresence initial={false}>
         <motion.div
           key={
@@ -3738,6 +3865,29 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
       }
       onDoubleClick={managedConsoleExpanded ? undefined : toggleHudExpansion}
     >
+      {meetingLive ? (
+        // Off-screen copy of the meeting pill's content, collapsed, so the
+        // vessel's width is known before it springs there (no flash of the
+        // wrong width, no feedback from the reveal's own transition).
+        <div
+          ref={meetingMeasureRef}
+          aria-hidden
+          className="pointer-events-none absolute left-0 top-0 flex items-center whitespace-nowrap text-[13px] font-medium"
+          style={{
+            visibility: "hidden",
+            height: PILL_HEIGHT,
+            paddingLeft: meetingMetrics.paddingLeft,
+            paddingRight: meetingMetrics.paddingRight,
+          }}
+        >
+          <MeetingIndicatorBody
+            view={liveMeeting.view}
+            elapsedS={liveMeeting.elapsedS}
+            revealed={false}
+            compact
+          />
+        </div>
+      ) : null}
       {managedConsoleDismissedToHidden ? null : presentation.mode === "control" ||
         parkedRecordingControl ||
         persistentVesselActive ? (
@@ -3825,7 +3975,14 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
             opacity: visible ? 1 : 0,
             width: pillWidth,
           }}
-          transition={{ type: "spring", damping: 20, stiffness: 300 }}
+          // Meeting states change width by up to ~400px; the dictation spring
+          // overshoots visibly at that distance, so meeting geometry uses a
+          // near-critically damped spring.
+          transition={
+            meetingGeometry
+              ? { type: "spring", damping: 34, stiffness: 300 }
+              : { type: "spring", damping: 20, stiffness: 300 }
+          }
           style={{
             height: claudeOwnsVessel ? "auto" : PILL_HEIGHT,
             // Desktop-independent charcoal. App theme cannot predict the
@@ -3837,6 +3994,8 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
               ? "none"
               : `1px solid ${hudDesktopBorder}`,
             boxShadow: claudeOwnsVessel ? "none" : hudDesktopElevation,
+            overflow: meetingGeometry ? "hidden" : undefined,
+            ...(hudTheme === "dark" ? MEETING_DARK : MEETING_LIGHT),
           }}
         >
           {vesselBody}
