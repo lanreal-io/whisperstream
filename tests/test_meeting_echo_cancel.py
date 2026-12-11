@@ -112,6 +112,43 @@ def test_wrong_latency_would_misalign_decisions():
     assert not flags[150]  # the delayed output carries the burst into the frame after
 
 
+def _tone(n: int, hz: float, amplitude: float = 0.1) -> np.ndarray:
+    return (amplitude * np.sin(2 * np.pi * hz * np.arange(n) / SR)).astype(np.float32)
+
+
+def test_surviving_band_counts_tell_broadband_from_narrowband():
+    rng = np.random.default_rng(1)
+    n = 20 * F
+    noise = rng.uniform(-0.1, 0.1, n)
+    silence = np.zeros(n)
+    assert (ec.surviving_band_counts(noise, noise) == len(ec.BAND_EDGES_HZ) - 1).all()
+    assert (ec.surviving_band_counts(_tone(n, 1000.0), _tone(n, 1000.0)) <= 2).all()
+    assert (ec.surviving_band_counts(noise, 0.01 * noise) == 0).all()  # 40 dB removed everywhere
+    assert (ec.surviving_band_counts(silence, silence) == 0).all()  # silence never survives
+
+
+def test_narrowband_residual_alone_is_masked_like_echo():
+    # What AEC3 leaves on laptop speakers: echo surviving in one band while the
+    # reference plays, with no broadband (speech-like) survival nearby.
+    mic, ref = _scene(near_frames=(0, 0))
+    mic = _q(mic + np.concatenate([np.zeros(100 * F), _tone(50 * F, 1000.0), np.zeros(mic.size - 150 * F)]))
+    flags = _run(mic, ref).mask.flags()
+    assert flags[100:150].all()
+    old = _run(mic, ref, params=EchoParams(broad_bands=0, confirm_frames=0)).mask.flags()
+    assert not old[100:150].any()  # the previous rule kept it, with its protection
+
+
+def test_narrowband_survival_next_to_local_speech_stays_protected():
+    # A local word (broadband) followed by a voiced tail that survives in few
+    # bands: the tail is within the confirmation window, so it is kept.
+    mic, ref = _scene(near_frames=(100, 130))
+    mic = _q(mic + np.concatenate([np.zeros(130 * F), _tone(20 * F, 500.0), np.zeros(mic.size - 150 * F)]))
+    flags = _run(mic, ref).mask.flags()
+    protect = ec.DEFAULT_PARAMS.protect_frames
+    assert not flags[100 - protect : 150 + protect].any()
+    assert flags[150 + protect + ec.DEFAULT_PARAMS.confirm_frames : -1].all()
+
+
 def test_streaming_matches_one_shot_for_any_block_size():
     mic, ref = _scene(seed=3)
     one = _run(mic, ref, block=mic.size).mask.flags()
@@ -335,7 +372,13 @@ def test_mic_windows_wait_for_final_echo_decisions(store):  # noqa: F811
     mic, comp = _meeting()
     h.feed(mic[: 20 * SR], comp[: 20 * SR])
     assert [w.channel for w in h.windows] == ["computer"]
-    h.feed(mic[20 * SR : 20 * SR + 4000], comp[20 * SR : 20 * SR + 4000])
+    # The window is formed once its last frame clears the decision lookahead
+    # (plus one frame of engine latency), in pump-sized blocks.
+    wait = (ec.DEFAULT_PARAMS.lookahead_frames + 1) * F
+    end = 20 * SR + -(-wait // 4000) * 4000
+    h.feed(mic[20 * SR : end - 4000], comp[20 * SR : end - 4000])
+    assert [w.channel for w in h.windows] == ["computer"]
+    h.feed(mic[end - 4000 : end], comp[end - 4000 : end])
     assert sorted(w.channel for w in h.windows) == ["computer", "mic"]
 
 
