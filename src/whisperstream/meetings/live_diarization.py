@@ -8,7 +8,10 @@ received are fed, and the stream sees contiguous audio from sample 0.
 
 Turns reach the live view as they arrive: ``on_turns`` gets each channel's
 newly finished turns and ``on_failed`` the first failure, both on the
-diarization thread. ``LiveSpeakerLabels`` turns them into the live view's
+diarization thread. When the speaker model is still downloading as the meeting
+starts (``SpeakerModelDownloads``), ``on_model_state`` hears ``downloading``,
+then ``ready`` or ``unavailable``, so the live view can say why no speakers
+are named yet. ``LiveSpeakerLabels`` turns them into the live view's
 speakers.
 
 At the end, ``finish`` returns turns per channel only when every stream ran
@@ -34,6 +37,7 @@ from .diarization import DiarizerStream, SpeakerTurn
 from .diarizer_registry import DiarizerEngine
 from .model import SpeakerSpan
 from .segment_writer import SAMPLE_RATE
+from .speaker_model import SpeakerModelDownloads
 
 _logger = logging.getLogger(__name__)
 
@@ -42,6 +46,8 @@ DEFAULT_MAX_BACKLOG_S = 300.0
 DEFAULT_FINISH_TIMEOUT_S = 120.0
 
 TurnsCallback = Callable[[str, list[SpeakerTurn]], None]
+# What the live view says about the speaker model.
+SPEAKER_MODEL_STATES = ("ready", "downloading", "unavailable")
 
 
 class LiveDiarization:
@@ -50,13 +56,17 @@ class LiveDiarization:
     def __init__(self, engine: DiarizerEngine, *, logger: logging.Logger | None = None,
                  max_backlog_s: float = DEFAULT_MAX_BACKLOG_S,
                  on_turns: TurnsCallback | None = None,
-                 on_failed: Callable[[], None] | None = None) -> None:
+                 on_failed: Callable[[], None] | None = None,
+                 downloads: SpeakerModelDownloads | None = None,
+                 on_model_state: Callable[[str], None] | None = None) -> None:
         if engine.stream is None:
             raise ValueError("engine has no streaming session")
         self.engine = engine
         self._logger = logger or _logger
         self._on_turns = on_turns
         self._on_failed = on_failed
+        self._downloads = downloads
+        self._on_model_state = on_model_state
         self._max_backlog = int(max_backlog_s * SAMPLE_RATE)
         self._lock = threading.Lock()
         self._queue: queue.Queue[Any] = queue.Queue()
@@ -97,10 +107,19 @@ class LiveDiarization:
     # -- worker ------------------------------------------------------------ #
 
     def _run(self) -> None:
+        downloads = self._downloads
+        waiting = downloads is not None and downloads.state(self.engine) != "ready"
+        if waiting:
+            self._notify_model("downloading")
         try:
-            self._options = self.engine.ensure()
+            self._options = downloads.ensure(self.engine) if downloads is not None else self.engine.ensure()
         except Exception as exc:  # noqa: BLE001 - after-meeting pass reports it
+            if waiting:
+                self._notify_model("unavailable")
             self._fail("ensure", exc)
+        else:
+            if waiting:
+                self._notify_model("ready")
         while True:
             item = self._queue.get()
             if item is _STOP:
@@ -132,6 +151,14 @@ class LiveDiarization:
             return
         try:
             self._on_turns(channel, turns)
+        except Exception as exc:  # noqa: BLE001 - the live view is best effort
+            self._logger.debug("meeting live speakers update failed error_type=%s", type(exc).__name__)
+
+    def _notify_model(self, state: str) -> None:
+        if self._on_model_state is None:
+            return
+        try:
+            self._on_model_state(state)
         except Exception as exc:  # noqa: BLE001 - the live view is best effort
             self._logger.debug("meeting live speakers update failed error_type=%s", type(exc).__name__)
 
@@ -231,6 +258,7 @@ class LiveSpeakerLabels:
         self._lock = threading.Lock()
         self._streaming = False
         self._version = 0
+        self._speaker_model = "ready"
         self._ids: dict[tuple[str, int], str] = {}
         self._spans: list[tuple[str, SpeakerSpan]] = []
 
@@ -249,6 +277,17 @@ class LiveSpeakerLabels:
                 if key not in self._ids:
                     self._ids[key] = f"s{len(self._ids) + 1}"
                 self._spans.append((channel, SpeakerSpan(self._ids[key], turn.start, turn.end)))
+            self._version += 1
+            return self._snapshot_locked()
+
+    def set_speaker_model(self, state: str) -> dict[str, Any] | None:
+        """The speaker model is downloading, ready or unavailable; the new snapshot, or None when unchanged."""
+        if state not in SPEAKER_MODEL_STATES:
+            raise ValueError("unknown speaker model state")
+        with self._lock:
+            if state == self._speaker_model:
+                return None
+            self._speaker_model = state
             self._version += 1
             return self._snapshot_locked()
 
@@ -274,6 +313,7 @@ class LiveSpeakerLabels:
                 {"speaker_id": span.speaker_id, "channel": channel, "start": span.start, "end": span.end}
                 for channel, span in self._spans
             ],
+            "speaker_model": self._speaker_model,
         }
 
     def spans(self) -> dict[str, list[SpeakerSpan]]:

@@ -90,7 +90,13 @@ export interface LiveSpeakers {
   streaming: boolean;
   version: number;
   spans: LiveSpeakerSpan[];
+  /** The speaker model a first meeting may still be waiting for: `downloading`
+   *  (no speakers can be named yet) or `unavailable` (it couldn't download, so
+   *  none are named until the after-meeting pass). Absent reads as `ready`. */
+  speaker_model?: SpeakerModelState;
 }
+
+export type SpeakerModelState = "ready" | "downloading" | "unavailable";
 
 export interface MeetingRecord extends MeetingSummary {
   turns: MeetingTurn[];

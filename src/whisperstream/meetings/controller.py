@@ -65,6 +65,7 @@ from .diarization import SpeakerTurn
 from .diarizer_registry import DiarizerEngine, resolve_engines
 from .echo_cancel import EchoMask, replay_mask
 from .live_diarization import LiveDiarization, LiveSpeakerLabels, streaming_engine
+from .speaker_model import SpeakerModelDownloads
 from .model import MIC, MeetingPayload, Speaker, SpeakerSpan, TimedWord, speakers_for_turns
 from .records import (
     is_merge_record,
@@ -270,6 +271,9 @@ class MeetingController:
         # registered engines. None available means no speaker labels.
         self._diarizer_engines = diarizer_engines or self._configured_engines
         self._logger = logger or logging.getLogger(__name__)
+        # One download of the speaker model at a time: setup-time prefetch,
+        # the live stream and the after-meeting pass all go through it.
+        self._speaker_models = SpeakerModelDownloads(logger=self._logger)
         self._capability_fn = capability
         self._capability: MeetingCaptureCapability | None = None
         self._capture_sources = capture_sources
@@ -468,6 +472,8 @@ class MeetingController:
                 engine, logger=self._logger,
                 on_turns=lambda channel, turns: self._emit_speakers(active, active.labels.add(channel, turns)),
                 on_failed=lambda: self._emit_speakers(active, active.labels.stop()),
+                downloads=self._speaker_models,
+                on_model_state=lambda state: self._emit_speakers(active, active.labels.set_speaker_model(state)),
             )
         except Exception as exc:  # noqa: BLE001 - the after-meeting pass still runs
             active.labels.stop()
@@ -860,6 +866,22 @@ class MeetingController:
         self._logger.info("meeting diarization engine=streamed fallback=False")
         return spans_by_channel({channel: live_turns[channel] for channel in channels})
 
+    def prefetch_speaker_model(self) -> bool:
+        """Download the speaker model in the background for people who use meetings.
+
+        Runs only once first-time meeting setup is done, so people who never
+        record a meeting never download it. Idempotent: the server calls it at
+        startup and after every config save. True when a download started.
+        """
+        if self._closed or getattr(self._config(), "meeting_setup_done", False) is not True:
+            return False
+        try:
+            engines = list(self._diarizer_engines())
+        except Exception as exc:  # noqa: BLE001 - the meeting-time download remains
+            self._logger.warning("meeting diarizer selection failed error_type=%s", type(exc).__name__)
+            return False
+        return bool(engines) and self._speaker_models.prefetch(engines[0])
+
     def _configured_engines(self) -> list[DiarizerEngine]:
         selection = getattr(self._config(), "meeting_diarizer", "auto")
         return resolve_engines(selection)
@@ -886,7 +908,7 @@ class MeetingController:
         for index, engine in enumerate(engines):
             try:
                 self._set_step(ProcessingStep.DOWNLOADING_MODELS)
-                options = engine.ensure(progress_callback=self._set_progress)
+                options = self._speaker_models.ensure(engine, progress_callback=self._set_progress)
             except Exception as exc:  # noqa: BLE001 - typed failure, transcript kept
                 self._logger.warning("meeting diarization models unavailable engine=%s error_type=%s",
                                      engine.id, type(exc).__name__)
@@ -1226,6 +1248,7 @@ class MeetingController:
             self._closed = True
             active, self._active = self._active, None
             self._queue.clear()
+        self._speaker_models.close()
         if active is None:
             return
         self._close_live(active)

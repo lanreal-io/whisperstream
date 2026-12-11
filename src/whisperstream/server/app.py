@@ -5864,6 +5864,7 @@ class WhisperstreamServer:
                 self._app.initialize_accepted_content_services()
             self._sync_screen_reader_monitor()
             self._sync_meeting_detector()
+            self._sync_speaker_model_prefetch()
             asyncio.create_task(self._app.license_manager.maybe_revalidate())
 
             if self._diagnostics_locked():
@@ -6084,6 +6085,23 @@ class WhisperstreamServer:
         except Exception as exc:  # noqa: BLE001 - detection is best-effort
             self._logger.warning(
                 "[Meetings] detection sync=failed error_type=%s", type(exc).__name__
+            )
+
+    def _sync_speaker_model_prefetch(self) -> None:
+        """Download the meeting speaker model once meeting setup is done.
+
+        Idempotent and off the request thread: the controller starts at most
+        one background download, only for people who finished meeting setup.
+        Called at startup and after committed config saves.
+        """
+        prefetch = getattr(getattr(self._app, "meeting_controller", None), "prefetch_speaker_model", None)
+        if not callable(prefetch):
+            return
+        try:
+            prefetch()
+        except Exception as exc:  # noqa: BLE001 - the meeting-time download remains
+            self._logger.warning(
+                "[Meetings] speaker model prefetch sync=failed error_type=%s", type(exc).__name__
             )
 
     # ------------------------------------------------------------------
@@ -7585,6 +7603,7 @@ class WhisperstreamServer:
         """Publish agent state only after the config transaction has committed."""
         self._sync_screen_reader_monitor()
         self._sync_meeting_detector()
+        self._sync_speaker_model_prefetch()
         agents_before = self._agents_enabled_published
         agents_now = getattr(new_config, "agents_enabled", True) is not False
         self._agents_enabled_published = agents_now

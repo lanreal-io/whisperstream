@@ -281,7 +281,7 @@ class NemotronMacStream:
 def engine() -> DiarizerEngine:
     return DiarizerEngine(
         id=NEMOTRON_ENGINE_ID, available=available, ensure=ensure,
-        make=NemotronMacDiarizer, stream=NemotronMacStream,
+        make=NemotronMacDiarizer, stream=NemotronMacStream, models_present=models_present,
     )
 
 

@@ -421,6 +421,12 @@ def ensure_nemotron_model(
     return NemotronOptions(runtime=runtime, model=model_path())
 
 
+def models_present() -> bool:
+    from .. import model_downloader as md
+
+    return md.is_present(md.ModelId.DIARIZATION_NEMOTRON3)
+
+
 def nemotron_engine() -> DiarizerEngine:
     return DiarizerEngine(
         id=NEMOTRON_ENGINE_ID,
@@ -428,6 +434,7 @@ def nemotron_engine() -> DiarizerEngine:
         ensure=ensure_nemotron_model,
         make=NemotronDiarizer,
         stream=open_nemotron_stream,
+        models_present=models_present,
     )
 
 

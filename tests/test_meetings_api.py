@@ -7,6 +7,7 @@ ready flow is exercised without audio devices or models.
 """
 from __future__ import annotations
 
+import threading
 import time
 import wave
 from pathlib import Path
@@ -1114,7 +1115,7 @@ def test_api_get_includes_live_speakers_only_while_recording(api, harness):
     meeting_id = client.post("/api/meetings/start", json={"title": "Planning"}).json()["meeting_id"]
     live = client.get(f"/api/meetings/{meeting_id}").json()["live_speakers"]
     # The default test engine has no stream: the live view keeps channel labels.
-    assert live == {"streaming": False, "version": 0, "spans": []}
+    assert live == {"streaming": False, "version": 0, "spans": [], "speaker_model": "ready"}
     harness.mic.push(5.0)
     harness.computer.push(5.0, amp=0.0)
     client.post("/api/meetings/end")
@@ -1281,3 +1282,67 @@ def test_detection_routes_report_and_act(store):
     assert calls == ["dismiss", "keep"]
     accepted["value"] = False
     assert client.get("/api/meetings/detection").status_code == 403
+
+
+def _model_spec(present: dict, *, ensure_error: Exception | None = None,
+                release: threading.Event | None = None, calls: list | None = None):
+    """A streaming engine whose model starts missing and downloads on ensure."""
+    def ensure(progress_callback=None, cancel_event=None):
+        if calls is not None:
+            calls.append(cancel_event)
+        if release is not None:
+            release.wait(10)
+        if ensure_error is not None:
+            raise ensure_error
+        present["value"] = True
+        return OPTIONS
+
+    return DiarizerEngine(id="nemotron3", available=lambda: True, ensure=ensure,
+                          make=lambda: FakeDiarizer(), stream=lambda options: PollingLiveStream(),
+                          models_present=lambda: present["value"])
+
+
+def test_the_speaker_model_downloads_only_after_meeting_setup(store):
+    present = {"value": False}
+    calls: list = []
+    h = Harness(store, diarizer_engines=lambda: [_model_spec(present, calls=calls)])
+    try:
+        h.config.meeting_setup_done = False
+        assert h.controller.prefetch_speaker_model() is False
+        assert calls == []
+        h.config.meeting_setup_done = True
+        assert h.controller.prefetch_speaker_model() is True
+        _wait_for(lambda: present["value"])
+        assert len(calls) == 1
+        assert h.controller.prefetch_speaker_model() is False  # present now
+    finally:
+        h.controller.shutdown()
+    assert h.controller.prefetch_speaker_model() is False  # closed
+
+
+def test_the_live_view_says_the_speaker_model_is_downloading(store):
+    present = {"value": False}
+    release = threading.Event()
+    h = Harness(store, diarizer_engines=lambda: [_model_spec(present, release=release)])
+    try:
+        meeting_id = h.controller.start(title="Sync")["meeting_id"]
+        _wait_for(lambda: h.controller.live_speakers(meeting_id)["speaker_model"] == "downloading")
+        release.set()
+        _wait_for(lambda: h.controller.live_speakers(meeting_id)["speaker_model"] == "ready")
+        states = [e["speaker_model"] for e in _speaker_events(h)]
+        assert "downloading" in states and states[-1] == "ready"
+    finally:
+        release.set()
+        h.controller.shutdown()
+
+
+def test_the_live_view_says_the_speaker_model_could_not_download(store):
+    present = {"value": False}
+    h = Harness(store, diarizer_engines=lambda: [_model_spec(present, ensure_error=OSError("offline"))])
+    try:
+        meeting_id = h.controller.start(title="Sync")["meeting_id"]
+        _wait_for(lambda: h.controller.live_speakers(meeting_id)["speaker_model"] == "unavailable")
+        snapshot = h.controller.live_speakers(meeting_id)
+        assert snapshot["streaming"] is False and snapshot["spans"] == []
+    finally:
+        h.controller.shutdown()

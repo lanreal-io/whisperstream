@@ -82,7 +82,11 @@ export function parseLiveSpeakers(v: unknown): LiveSpeakers | null {
     if (!isPlainRecord(s) || !isStr(s.speaker_id) || !isStr(s.channel) || !isNum(s.start) || !isNum(s.end)) return null;
     spans.push({ speaker_id: s.speaker_id, channel: s.channel, start: s.start, end: s.end });
   }
-  return { streaming: v.streaming, version: v.version, spans };
+  const model = v.speaker_model;
+  const live: LiveSpeakers = { streaming: v.streaming, version: v.version, spans };
+  // Unknown or absent states read as ready: an older backend sends none.
+  if (model === "downloading" || model === "unavailable") live.speaker_model = model;
+  return live;
 }
 
 /** Validate a meeting event; null when malformed. */
