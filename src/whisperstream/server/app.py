@@ -119,6 +119,7 @@ from ..access_log import log_access
 from ..lockdown_state import LockdownState
 from ..protected_secret import get_protected_secret_store
 from ..stt_errors import SttFailure
+from ..stt_factory import stt_decode_language
 from ..logger import reconfigure_logging
 from ..managed_session_auth import auth as managed_session_auth
 from ..safe_diagnostics import SafeDiagnosticSink
@@ -5748,7 +5749,7 @@ class WhisperstreamServer:
                         start = time.perf_counter()
                         text = self._app.stt_engine.transcribe(
                             waveform, sample_rate=sample_rate,
-                            language=self._app.config.language,
+                            language=stt_decode_language(self._app.config),
                         )
                         return text, time.perf_counter() - start
                     finally:

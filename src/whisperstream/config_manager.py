@@ -330,6 +330,10 @@ class WhisperstreamConfig:
     # Transcribe 2 output: "clean" drops fillers and false starts; "verbatim"
     # keeps them. Transcribe 1, Parakeet and Qwen ignore it.
     cohere_transcript_mode: str = "clean"
+    # Transcribe 2 and Nano detect the spoken language instead of using
+    # `language` (which still chooses the model). Other models ignore it.
+    # _new_install_config seeds new installs from NEW_INSTALLS_DETECT_LANGUAGE.
+    cohere_detect_language: bool = False
     # Override directory for on-device model storage. Empty string = use the
     # default data dir (get_app_dir()). When set, both get_models_root() and
     # get_local_llm_dir() re-base under this path (Task 1.2). Any non-empty
@@ -1231,6 +1235,7 @@ class WhisperstreamConfig:
             else LINEUP_LEGACY
         )
         merged["stt_automatic_lineup"] = lineup
+        merged["cohere_detect_language"] = merged.get("cohere_detect_language") is True
         mode = str(merged.get("cohere_transcript_mode") or "clean").strip().lower()
         merged["cohere_transcript_mode"] = mode if mode in ("clean", "verbatim") else "clean"
 
@@ -1967,11 +1972,16 @@ def _new_install_config() -> WhisperstreamConfig:
     """Build the existing fresh-install defaults without reading user state."""
     config = WhisperstreamConfig()
     from whisperstream.enhancement_prompts import CHAT_PROMPT, CODE_PROMPT, EMAIL_PROMPT  # noqa: PLC0415
-    from whisperstream.language_routing import COHERE2_NANO_ARTIFACT, LATEST_LINEUP  # noqa: PLC0415
+    from whisperstream.language_routing import (  # noqa: PLC0415
+        COHERE2_NANO_ARTIFACT,
+        LATEST_LINEUP,
+        NEW_INSTALLS_DETECT_LANGUAGE,
+    )
 
     # Only new installs adopt the current speech lineup; upgrades keep theirs.
     config.stt_automatic_lineup = LATEST_LINEUP
     config.cohere_model = COHERE2_NANO_ARTIFACT
+    config.cohere_detect_language = NEW_INSTALLS_DETECT_LANGUAGE
 
     config.profiles = [
         {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},

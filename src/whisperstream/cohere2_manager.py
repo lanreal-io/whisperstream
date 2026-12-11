@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .cohere_manager import CohereManager
-from .language_routing import COHERE2_ARTIFACTS
+from .cohere_manager import CohereManager, validated_cohere_language
+from .language_routing import COHERE2_ARTIFACTS, DETECT_LANGUAGE
 
 TRANSCRIPT_MODES = ("clean", "verbatim")
 
@@ -20,9 +20,16 @@ def validated_transcript_mode(mode: str | None) -> str:
     return normalized if normalized in TRANSCRIPT_MODES else "clean"
 
 
+def validated_cohere2_language(language: str | None) -> str:
+    """A Cohere language, or ``DETECT_LANGUAGE`` to let Transcribe 2 detect it."""
+    normalized = (language or "").strip().lower()
+    return DETECT_LANGUAGE if normalized == DETECT_LANGUAGE else validated_cohere_language(normalized)
+
+
 class Cohere2Manager(CohereManager):
     _log_tag = "cohere2"
     engine_id = "cohere2"
+    _validated_language = staticmethod(validated_cohere2_language)
 
     def __init__(self, *, model_name: str, transcript_mode: str = "clean", **kwargs: Any) -> None:
         if model_name not in COHERE2_ARTIFACTS:
@@ -61,4 +68,4 @@ class Cohere2Manager(CohereManager):
         )
 
 
-__all__ = ["Cohere2Manager", "TRANSCRIPT_MODES", "validated_transcript_mode"]
+__all__ = ["Cohere2Manager", "TRANSCRIPT_MODES", "validated_cohere2_language", "validated_transcript_mode"]

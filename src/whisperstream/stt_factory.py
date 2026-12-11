@@ -103,6 +103,22 @@ def _selection_from_config(config: "WhisperstreamConfig"):
     )
 
 
+def stt_decode_language(config: "WhisperstreamConfig", artifact: "str | ModelId | None" = None) -> str | None:
+    """The language a decode asks for: detection when it is on and the model can detect.
+
+    ``artifact`` defaults to the configured one; pass the loaded artifact when
+    a swap may be pending.
+    """
+    from .language_routing import DETECT_LANGUAGE_PLATFORMS, decode_language
+
+    chosen = artifact if artifact is not None else _selection_from_config(config).artifact
+    detect = (
+        getattr(config, "cohere_detect_language", False) is True
+        and sys.platform in DETECT_LANGUAGE_PLATFORMS
+    )
+    return decode_language(getattr(chosen, "value", chosen), config.language, detect)
+
+
 def _qwen_manager_class():
     """Import the still-native Qwen manager only when Qwen is selected."""
 
@@ -245,7 +261,7 @@ def make_stt_manager(
             return MacosCohere2Manager(
                 model_name=cohere_id.value,
                 transcript_mode=getattr(config, "cohere_transcript_mode", "clean"),
-                language=config.language,
+                language=stt_decode_language(config, cohere_id.value),
                 logger=logger,
                 timeout=config.model_timeout,
             )
@@ -266,7 +282,7 @@ def make_stt_manager(
             return Cohere2Manager(
                 model_name=cohere_id.value,
                 transcript_mode=getattr(config, "cohere_transcript_mode", "clean"),
-                language=config.language,
+                language=stt_decode_language(config, cohere_id.value),
                 quantization=config.parakeet_quantization,
                 threads=config.threads,
                 logger=logger,

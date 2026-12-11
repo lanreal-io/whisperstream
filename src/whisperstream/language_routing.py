@@ -99,6 +99,22 @@ LINEUP_LEGACY = 1
 LINEUP_COHERE2 = 2
 LATEST_LINEUP = LINEUP_COHERE2
 
+# Transcribe 2 and Nano can detect the spoken language: their decoder prompt
+# takes <|unklang|> in place of the language token (the model's chat template).
+# DETECT_LANGUAGE is that choice as a per-decode language value; no other model
+# accepts it. New installs start with detection on only when this is True;
+# existing installs keep the language they set.
+DETECT_LANGUAGE = "auto"
+NEW_INSTALLS_DETECT_LANGUAGE = False
+# Platforms (sys.platform values) whose Transcribe 2 runtime can decode with
+# detection. Elsewhere the setting is kept but decodes use the set language.
+DETECT_LANGUAGE_PLATFORMS: frozenset[str] = frozenset()
+
+
+def decode_language(artifact: str, language: str | None, detect: bool) -> str | None:
+    """The language one decode asks for: detection on Transcribe 2 and Nano, else ``language``."""
+    return DETECT_LANGUAGE if detect and artifact in COHERE2_ARTIFACTS else language
+
 
 @dataclass(frozen=True, slots=True)
 class SttSelection:

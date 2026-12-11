@@ -112,7 +112,7 @@ from .managed_policy import (
 )
 from .safe_diagnostics import SafeDiagnosticSink
 from ._version import __version__ as _SOFTWARE_VERSION
-from .stt_factory import make_stt_manager, _resolve_backend, _selection_from_config
+from .stt_factory import make_stt_manager, _resolve_backend, _selection_from_config, stt_decode_language
 from .license_manager import LicenseManager
 from .live_preview import (
     LivePreviewCoordinator,
@@ -3581,10 +3581,11 @@ class WhisperstreamApp:
             override if override and artifact_supports_language(artifact, override)
             else None
         )
-        # Cohere always needs a hint. Qwen also freezes its auto-detect choice.
+        # Cohere always needs a hint (or detection, on Transcribe 2). Qwen also
+        # freezes its auto-detect choice.
         if language is None:
             if artifact in COHERE_ARTIFACTS:
-                language = self.config.language
+                language = stt_decode_language(self.config, artifact)
             elif artifact == ModelId.QWEN3_ASR_06B_INT8:
                 selection = _selection_from_config(self.config)
                 language = self.config.language if selection.qwen_force_language else ""
@@ -5641,7 +5642,7 @@ class WhisperstreamApp:
             from .language_routing import COHERE_ARTIFACTS
 
             if self._loaded_stt_artifact_id in COHERE_ARTIFACTS:
-                language_hint = new_config.language
+                language_hint = stt_decode_language(new_config, self._loaded_stt_artifact_id)
             else:
                 from .language_routing import qwen_forced_language_value
 
@@ -6380,7 +6381,7 @@ def _run_smoke_check(*, verbose: bool = False, audio_path: str | None = None) ->
             audio_duration = audio_data.size / sr
             logger.info("smoke check audio loaded samples=%d sample_rate=%d duration=%.1fs", audio_data.size, sr, audio_duration)
             _t0 = time.monotonic()
-            transcription = parakeet.transcribe(audio_data, sample_rate=sr, language=config.language)
+            transcription = parakeet.transcribe(audio_data, sample_rate=sr, language=stt_decode_language(config))
             transcribe_time = time.monotonic() - _t0
             rtf = transcribe_time / audio_duration if audio_duration > 0 else float("inf")
             rtf_line = (
@@ -6410,7 +6411,7 @@ def _run_smoke_check(*, verbose: bool = False, audio_path: str | None = None) ->
         else:
             # Synthetic waveform mode (existing behavior)
             dummy_audio = np.zeros(16_000, dtype=np.float32)
-            transcription = parakeet.transcribe(dummy_audio, sample_rate=16_000, language=config.language)
+            transcription = parakeet.transcribe(dummy_audio, sample_rate=16_000, language=stt_decode_language(config))
             processed = text_injector.process(transcription or "test")
             logger.info("smoke check synthetic transcription complete raw_chars=%d processed_chars=%d", len(transcription or ""), len(processed))
     except Exception as exc:
