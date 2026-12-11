@@ -18,8 +18,8 @@ import { shortcutPlatform } from "../lib/shortcutDisplay";
 // ONNX files as Windows.
 const COHERE_DOWNLOAD_SIZES: Partial<Record<ActiveSttArtifact, string>> = {
   "cohere-transcribe": "2.9 GB",
-  "cohere-transcribe-2-nano": "640 MB",
-  "cohere-transcribe-2": "2.9 GB",
+  "cohere-transcribe-2-nano": "700 MB",
+  "cohere-transcribe-2": "3.0 GB",
 };
 const MAC_COHERE_DOWNLOAD_SIZES: Partial<Record<ActiveSttArtifact, string>> = {
   ...COHERE_DOWNLOAD_SIZES,

@@ -16,6 +16,14 @@ Runtime contract (batch 1, CPU, ONNX Runtime >= 1.23):
     in : features, feature_length
     out: cross_k, cross_v (layers, 1, heads, S, head_dim) f32
          cross_bias (1, 1, 1, S) f32   additive key mask for padded encoder frames (0 = attend)
+         ctc_states, boundary_states (1, S, hidden) f32   outputs of the encoder blocks the alignment
+                                    heads read (before the final norm)
+  alignment_head.onnx  (FP32, as upstream keeps it)
+    in : ctc_states, boundary_states, features, feature_length
+    out: ctc_log_probs (1, S, 14965) f32     log-softmax of the word timestamp (CTC) head, 80 ms frames;
+                                             the last class is the blank
+         boundary_scores (1, T, 2) f32        log-sigmoid word-start / word-end scores, 10 ms frames
+  alignment_tokenizer.json  the CTC head's vocabulary, copied unchanged from the upstream revision
   decoder.int8.onnx
     in : input_ids (1, n) i64, past_k, past_v (layers, 1, kv_heads, P, head_dim) f32,
          cross_k, cross_v, cross_bias
@@ -23,14 +31,17 @@ Runtime contract (batch 1, CPU, ONNX Runtime >= 1.23):
   tokens.txt  "<piece> <id>" per line (sentencepiece pieces; <0xNN> byte-fallback tokens)
 
 Positions are derived in-graph from P, so the caller only threads the KV tensors.
+Word times follow CohereAsrV2Processor.align_word_timestamps: CTC forced alignment of the transcript's
+labels on the 80 ms frames, refined to 10 ms with the boundary scores.
 Prompt: [▁, <|startofcontext|>, <|startoftranscript|>, <|pnc|>, <|clean|>|<|verbatim|>, <|lang|>];
 decode greedily until <|endoftext|>.
 
 Requirements (not part of the app environment): torch, transformers with `cohere_asr_v2`
-(main branch as of 2026-12), onnx, onnxruntime, soundfile, huggingface_hub.
+(main branch as of 2026-12), onnx, onnxruntime, soundfile, huggingface_hub; torchaudio for the
+`validate` stage's reference word times.
 
 Usage:
-  python export_cohere_transcribe_onnx.py nano  <out_dir> [--revision SHA] [--stage all|pre|enc|dec|quant|package|validate]
+  python export_cohere_transcribe_onnx.py nano  <out_dir> [--revision SHA] [--stage all|pre|enc|dec|align|quant|package|validate]
   python export_cohere_transcribe_onnx.py large <out_dir> --per-channel ...
 The shipped 2B export uses per-channel weight scales; Nano uses per-tensor.
 `package` also writes LICENSE (Apache 2.0), NOTICE and a model-card README.
@@ -131,6 +142,8 @@ class Encoder(nn.Module):
         self.enc = model.model.encoder
         self.proj = model.model.multi_modal_projector
         self.cross = nn.ModuleList([layer.encoder_attn for layer in model.model.decoder.layers])
+        head = model.config.alignment_head_config
+        self.ctc_layer, self.boundary_layer = head.word_timestamp_layer, head.word_boundary_layer
 
     def forward(self, features, feature_length):
         frames = torch.arange(features.shape[1])[None]
@@ -142,15 +155,56 @@ class Encoder(nn.Module):
         valid = pos < out_len[:, None]
         bias = ((~valid).to(h.dtype) * MASK_NEG)[:, None, None, :]
         pe = self.enc.rotary_emb(h, pos)
-        for layer in self.enc.layers:
+        states = {}
+        for index, layer in enumerate(self.enc.layers):
             h = layer(h, attention_mask=bias, conv_mask=valid[:, None, None, :], position_embeddings=pe)
+            if index in (self.ctc_layer, self.boundary_layer):
+                states[index] = h
         e = self.proj(self.enc.out_norm(h))
         ks, vs = [], []
         for ca in self.cross:
             shape = (1, -1, ca.k_proj.out_features // ca.head_dim, ca.head_dim)
             ks.append(ca.k_norm(ca.k_proj(e).view(shape)).transpose(1, 2))
             vs.append(ca.v_proj(e).view(shape).transpose(1, 2))
-        return torch.stack(ks), torch.stack(vs), bias
+        return torch.stack(ks), torch.stack(vs), bias, states[self.ctc_layer], states[self.boundary_layer]
+
+
+class AlignmentHead(nn.Module):
+    """Upstream CohereAsrV2AlignmentHead with the processor's log-softmax / log-sigmoid folded in.
+
+    The masked GroupNorm is written out (torch.masked does not export); with one group it normalizes
+    over all channels and the valid frames, as upstream.
+    """
+
+    def __init__(self, model):
+        super().__init__()
+        head = model.alignment_head
+        self.ctc = head.word_timestamp_head[str(head.config.word_timestamp_layer)]
+        self.projector = head.projector
+        self.blocks = head.word_boundary_head.blocks
+        self.classifier = head.word_boundary_head.classifier
+
+    @staticmethod
+    def _masked_norm(norm, x, mask):
+        count = mask.sum()
+        mean = (x * mask).sum() / count
+        var = (((x - mean) * mask) ** 2).sum() / count
+        x = (x - mean) / torch.sqrt(var + norm.eps)
+        return (x * norm.weight.view(1, -1, 1) + norm.bias.view(1, -1, 1)) * mask
+
+    def forward(self, ctc_states, boundary_states, features, feature_length):
+        ctc_log_probs = torch.log_softmax(self.ctc(ctc_states), dim=-1)
+        frames = torch.arange(features.shape[1])[None]
+        mask = (frames < feature_length[:, None]).to(features.dtype)            # (1, T)
+        h = self.projector(boundary_states, features)                           # (1, H, T)
+        channel_mask = mask[:, None, :].expand_as(h)
+        for block in self.blocks:
+            residual = h
+            h = self._masked_norm(block.norm, h, channel_mask)
+            h = block.pointwise_conv(block.activation(block.conv(h)))
+            h = residual + h
+        boundary = self.classifier(h).transpose(1, 2) * mask[..., None]
+        return ctc_log_probs, nn.functional.logsigmoid(boundary)
 
 
 class Decoder(nn.Module):
@@ -228,7 +282,6 @@ def load_model(repo: str, revision: str):
     model = AutoModelForSpeechSeq2Seq.from_pretrained(
         repo, revision=revision, dtype=torch.float32, attn_implementation="eager", low_cpu_mem_usage=True)
     model.eval()
-    del model.alignment_head
     return model
 
 
@@ -260,9 +313,10 @@ def stage_enc(model, out: Path) -> None:
         torch.onnx.export(Encoder(model), (feats, torch.tensor([499])), str(out / "encoder.fp32.onnx"),
                           dynamo=False, opset_version=OPSET, do_constant_folding=True,
                           input_names=["features", "feature_length"],
-                          output_names=["cross_k", "cross_v", "cross_bias"],
+                          output_names=["cross_k", "cross_v", "cross_bias", "ctc_states", "boundary_states"],
                           dynamic_axes={"features": {1: "frames"}, "cross_k": {3: "enc"},
-                                        "cross_v": {3: "enc"}, "cross_bias": {3: "enc"}})
+                                        "cross_v": {3: "enc"}, "cross_bias": {3: "enc"},
+                                        "ctc_states": {1: "enc"}, "boundary_states": {1: "enc"}})
     resave(out / "encoder.fp32.onnx", external=True)
 
 
@@ -286,6 +340,32 @@ def stage_dec(model, out: Path) -> None:
                                         "cross_bias": {3: "enc"}, "present_k": {3: "total"},
                                         "present_v": {3: "total"}})
     resave(out / "decoder.fp32.onnx", external=True)
+
+
+def stage_align(model, out: Path) -> None:
+    """The alignment heads as one FP32 graph (upstream keeps them in FP32)."""
+    hidden = model.config.encoder_config.hidden_size
+    with torch.no_grad():
+        frames = 499
+        enc = -(-frames // 8)
+        args = (torch.randn(1, enc, hidden), torch.randn(1, enc, hidden), torch.randn(1, frames, N_MELS),
+                torch.tensor([frames]))
+        torch.onnx.export(AlignmentHead(model), args, str(out / "alignment_head.onnx"), dynamo=False,
+                          opset_version=OPSET, do_constant_folding=True,
+                          input_names=["ctc_states", "boundary_states", "features", "feature_length"],
+                          output_names=["ctc_log_probs", "boundary_scores"],
+                          dynamic_axes={"ctc_states": {1: "enc"}, "boundary_states": {1: "enc"},
+                                        "features": {1: "frames"}, "ctc_log_probs": {1: "enc"},
+                                        "boundary_scores": {1: "frames"}})
+    resave(out / "alignment_head.onnx", external=False)
+
+
+def copy_alignment_tokenizer(repo: str, revision: str, out: Path) -> None:
+    """The CTC head's vocabulary, unchanged from the upstream revision."""
+    from huggingface_hub import hf_hub_download
+
+    shutil.copyfile(hf_hub_download(repo, "alignment_tokenizer/tokenizer.json", revision=revision),
+                    out / "alignment_tokenizer.json")
 
 
 def stage_quant(out: Path, per_channel: bool = False) -> None:
@@ -312,7 +392,8 @@ def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path) 
 
     upload.mkdir(parents=True, exist_ok=True)
     keep = ["preprocessor.onnx", "encoder.int8.onnx", "encoder.int8.onnx.data",
-            "decoder.int8.onnx", "decoder.int8.onnx.data", "tokens.txt"]
+            "decoder.int8.onnx", "decoder.int8.onnx.data", "tokens.txt",
+            "alignment_head.onnx", "alignment_tokenizer.json"]
     for name in keep:
         if (out / name).exists():
             shutil.copyfile(out / name, upload / name)
@@ -327,7 +408,11 @@ def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path) 
         "method_reference": "https://huggingface.co/Masterx/cohere-transcribe-2.0-ONNX (Apache-2.0)",
         "changes": ["ONNX conversion (opset 17)", "mel preprocessor as an ONNX graph",
                     "cross-attention K/V hoisted into the encoder", "stacked self-attention KV cache",
-                    f"dynamic INT8 quantization of MatMul weights ({scales} scales)"],
+                    f"dynamic INT8 quantization of MatMul weights ({scales} scales)",
+                    "encoder also outputs the states of the two blocks the alignment heads read",
+                    "word timestamp and word boundary heads as a separate FP32 graph, with the "
+                    "processor's log-softmax and log-sigmoid folded in",
+                    "alignment_tokenizer.json copied unchanged from the source revision"],
         "quantization": {"method": "onnxruntime.quantization.quantize_dynamic", "weight_type": "QInt8",
                          "op_types": ["MatMul"], "per_channel": quant["per_channel"]},
         "tools": {"python": platform.python_version(), "torch": torch.__version__,
@@ -405,10 +490,19 @@ settings.
 - `preprocessor.onnx`: 16 kHz mono waveform `(1, L)` to log-mel `features (1, T, 128)`
   and `feature_length`.
 - `encoder.int8.onnx`: features to stacked cross-attention `cross_k` and `cross_v`, plus
-  an additive `cross_bias` mask.
+  an additive `cross_bias` mask, and `ctc_states` / `boundary_states`, the outputs of the
+  encoder blocks the alignment heads read.
 - `decoder.int8.onnx`: one decoding step with an explicit self-attention KV cache. Returns
   logits for the last position and the updated cache.
 - `tokens.txt`: one `<piece> <id>` pair per line, with `<0xNN>` byte-fallback pieces.
+- `alignment_head.onnx` (FP32): the word timestamp (CTC) head's log-probabilities over 80 ms
+  frames (last class = blank) and the word boundary head's log-sigmoid start/end scores over
+  10 ms frames.
+- `alignment_tokenizer.json`: the CTC head's vocabulary, unchanged from the source revision.
+
+Word times follow `CohereAsrV2Processor.align_word_timestamps` in transformers: force-align the
+transcript's CTC labels on the 80 ms frames, then refine each word's start and end to 10 ms
+with the boundary scores.
 
 Prompt the decoder with `▁ <|startofcontext|> <|startoftranscript|> <|pnc|>`, then
 `<|clean|>` or `<|verbatim|>`, then the language token such as `<|en|>`, and decode
@@ -456,7 +550,7 @@ class OrtCohere:
 
     def transcribe(self, audio: np.ndarray, mode="verbatim", lang="en", max_new=448):
         f, n = self.pre.run(None, {"waveform": audio.astype(np.float32)[None]})
-        ck, cv, bias = self.enc.run(None, {"features": f, "feature_length": n})
+        ck, cv, bias = self.enc.run(["cross_k", "cross_v", "cross_bias"], {"features": f, "feature_length": n})
         pk = pv = np.zeros(self.kv, np.float32)
         ids, out = self.ids_for(mode, lang), []
         for _ in range(max_new):
@@ -471,14 +565,23 @@ class OrtCohere:
 
 
 def stage_validate(repo: str, revision: str, upload: Path, clips: list[Path]) -> None:
-    """Compare features with the reference processor and transcripts with transformers FP32."""
+    """Compare features, transcripts and word times with the transformers FP32 reference.
+
+    Word times use the app's own runtime (``whisperstream.cohere2_onnx`` and
+    ``cohere2_alignment``) on the ONNX transcript, against the processor's
+    ``align_word_timestamps`` of the same text on FP32 alignment logits.
+    """
     import soundfile as sf
     from transformers import AutoProcessor
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from whisperstream.cohere2_onnx import Cohere2Recognizer
 
     proc = AutoProcessor.from_pretrained(repo, revision=revision)
     proc.feature_extractor.dither = 0.0
     ort_model = OrtCohere(upload)
     model = load_model(repo, revision)
+    recognizer = Cohere2Recognizer(upload, threads=8)
     report = []
     for clip in clips:
         audio, sr = sf.read(clip, dtype="float32")
@@ -493,12 +596,29 @@ def stage_validate(repo: str, revision: str, upload: Path, clips: list[Path]) ->
         t = min(ref_feats.shape[1], f.shape[1])
         feat_err = float(np.abs(ref_feats[:, :t] - f[:, :t]).max())
         with torch.no_grad():
-            gen = model.generate(**inputs, max_new_tokens=448)
-        ref = proc.decode(gen, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"])[0].strip()
+            gen = model.generate(**inputs, max_new_tokens=448, return_alignment_logits=True)
+        ref = proc.decode(gen.sequences, skip_special_tokens=True,
+                          audio_chunk_index=inputs["audio_chunk_index"])[0].strip()
         got = ort_model.transcribe(audio, "verbatim")
-        report.append({"clip": clip.name, "feature_max_abs_err": feat_err, "reference_fp32": ref,
-                       "onnx_int8": got, "match": ref == got})
-        print(f"{clip.name}: feat_err={feat_err:.2e} match={ref == got}", flush=True)
+        entry = {"clip": clip.name, "feature_max_abs_err": feat_err, "reference_fp32": ref,
+                 "onnx_int8": got, "match": ref == got}
+        if recognizer.supports_word_times:
+            text, words = recognizer.transcribe_timed(audio, language="en", mode="verbatim", align=True)
+            ref_words = proc.align_word_timestamps(text, gen.alignment_logits, inputs["attention_mask"], "en")
+            ours = [span for span in (words.times if words else ()) if span is not None]
+            theirs = [chunk["timestamp"] for chunk in ref_words["chunks"]]
+            starts = [abs(a[0] - b[0]) for a, b in zip(ours, theirs)]
+            ends = [abs(a[1] - b[1]) for a, b in zip(ours, theirs)]
+            entry["word_times"] = {
+                "words": len(text.split()), "timed": len(ours), "reference_timed": len(theirs),
+                "start_max_abs_s": max(starts, default=0.0), "end_max_abs_s": max(ends, default=0.0),
+                "starts_within_50ms": sum(d <= 0.05 for d in starts),
+            }
+        report.append(entry)
+        timing = entry.get("word_times", {})
+        print(f"{clip.name}: feat_err={feat_err:.2e} match={ref == got} "
+              f"timed={timing.get('timed')}/{timing.get('words')} "
+              f"start_max={timing.get('start_max_abs_s', 0):.3f}s", flush=True)
     # Transcripts of local test audio stay out of the upload folder.
     (upload.parent / f"{upload.name}.validation.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -517,13 +637,17 @@ def main() -> int:
     revision = a.revision or revision
     a.work.mkdir(parents=True, exist_ok=True)
     upload = a.upload or a.work / "upload"
-    stages = ["pre", "enc", "dec", "quant", "package"] if a.stage == "all" else a.stage.split(",")
+    stages = ["pre", "enc", "dec", "align", "quant", "package"] if a.stage == "all" else a.stage.split(",")
     if "pre" in stages:
         stage_pre(a.work)
         write_tokens(repo, revision, a.work)
         print("preprocessor + tokens", flush=True)
-    if "enc" in stages or "dec" in stages:
+    if {"enc", "dec", "align"} & set(stages):
         model = load_model(repo, revision)
+        if "align" in stages:
+            stage_align(model, a.work)
+            copy_alignment_tokenizer(repo, revision, a.work)
+            print("alignment head + tokenizer", flush=True)
         if "dec" in stages:
             stage_dec(model, a.work)
             print("decoder exported", flush=True)

@@ -1466,17 +1466,40 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         txt.line("on-demand download to Whisperstream's model directory; the model")
         txt.line("is not bundled in the installer. Modification notice: ONNX")
         txt.line("conversion (opset 17), the mel preprocessor as an ONNX graph,")
-        txt.line("cross-attention keys and values computed in the encoder, a stacked")
-        txt.line(f"self-attention cache, and dynamic INT8 quantization of MatMul weights")
-        txt.line(f"({scales} scales). The conversion method follows an Apache-2.0")
-        txt.line("exporter; no files from that repository are included. The download")
-        txt.line("carries the Apache License 2.0 text and a NOTICE listing these")
-        txt.line("changes.")
+        txt.line("cross-attention keys and values computed in the encoder, which also")
+        txt.line("returns the states of the two blocks the word timing heads read, a")
+        txt.line("stacked self-attention cache, the word timestamp and word boundary")
+        txt.line("heads as a separate FP32 graph with their log-softmax and log-sigmoid")
+        txt.line(f"folded in, and dynamic INT8 quantization of MatMul weights ({scales}")
+        txt.line("scales). The alignment tokenizer is copied unchanged. The conversion")
+        txt.line("method follows an Apache-2.0 exporter; no files from that repository")
+        txt.line("are included. The download carries the Apache License 2.0 text and a")
+        txt.line("NOTICE listing these changes.")
         txt.line("")
         rows.add(
             "Model", name, "INT8 ONNX (Lanreal export)", "Apache-2.0",
             f"https://huggingface.co/{repo}", "",
         )
+    # Word timing code adapted from transformers into cohere2_alignment.py.
+    txt.line(SUB_SEP)
+    txt.line("Component : Cohere Transcribe 2 word timing (code in Whisperstream)")
+    txt.line("Holder    : Cohere and the HuggingFace Inc. team")
+    txt.line("License   : Apache-2.0")
+    txt.line("Source    : https://github.com/huggingface/transformers")
+    txt.line("Revision  : 4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0")
+    txt.line(SUB_SEP)
+    txt.line("")
+    txt.line("Whisperstream's Windows word timing for Cohere Transcribe 2 adapts")
+    txt.line("CohereAsrV2Processor.align_word_timestamps (CTC labelling, forced")
+    txt.line("alignment and word boundary placement) to NumPy. Modification notice:")
+    txt.line("rewritten without PyTorch, torchaudio or tokenizers, and Chinese and")
+    txt.line("Japanese are not aligned. The Apache License 2.0 text appears in this")
+    txt.line("file.")
+    txt.line("")
+    rows.add(
+        "Code", "Cohere Transcribe 2 word timing (adapted from Transformers)", "4d3c8dcf",
+        "Apache-2.0", "https://github.com/huggingface/transformers", "",
+    )
     # Mac: Fluid Inference's Core ML conversions, pinned by revision and
     # per-file SHA-256 in macos_model_lifecycle.py.
     for name, repo, revision, folder, precision in (

@@ -2,11 +2,14 @@
 
 Inference runs in the supervised ``cohere2`` worker over the Lanreal ONNX
 export. The lifecycle and language-hint contract match Transcribe 1; the load
-body adds the exact artifact and the transcript mode.
+body adds the exact artifact and the transcript mode. Final decodes carry word
+timings when the export includes the alignment heads (``final_alignment``);
+results without them stay text-only and consumers space words evenly.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from .cohere_manager import CohereManager, validated_cohere_language
@@ -29,6 +32,9 @@ def validated_cohere2_language(language: str | None) -> str:
 class Cohere2Manager(CohereManager):
     _log_tag = "cohere2"
     engine_id = "cohere2"
+    capabilities = replace(CohereManager.capabilities, final_alignment=True)
+    # Text-only finals skip the worker's alignment head.
+    _text_final_operation = "transcribe"
     _validated_language = staticmethod(validated_cohere2_language)
 
     def __init__(self, *, model_name: str, transcript_mode: str = "clean", **kwargs: Any) -> None:

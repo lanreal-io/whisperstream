@@ -13,7 +13,7 @@ import pytest
 from tests._final_stt_support import _FakeSupervisor
 from whisperstream import language_routing as lr
 from whisperstream.cohere2_manager import Cohere2Manager
-from whisperstream.cohere2_onnx import Vocabulary, repetition_cut, token_budget
+from whisperstream.cohere2_onnx import Cohere2Recognizer, Vocabulary, collapse_loop, token_budget
 from whisperstream.config_manager import WhisperstreamConfig, _new_install_config
 from whisperstream.model_downloader import (
     COHERE_TRANSCRIBE_2_FILES,
@@ -281,24 +281,81 @@ def test_token_budget_scales_with_audio_and_caps():
     assert token_budget(16_000 * 600) == 448
 
 
-@pytest.mark.parametrize(
-    "tokens,cut",
-    [([1, 2, 3], None), ([5] * 4, 1), ([9, 1, 2, 1, 2, 1, 2, 1, 2], 3),
-     ([7, 7, 7], None), ([1, 2, 3, 1, 2, 3, 1, 2, 3], None)],
-)
-def test_repetition_cut_keeps_first_occurrence(tokens, cut):
-    assert repetition_cut(tokens) == cut
+FOUR_SECONDS = 16_000 * 4
+
+
+@pytest.mark.parametrize("tokens", [[5] * 19, [1, 2] * 19, [3] + [4] * 16 + [6, 7], [1, 2, 3]])
+def test_collapse_loop_ignores_short_runs(tokens):
+    assert collapse_loop(tokens) is None
+
+
+def test_collapse_loop_keeps_one_copy_of_the_tail_run():
+    assert collapse_loop([9, 1] + [4] * 20) == 3
+    assert collapse_loop([9, 1] + [4] * 300) == 3
+    assert collapse_loop([9] + [1, 2, 3] * 25) == 4
+
+
+def _scripted_recognizer(tmp_path, script):
+    """A recognizer whose decoder emits ``script`` (piece names), one per step."""
+    pieces = ["<unk>", "<|endoftext|>", "▁yes", ",", "▁no", "▁four", "▁done",
+              "▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>",
+              "<|clean|>", "<|verbatim|>", "<|en|>"]
+    path = tmp_path / "tokens.txt"
+    path.write_text("".join(f"{p} {i}\n" for i, p in enumerate(pieces)), encoding="utf-8")
+    recognizer = object.__new__(Cohere2Recognizer)
+    recognizer.vocab = Vocabulary(path)
+    recognizer._eot = recognizer.vocab.id("<|endoftext|>")
+    recognizer._empty_kv = np.zeros((1, 1, 1, 0, 1), dtype=np.float32)
+    ids = [pieces.index(piece) for piece in script]
+    calls = []
+
+    class _Decoder:
+        def run(self, _outputs, feeds):
+            step = len(calls)
+            calls.append(step)
+            logits = np.zeros((1, len(pieces)), dtype=np.float32)
+            logits[0, ids[min(step, len(ids) - 1)]] = 1.0
+            return logits, feeds["past_k"], feeds["past_v"]
+
+    recognizer._dec = _Decoder()
+    return recognizer, ids, calls
+
+
+def _decode(recognizer, samples):
+    encoded = {"cross_k": None, "cross_v": None, "cross_bias": None}
+    return recognizer._decode_tokens(encoded, recognizer.vocab.prompt("clean", "en"), samples)
+
+
+def test_decode_never_changes_a_finished_transcript(tmp_path):
+    # 30 repeats is more than the loop threshold, but the model ended the
+    # transcript itself, so every token stays.
+    script = ["▁yes"] + ["▁four"] * 30 + ["▁no", ","] * 6 + ["▁done", "<|endoftext|>"]
+    recognizer, ids, _ = _scripted_recognizer(tmp_path, script)
+    assert _decode(recognizer, FOUR_SECONDS) == ids[:-1]
+
+
+def test_decode_collapses_a_loop_that_exhausts_the_budget(tmp_path):
+    recognizer, ids, calls = _scripted_recognizer(tmp_path, ["▁yes", "▁four"])  # "four" forever
+    assert _decode(recognizer, 16_000 * 2) == ids  # the prefix plus one occurrence
+    assert len(calls) == token_budget(16_000 * 2)
+
+
+def test_too_short_audio_returns_empty_without_running_the_model(tmp_path):
+    recognizer, _, _ = _scripted_recognizer(tmp_path, ["▁yes"])
+    recognizer._pre = None  # any call would fail
+    assert recognizer.transcribe(np.zeros(319, dtype=np.float32), language="en", mode="clean") == ""
 
 
 def test_vocabulary_decodes_byte_fallback_and_drops_specials(tmp_path):
     path = tmp_path / "tokens.txt"
     pieces = ["<unk>", "<|endoftext|>", "▁caf", "<0xC3>", "<0xA9>", "▁ok",
               "▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>",
-              "<|clean|>", "<|verbatim|>", "<|en|>"]
+              "<|clean|>", "<|verbatim|>", "<|en|>", "<|unklang|>"]
     path.write_text("".join(f"{p} {i}\n" for i, p in enumerate(pieces)), encoding="utf-8")
     vocab = Vocabulary(path)
     assert vocab.decode([2, 3, 4, 5, 1]) == "café ok"
     assert vocab.prompt("clean", "en") == [6, 7, 8, 9, 10, 12]
+    assert vocab.prompt("verbatim", None) == [6, 7, 8, 9, 11, 13]
     with pytest.raises(ValueError):
         vocab.prompt("loud", "en")
 
@@ -400,6 +457,7 @@ def test_new_installs_follow_the_detection_default():
 
 def test_detection_loads_off_unless_saved_true():
     assert _upgrade(language="fr").cohere_detect_language is False
+    assert _upgrade(language="fr", cohere_detect_language=False).cohere_detect_language is False
     assert _upgrade(language="fr", cohere_detect_language="yes").cohere_detect_language is False
     assert _upgrade(language="fr", cohere_detect_language=True).cohere_detect_language is True
 
@@ -453,6 +511,48 @@ def test_transcribe_2_accepts_detection_and_transcribe_1_does_not():
         validated_cohere2_language("xx")
     with pytest.raises(ValueError):
         validated_cohere_language("auto")
+
+
+def test_windows_is_a_detection_platform():
+    assert "win32" in lr.DETECT_LANGUAGE_PLATFORMS
+
+
+@pytest.mark.parametrize("language,expected", [("auto", None), ("de", "de")])
+def test_worker_decodes_detection_with_unklang(language, expected):
+    from whisperstream.stt_worker_cohere2 import Cohere2WorkerRuntime
+
+    runtime = Cohere2WorkerRuntime()
+    runtime._recognizer = MagicMock()
+    runtime._recognizer.transcribe_timed.return_value = ("", None)
+    runtime._decode(np.zeros(160, dtype=np.float32), sample_rate=16_000, language=language, align=True)
+    assert runtime._recognizer.transcribe_timed.call_args.kwargs["language"] == expected
+
+
+def test_worker_accepts_detection_as_its_load_language(tmp_path):
+    from whisperstream.stt_worker_cohere2 import Cohere2WorkerRuntime
+
+    runtime = Cohere2WorkerRuntime()
+    runtime._apply_load_body({"model_name": NANO, "model_dir": str(tmp_path), "threads": None,
+                              "transcript_mode": "clean", "forced_language": "auto"})
+    assert runtime._language == "auto"
+
+
+def test_detection_starts_on_for_new_installs_and_for_no_chosen_language():
+    assert lr.NEW_INSTALLS_DETECT_LANGUAGE is True
+    assert _new_install_config().cohere_detect_language is True
+    assert _upgrade().cohere_detect_language is True
+    assert _upgrade(cohere_detect_language=False).cohere_detect_language is False
+
+
+def test_loaded_transcribe_1_never_receives_detection(monkeypatch):
+    # During a swap to Transcribe 2 with detection on, Transcribe 1 may still
+    # be loaded: callers pass the loaded artifact and get the set language.
+    from whisperstream import stt_factory
+
+    monkeypatch.setattr(lr, "DETECT_LANGUAGE_PLATFORMS", frozenset({sys.platform}))
+    config = _detect_config()
+    assert stt_factory.stt_decode_language(config) == "auto"
+    assert stt_factory.stt_decode_language(config, stt_factory.COHERE_MODEL_NAME) == "fr"
 
 
 # ------------------------------------------- Mac language detection (FluidAudio)

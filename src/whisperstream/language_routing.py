@@ -103,12 +103,14 @@ LATEST_LINEUP = LINEUP_COHERE2
 # takes <|unklang|> in place of the language token (the model's chat template).
 # DETECT_LANGUAGE is that choice as a per-decode language value; no other model
 # accepts it. New installs start with detection on only when this is True;
-# existing installs keep the language they set.
+# existing installs keep the language they set; a saved config without the
+# setting that never chose a language starts with it too.
 DETECT_LANGUAGE = "auto"
-NEW_INSTALLS_DETECT_LANGUAGE = False
+NEW_INSTALLS_DETECT_LANGUAGE = True
 # Platforms (sys.platform values) whose Transcribe 2 runtime can decode with
 # detection. Elsewhere the setting is kept but decodes use the set language.
 DETECT_LANGUAGE_PLATFORMS: frozenset[str] = frozenset({
+    "win32",  # Windows ONNX worker prompts with <|unklang|>
     "darwin",  # FluidAudio: macos_stt_manager sends no language (<|unklang|>)
 })
 

@@ -350,6 +350,11 @@ class SupervisedSttManager:
             finally:
                 self._speech_gate.close()
 
+    # The worker operation for a text-only final decode. A worker that aligns
+    # every "transcribe_chunk" can name "transcribe" here to skip alignment
+    # when no caller needs word times.
+    _text_final_operation = "transcribe_chunk"
+
     def _decode_locked(
         self,
         waveform: np.ndarray,
@@ -372,10 +377,16 @@ class SupervisedSttManager:
         if not self._loaded:
             self._load_model_unlocked(reason="lazy_access")
         started = time.monotonic()
+        if include_metadata and not final_decode:
+            operation = "preview"
+        elif include_metadata:
+            operation = "transcribe_chunk"
+        else:
+            operation = self._text_final_operation
         try:
             request_body = self._language_body(language)
             body = self._supervisor.request_audio(
-                "preview" if include_metadata and not final_decode else "transcribe_chunk",
+                operation,
                 waveform,
                 sample_rate=sample_rate,
                 **({"body": request_body} if request_body else {}),
@@ -413,7 +424,7 @@ class SupervisedSttManager:
             raise SttWorkerProtocolFailure(
                 backend=self.engine_id,
                 model_identifier=self._supervisor_model_identifier(),
-                operation="preview" if include_metadata and not final_decode else "transcribe_chunk",
+                operation=operation,
                 report=None,
                 recovery_attempted=False,
                 suppressed=False,

@@ -489,7 +489,8 @@ def transcribe_waveform(
     if audio.ndim > 1:
         audio = audio.reshape(-1)
     bounds = plan_chunks(audio.size, sample_rate, chunk_duration, chunk_overlap)
-    if supports_timed_chunks(manager):
+    # One window has no seam to stitch, so its word times would go unused.
+    if len(bounds) > 1 and supports_timed_chunks(manager):
         timed = [
             TimedChunkTranscript(
                 start,

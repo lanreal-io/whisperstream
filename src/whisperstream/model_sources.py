@@ -210,17 +210,23 @@ MODEL_SOURCES["nemotron-3-diarization-coreml-offline"] = {
 COHERE_TRANSCRIBE_2_SOURCES = {
     "cohere-transcribe-2-nano-int8": {
         "repo": "whisperstream/cohere-transcribe-2-nano-int8",
-        "revision": "744d0bb6d012f17a6c498cccbce5eaf53a567680",
+        "revision": "80666d48ba9bcc6820656e0c54502b41625a97d1",
         "files": {
-            "preprocessor.onnx": {
-                "size": 1192392,
-                "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
-            "encoder.int8.onnx": {
-                "size": 498042132,
-                "sha256": "4eb3f8f659b2fe993bee209a9a66554cefe011cb34ffc47a3b8e9f41e461f1cc"},
+            "alignment_head.onnx": {
+                "size": 53811311,
+                "sha256": "7fa78acacceb734596b73bc552d3a251e81235e5eea2005caebb29fc14a7fe22"},
+            "alignment_tokenizer.json": {
+                "size": 1639617,
+                "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"},
             "decoder.int8.onnx": {
                 "size": 142881678,
                 "sha256": "cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181"},
+            "encoder.int8.onnx": {
+                "size": 498042376,
+                "sha256": "ba5cc589edaa651884a5ebfd20434bfbea590d6bfb690717fb9e132b9cffefec"},
+            "preprocessor.onnx": {
+                "size": 1192392,
+                "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
             "tokens.txt": {
                 "size": 223816,
                 "sha256": "bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b"},
@@ -228,14 +234,20 @@ COHERE_TRANSCRIBE_2_SOURCES = {
     },
     "cohere-transcribe-2-int8": {
         "repo": "whisperstream/cohere-transcribe-2-int8",
-        "revision": "e48e1ab169797e62d37dec585f9950f10da6d965",
+        "revision": "aa113664fbaacb8cd1f6e8441e1de5886d9882f2",
         "files": {
+            "alignment_head.onnx": {
+                "size": 84983919,
+                "sha256": "f03aa68205981629e865ee80a17d09b956e3646ba117bea25721906e1c9715a1"},
+            "alignment_tokenizer.json": {
+                "size": 1639617,
+                "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"},
             "decoder.int8.onnx": {
                 "size": 202440629,
                 "sha256": "30560c89fa6b082ec13d0766f338673f2e98d9cc6cbfccd565f4e7ff6f619812"},
             "encoder.int8.onnx": {
-                "size": 8856343,
-                "sha256": "d0c949c9154f5e70e1b800ecc17dd7b2fef2199f69c8f3da8833a39e5fc56c4a"},
+                "size": 8856587,
+                "sha256": "a697be530dc5ecf6d08863788169f2385aaa723ced6c6126571e3dcb99371888"},
             "encoder.int8.onnx.data": {
                 "size": 2705631232,
                 "sha256": "3b26529bb15f0bb94c6e039bdaf8238c0e93b8d736ba2c200888292397e5bcc0"},

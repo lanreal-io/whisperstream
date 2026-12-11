@@ -566,12 +566,16 @@ COHERE_TRANSCRIBE_FILES = (
 )
 
 
-# Must match cohere2_onnx.REQUIRED_FILES (the worker's load-time check).
+# The first four are cohere2_onnx.REQUIRED_FILES (the worker's load-time
+# check). The alignment head and its vocabulary are optional for loading but
+# needed for word times, so a download includes them.
 COHERE_TRANSCRIBE_2_FILES = (
     "preprocessor.onnx",
     "encoder.int8.onnx",
     "decoder.int8.onnx",
     "tokens.txt",
+    "alignment_head.onnx",
+    "alignment_tokenizer.json",
 )
 # The 2B encoder exceeds protobuf's 2 GB limit and keeps external weights.
 COHERE_TRANSCRIBE_2_LARGE_FILES = (
@@ -580,6 +584,8 @@ COHERE_TRANSCRIBE_2_LARGE_FILES = (
     "encoder.int8.onnx.data",
     "decoder.int8.onnx",
     "tokens.txt",
+    "alignment_head.onnx",
+    "alignment_tokenizer.json",
 )
 
 

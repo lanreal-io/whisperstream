@@ -293,7 +293,11 @@ class ImportOperation:
                     raise RuntimeError("Model not loaded")
                 from ..stt_factory import stt_decode_language
 
-                language = stt_decode_language(self._current_config())
+                # The loaded engine's artifact, not the configured one: a
+                # swap may be pending.
+                language = stt_decode_language(
+                    self._current_config(), getattr(engine, "_model_name", None)
+                )
                 recognizer = (
                     engine.for_language(language)
                     if language is not None and callable(getattr(engine, "for_language", None))
