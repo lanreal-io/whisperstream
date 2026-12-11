@@ -33,6 +33,20 @@ describe("liveSpeakerTurns", () => {
     ]);
   });
 
+  it("groups each channel's words on their own when the channels interleave", () => {
+    // Computer audio on loudspeakers: the microphone hears some words a moment later.
+    const turns = [
+      channelTurn([w("welcome", 0, 0.4, "computer"), w("back", 0.5, 0.9, "computer"), w("today", 1, 1.4, "computer"), w("we", 1.5, 1.9, "computer")]),
+      channelTurn([w("welcome", 0.16, 0.56), w("today", 1.16, 1.56), w("we", 1.66, 2.06)]),
+    ];
+    const spans = [span("s1", 0, 2, "computer"), span("s2", 0, 1.2)];
+    expect(view(liveSpeakerTurns(turns, spans))).toEqual([
+      ["s1", ["welcome", "back", "today", "we"]],
+      ["s2", ["welcome"]],
+      ["mic", ["today", "we"]],
+    ]);
+  });
+
   it("leaves the turns alone without spans", () => {
     const turns = [channelTurn([w("a", 0, 0.5)])];
     expect(liveSpeakerTurns(turns, [])).toBe(turns);

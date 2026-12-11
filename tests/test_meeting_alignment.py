@@ -13,6 +13,7 @@ from whisperstream.meetings.alignment import (
     provisional_turns_by_channel,
     timed_words_from_result,
 )
+from whisperstream.meetings.controller import aligned_turns
 from whisperstream.meetings.model import SpeakerSpan, TimedWord
 from whisperstream.stt_contracts import DetailedTranscriptionResult
 
@@ -328,3 +329,26 @@ def test_live_view_matches_the_final_alignment_where_turns_reached():
     words = [w("a", 0.0, 0.5), w("b", 0.9, 1.2), w("c", 1.9, 2.2), w("d", 2.6, 2.9)]
     spans = [SpeakerSpan("s1", 0.0, 1.0), SpeakerSpan("s2", 1.0, 3.0)]
     assert live_view_turns(words, {"mic": spans}) == align_words_to_speakers(words, spans)
+
+
+def test_live_view_groups_each_channel_on_its_own_when_the_channels_interleave():
+    # Computer audio on loudspeakers: the microphone hears some words a moment later.
+    words = [
+        w("welcome", 0.0, 0.4, "computer"), w("back", 0.5, 0.9, "computer"),
+        w("today", 1.0, 1.4, "computer"), w("we", 1.5, 1.9, "computer"),
+        w("welcome", 0.16, 0.56), w("today", 1.16, 1.56), w("we", 1.66, 2.06),
+    ]
+    spans = {"computer": [SpeakerSpan("s1", 0.0, 2.0)], "mic": [SpeakerSpan("s2", 0.0, 1.2)]}
+    turns = live_view_turns(words, spans)
+    assert [(t.speaker_id, texts(t.words)) for t in turns] == [
+        ("s1", ["welcome", "back", "today", "we"]), ("s2", ["welcome"]), ("mic", ["today", "we"]),
+    ]
+
+
+def test_live_view_matches_the_final_two_channel_alignment_where_turns_reached():
+    words = [
+        w("a", 0.0, 0.4, "computer"), w("b", 0.5, 0.9, "computer"), w("c", 1.0, 1.4, "computer"),
+        w("x", 0.2, 0.6), w("y", 0.7, 1.1), w("z", 1.2, 1.5),
+    ]
+    spans = {"computer": [SpeakerSpan("s1", 0.0, 0.95), SpeakerSpan("s2", 0.95, 2.0)], "mic": [SpeakerSpan("s3", 0.0, 2.0)]}
+    assert live_view_turns(words, spans) == aligned_turns(words, spans)

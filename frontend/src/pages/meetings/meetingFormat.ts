@@ -216,25 +216,31 @@ function speakerForWord(w: MeetingWord, c: ChannelSpans): string {
 /** The live view's turns while speakers stream in during recording (backend
  *  `alignment.live_view_turns`). A word its channel's streamed turns have
  *  reached takes the speaker it overlaps most; newer words keep the channel
- *  ("not identified yet"). Consecutive words of one speaker form a turn.
- *  Without spans the turns are returned as they are. */
+ *  ("not identified yet"). Like the final transcript, turns are grouped
+ *  within each channel (consecutive words of one speaker), then ordered by
+ *  time: microphone and computer words interleave (crosstalk, loudspeaker
+ *  bleed), so grouping across channels would split every word into its own
+ *  turn. Without spans the turns are returned as they are. */
 export function liveSpeakerTurns(turns: MeetingTurn[], spans: LiveSpeakerSpan[]): MeetingTurn[] {
   if (!spans.length) return turns;
   const channels = channelSpans(spans);
   const words = turns.flatMap((t) => t.words).sort((a, b) => a.start - b.start || a.end - b.end);
   const out: MeetingTurn[] = [];
+  const open = new Map<string, MeetingTurn>();
   for (const w of words) {
     const c = channels.get(w.channel);
     const id = c && (w.start + w.end) / 2 <= c.until ? speakerForWord(w, c) : w.channel;
-    const last = out[out.length - 1];
+    const last = open.get(w.channel);
     if (last && last.speaker_id === id) {
       last.words.push(w);
       last.end = Math.max(last.end, w.end);
     } else {
-      out.push({ speaker_id: id, start: w.start, end: w.end, words: [w] });
+      const turn = { speaker_id: id, start: w.start, end: w.end, words: [w] };
+      open.set(w.channel, turn);
+      out.push(turn);
     }
   }
-  return out;
+  return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
 // Drafted note text refers to people only through placeholders: the speaker

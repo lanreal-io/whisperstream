@@ -252,8 +252,12 @@ def live_view_turns(
     A word the channel's streamed turns have reached (midpoint at or before
     the end of its latest turn) takes the speaker it overlaps most, as in the
     final alignment; newer words keep the channel as a provisional speaker
-    ("not identified yet"). Without spans this is ``provisional_turns_by_channel``.
-    The frontend applies the same rule (``liveSpeakerTurns``).
+    ("not identified yet"). As in the final transcript, turns are grouped
+    within each channel and then ordered by time: grouping across channels
+    would split interleaved microphone and computer words (crosstalk,
+    loudspeaker bleed) into one-word turns. Without spans this is
+    ``provisional_turns_by_channel``. The frontend applies the same rule
+    (``liveSpeakerTurns``).
     """
     # ============================================================================
     # TRANSCRIPT DATA - DO NOT LOG
@@ -264,6 +268,8 @@ def live_view_turns(
         channel: sorted(items, key=lambda span: (span.start, span.end))
         for channel, items in spans.items() if items
     }
+    if not by_channel:
+        return provisional_turns_by_channel(words)
     until = {channel: max(span.end for span in items) for channel, items in by_channel.items()}
 
     def speaker(word: TimedWord) -> str:
@@ -271,7 +277,11 @@ def live_view_turns(
             return _speaker_for_word(word, by_channel[word.channel])
         return word.channel
 
-    return _group_by(words, speaker)
+    by_word_channel: dict[str, list[TimedWord]] = {}
+    for word in words:
+        by_word_channel.setdefault(word.channel, []).append(word)
+    turns = [turn for items in by_word_channel.values() for turn in _group_by(items, speaker)]
+    return tuple(sorted(turns, key=lambda turn: (turn.start, turn.end)))
 
 
 def align_words_to_speakers(
