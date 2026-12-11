@@ -3,7 +3,7 @@ import type { MeetingDetectionState, MeetingStateSnapshot } from "../../lib/api/
 /** What the meeting indicator shows. */
 export type IndicatorView =
   | { kind: "hidden" }
-  | { kind: "detected"; app: string; icon: string | null }
+  | { kind: "detected"; app: string }
   | { kind: "autostart"; app: string }
   | { kind: "recording" }
   | { kind: "ended" }
@@ -61,7 +61,7 @@ export function indicatorView(
     return memory.trackedId ? { kind: "saving" } : { kind: "hidden" };
   }
   if (detection.state === "detected" && detection.app && meeting?.available !== false) {
-    return { kind: "detected", app: detection.app, icon: detection.icon };
+    return { kind: "detected", app: detection.app };
   }
   if (memory.saved && now - memory.saved.at < SAVED_VISIBLE_MS) {
     return { kind: "saved", meetingId: memory.saved.meetingId };
@@ -99,9 +99,14 @@ export interface DisplayRect {
   y: number;
   width: number;
   height: number;
+  /** Absolute logical work area: the display without the menu bar (and the
+   *  camera notch inside it) and the Dock or taskbar. The window stays inside
+   *  it. The overlay's raised level means macOS no longer pushes it below the
+   *  menu bar itself. Omitted, the whole display is usable. */
+  work?: { x: number; y: number; width: number; height: number };
 }
 
-export const DEFAULT_TOP_GAP = 12;
+export const DEFAULT_TOP_GAP = 32;
 const STORAGE_KEY = "meeting-indicator-anchors";
 
 export function defaultAnchor(display: DisplayRect): IndicatorAnchor {
@@ -132,17 +137,20 @@ export function saveAnchor(display: DisplayRect, anchor: IndicatorAnchor): void 
 }
 
 /** Absolute logical bounds for a window of `width` x `height` at `anchor`,
- *  kept fully on the display. */
+ *  kept fully inside the display's work area. */
 export function boundsFor(
   display: DisplayRect,
   anchor: IndicatorAnchor,
   width: number,
   height: number,
 ): { x: number; y: number; width: number; height: number } {
-  const maxX = Math.max(0, display.width - width);
-  const maxY = Math.max(0, display.height - height);
-  const x = Math.min(maxX, Math.max(0, anchor.centerX - width / 2));
-  const y = Math.min(maxY, Math.max(0, anchor.top));
+  const area = display.work ?? display;
+  const minX = area.x - display.x;
+  const minY = area.y - display.y;
+  const maxX = Math.max(minX, minX + area.width - width);
+  const maxY = Math.max(minY, minY + area.height - height);
+  const x = Math.min(maxX, Math.max(minX, anchor.centerX - width / 2));
+  const y = Math.min(maxY, Math.max(minY, anchor.top));
   return { x: display.x + x, y: display.y + y, width, height };
 }
 

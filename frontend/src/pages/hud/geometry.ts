@@ -19,6 +19,13 @@ export const PILL_PROFILE_GAP = 8;
 export const PILL_HEIGHT = 36;
 const PAD_X = (WINDOW_WIDTH - PILL_WIDTH) / 2;
 const PAD_Y = (WINDOW_HEIGHT - PILL_HEIGHT) / 2;
+// The live meeting's window: the dictation pill's height and vertical place,
+// wide enough for its widest state ("Looks like the call ended" with two
+// buttons). It stays this size for the whole meeting, so the meeting pill and
+// a dictation pill change into each other in CSS with no native resize.
+// The empty area beside the pill is click-through.
+export const MEETING_CARD_MAX_W = 520;
+const MEETING_WINDOW_W = MEETING_CARD_MAX_W + 40;
 export const RECORDING_CONTROL_SEED_W = 36;
 export const RECORDING_CONTROL_SEED_H = 10;
 export const RECORDING_CONTROL_LAUNCHER_W = 80;
@@ -273,7 +280,8 @@ export type HudGeometryMode =
   | "summary"
   | "response"
   | "panel"
-  | "permission";
+  | "permission"
+  | "meeting";
 
 /**
  * The expanded control geometries share one `132x52` backing window.
@@ -364,6 +372,14 @@ export const MODE_GEOMETRY: Record<
     cardW: PILL_WIDTH,
     cardH: PILL_HEIGHT,
     padX: PAD_X,
+    padY: PAD_Y,
+  },
+  meeting: {
+    windowW: MEETING_WINDOW_W,
+    windowH: WINDOW_HEIGHT,
+    cardW: MEETING_CARD_MAX_W,
+    cardH: PILL_HEIGHT,
+    padX: (MEETING_WINDOW_W - MEETING_CARD_MAX_W) / 2,
     padY: PAD_Y,
   },
   preview: {

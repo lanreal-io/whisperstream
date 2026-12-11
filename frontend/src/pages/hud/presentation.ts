@@ -99,7 +99,8 @@ type HudPresentation =
   | { mode: "preview"; phase: "recording" | "processing" }
   | { mode: "question_pill" }
   | { mode: "question" }
-  | { mode: "panel" };
+  | { mode: "panel" }
+  | { mode: "meeting" };
 
 export function ambientReplyWindow(
   active: AgentActiveResponse | null,
@@ -198,6 +199,9 @@ export interface PresentationInputs {
   finishVisualHold: boolean;
   dedicatedStartPendingEligible?: boolean;
   startupArmingVisible?: boolean;
+  /** A meeting is recording, ending or saving: its live pill owns the
+   *  dictation spot whenever nothing more urgent does. */
+  meetingLive?: boolean;
 }
 
 export function derivePresentation({
@@ -214,6 +218,7 @@ export function derivePresentation({
   finishVisualHold,
   dedicatedStartPendingEligible = false,
   startupArmingVisible = false,
+  meetingLive = false,
 }: PresentationInputs): HudPresentation {
   // A reply capture is a reply for its whole recording, never ordinary
   // dictation. This reads only the recording's own record: deriving it from
@@ -292,6 +297,11 @@ export function derivePresentation({
     return { mode: "pill", state: claudeAttention.state };
   }
   if (hasCompletion) return { mode: "panel" };
+  // The live meeting sits where the dictation pill appears (owner decision,
+  // 2026-12-10). Dictation, notices and agent surfaces take the spot while
+  // they need it and hand it back; the idle recording control waits until
+  // the meeting is over.
+  if (meetingLive) return { mode: "meeting" };
   if (persistentControlVisible && !idleScreenReaderDetected) {
     return {
       mode: "control",

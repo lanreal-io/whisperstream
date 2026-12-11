@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -17,8 +17,19 @@ export const HUD_CLICK_THROUGH_SLOP = 4;
  * card (`[data-claude-card-measure]`), and takes them again as soon as it is
  * over the card. Disabling it, or leaving the surface, restores ordinary hit
  * testing.
+ *
+ * Other fixed overlay windows reuse it with their own `selector` (the meeting
+ * indicator passes its pill). `onOver` reports whether the cursor is over the
+ * target on every poll, so a window whose platform delivers no DOM hover can
+ * still tell the target apart from its empty area.
  */
-export function useHudClickThrough(enabled: boolean): void {
+export function useHudClickThrough(
+  enabled: boolean,
+  selector = "[data-claude-card-measure]",
+  onOver?: (over: boolean) => void,
+): void {
+  const onOverRef = useRef(onOver);
+  onOverRef.current = onOver;
   useEffect(() => {
     if (!enabled || !isTauri()) return;
     const hudWindow = getCurrentWindow();
@@ -40,8 +51,9 @@ export function useHudClickThrough(enabled: boolean): void {
       if (busy || stopped) return;
       busy = true;
       try {
-        const card = document.querySelector<HTMLElement>("[data-claude-card-measure]");
+        const card = document.querySelector<HTMLElement>(selector);
         if (card === null) {
+          onOverRef.current?.(false);
           await apply(false);
           return;
         }
@@ -59,9 +71,11 @@ export function useHudClickThrough(enabled: boolean): void {
           x <= rect.right + HUD_CLICK_THROUGH_SLOP &&
           y >= rect.top - HUD_CLICK_THROUGH_SLOP &&
           y <= rect.bottom + HUD_CLICK_THROUGH_SLOP;
+        onOverRef.current?.(over);
         await apply(!over);
       } catch {
         // Unknown cursor: keep the card clickable rather than unreachable.
+        onOverRef.current?.(true);
         await apply(false);
       } finally {
         busy = false;
@@ -75,5 +89,5 @@ export function useHudClickThrough(enabled: boolean): void {
       window.clearInterval(interval);
       if (ignoring) void hudWindow.setIgnoreCursorEvents(false).catch(() => undefined);
     };
-  }, [enabled]);
+  }, [enabled, selector]);
 }

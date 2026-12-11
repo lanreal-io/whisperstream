@@ -38,23 +38,23 @@ function snapshot(phase: MeetingStateSnapshot["phase"], extra: Partial<MeetingSt
   };
 }
 
-const IDLE: MeetingDetectionState = { state: "idle", app: null, icon: null };
-const DETECTED: MeetingDetectionState = { state: "detected", app: "Zoom", icon: null };
+const IDLE: MeetingDetectionState = { state: "idle", app: null };
+const DETECTED: MeetingDetectionState = { state: "detected", app: "Zoom" };
 
 describe("indicatorView", () => {
   it("offers to record a detected call only while no meeting records", () => {
-    expect(indicatorView(snapshot("idle"), DETECTED, EMPTY_MEMORY, 0)).toEqual({ kind: "detected", app: "Zoom", icon: null });
+    expect(indicatorView(snapshot("idle"), DETECTED, EMPTY_MEMORY, 0)).toEqual({ kind: "detected", app: "Zoom" });
     expect(indicatorView(snapshot("recording"), DETECTED, EMPTY_MEMORY, 0)).toEqual({ kind: "recording" });
     expect(indicatorView(snapshot("idle", { available: false }), DETECTED, EMPTY_MEMORY, 0)).toEqual({ kind: "hidden" });
   });
 
   it("shows recording, auto start and the call-ended suggestion", () => {
     expect(indicatorView(snapshot("recording"), IDLE, EMPTY_MEMORY, 0).kind).toBe("recording");
-    expect(indicatorView(snapshot("recording"), { state: "auto_started", app: "Teams", icon: null }, EMPTY_MEMORY, 0)).toEqual({
+    expect(indicatorView(snapshot("recording"), { state: "auto_started", app: "Teams" }, EMPTY_MEMORY, 0)).toEqual({
       kind: "autostart",
       app: "Teams",
     });
-    expect(indicatorView(snapshot("recording"), { state: "ended", app: "Zoom", icon: null }, EMPTY_MEMORY, 0).kind).toBe("ended");
+    expect(indicatorView(snapshot("recording"), { state: "ended", app: "Zoom" }, EMPTY_MEMORY, 0).kind).toBe("ended");
   });
 
   it("follows the watched meeting through saving to saved, then hides", () => {
@@ -88,8 +88,19 @@ describe("placement", () => {
   beforeEach(() => localStorage.clear());
 
   it("defaults to top center and keeps the window on the display", () => {
-    expect(boundsFor(display, readAnchor(display), 200, 52)).toEqual({ x: 1920 + 860, y: 12, width: 200, height: 52 });
+    expect(boundsFor(display, readAnchor(display), 200, 52)).toEqual({ x: 1920 + 860, y: 32, width: 200, height: 52 });
     expect(boundsFor(display, { centerX: -50, top: 5000 }, 200, 52)).toEqual({ x: 1920, y: 1028, width: 200, height: 52 });
+  });
+
+  it("stays below the menu bar and above the Dock", () => {
+    // A 33px menu bar (with the camera notch) and a 70px Dock.
+    const notched: DisplayRect = {
+      key: "N|1470x956", x: 0, y: 0, width: 1470, height: 956,
+      work: { x: 0, y: 33, width: 1470, height: 853 },
+    };
+    expect(boundsFor(notched, { centerX: 735, top: 10 }, 375, 66)).toEqual({ x: 547.5, y: 33, width: 375, height: 66 });
+    expect(boundsFor(notched, { centerX: 735, top: 5000 }, 375, 66)).toEqual({ x: 547.5, y: 820, width: 375, height: 66 });
+    expect(boundsFor(notched, readAnchor(notched), 375, 66).y).toBe(33);
   });
 
   it("remembers a dragged spot per display", () => {
@@ -98,7 +109,7 @@ describe("placement", () => {
     saveAnchor(display, anchor);
     expect(readAnchor(display)).toEqual(anchor);
     const other: DisplayRect = { key: "B|2560x1440", x: 0, y: 0, width: 2560, height: 1440 };
-    expect(readAnchor(other)).toEqual({ centerX: 1280, top: 12 });
+    expect(readAnchor(other)).toEqual({ centerX: 1280, top: 32 });
   });
 });
 
@@ -106,8 +117,12 @@ describe("MeetingIndicatorPill", () => {
   it("detected: Record and Not now", () => {
     const onRecord = vi.fn();
     const onNotNow = vi.fn();
-    render(<MeetingIndicatorPill view={{ kind: "detected", app: "Google Meet", icon: null }} elapsedS={0} revealed={false} onRecord={onRecord} onNotNow={onNotNow} />);
-    expect(screen.getByText("Google Meet meeting detected")).toBeInTheDocument();
+    render(<MeetingIndicatorPill view={{ kind: "detected", app: "Google Meet" }} elapsedS={0} revealed={false} onRecord={onRecord} onNotNow={onNotNow} />);
+    // Two lines: what is happening, then which call app.
+    expect(screen.getByText("Meeting detected")).toBeInTheDocument();
+    expect(screen.getByText("Google Meet")).toBeInTheDocument();
+    // The prompt names its sender, not the call app's icon.
+    expect(screen.getByRole("img", { name: "Whisperstream" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Record this Google Meet meeting" }));
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(onRecord).toHaveBeenCalledOnce();
@@ -141,7 +156,8 @@ describe("MeetingIndicatorPill", () => {
   it("auto start, saving and saved", () => {
     const onOpen = vi.fn();
     const { rerender } = render(<MeetingIndicatorPill view={{ kind: "autostart", app: "Zoom" }} elapsedS={0} revealed={false} />);
-    expect(screen.getByText("Recording Zoom meeting")).toBeInTheDocument();
+    expect(screen.getByText("Recording meeting")).toBeInTheDocument();
+    expect(screen.getByText("Zoom")).toBeInTheDocument();
     rerender(<MeetingIndicatorPill view={{ kind: "saving" }} elapsedS={0} revealed={false} />);
     expect(screen.getByText("Saving meeting…")).toBeInTheDocument();
     rerender(<MeetingIndicatorPill view={{ kind: "saved", meetingId: ID }} elapsedS={0} revealed={false} onOpen={onOpen} />);
@@ -156,14 +172,12 @@ describe("MeetingIndicatorPill", () => {
 });
 
 describe("events", () => {
-  it("parses detection events and drops non-image icons", () => {
-    expect(parseAppSocketEvent({ type: "meeting.detection", state: "detected", app: "Zoom", icon: "data:image/png;base64,AA" })).toEqual({
+  it("parses detection events", () => {
+    expect(parseAppSocketEvent({ type: "meeting.detection", state: "detected", app: "Zoom" })).toEqual({
       type: "meeting.detection",
       state: "detected",
       app: "Zoom",
-      icon: "data:image/png;base64,AA",
     });
-    expect(parseAppSocketEvent({ type: "meeting.detection", state: "detected", app: "Zoom", icon: "javascript:x" })).toMatchObject({ icon: null });
     expect(parseAppSocketEvent({ type: "meeting.detection", state: "bogus" })).toBeNull();
   });
 
