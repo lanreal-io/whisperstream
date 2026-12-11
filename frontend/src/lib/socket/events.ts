@@ -40,6 +40,14 @@ export type AppEvent =
       attention: "claude" | "codex" | null;
       settled: boolean;
     }
+  // A language shortcut press. `switched` saved the new language; the others
+  // changed nothing. `model` names the family that detects the language itself.
+  | {
+      type: "language.switched";
+      language: string;
+      outcome: "switched" | "unchanged" | "detects" | "unsupported";
+      model?: "parakeet" | "qwen" | "cohere";
+    }
   | { type: "agent.hud.activity"; version: 1; active: boolean }
   | { type: "state.transcribing"; active: boolean }
   // Backend-owned screen-reader detection, pushed on change. Windows fetch

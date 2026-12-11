@@ -6959,6 +6959,35 @@ describe("HUD multisession presentation", () => {
     expect(screen.queryByText("Code")).toBeNull();
     expect(screen.queryByTestId("hud-profile-mark")).toBeNull();
   });
+  // --- Language shortcut confirmation --------------------------------------
+
+  it("names the new language, then says when a model can't switch", async () => {
+    await mountHud();
+
+    emit({ type: "language.switched", language: "fr", outcome: "switched" });
+    await flushPromises();
+    const switched = screen.getByRole("status", { name: "Dictation language is French." });
+    expect(switched).toHaveTextContent("French");
+    expect(switched.parentElement).toHaveAttribute("data-motion-width", "120");
+
+    emit({ type: "language.switched", language: "de", outcome: "detects", model: "parakeet" });
+    await flushPromises();
+    expect(screen.queryByRole("status", { name: "Dictation language is French." })).toBeNull();
+    expect(
+      screen.getByRole("status", {
+        name: "Can't switch to German. NVIDIA Parakeet detects the language on its own.",
+      }),
+    ).toHaveTextContent("Can't switch");
+
+    emit({ type: "language.switched", language: "ru", outcome: "unsupported" });
+    await flushPromises();
+    expect(
+      screen.getByRole("status", {
+        name: "Can't switch to Russian. The current model doesn't support it.",
+      }),
+    ).toBeInTheDocument();
+  });
+
   // --- Agents on/off shortcut confirmation ----------------------------------
 
   function agentsToggled(

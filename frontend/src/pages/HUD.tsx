@@ -165,7 +165,9 @@ import {
   EnhancementErrorIndicator,
   BlockedIndicator,
   AgentsToggleIndicator,
+  LanguageSwitchIndicator,
 } from "../components/Waveform";
+import { languageLabel } from "../lib/languageShortcuts";
 import {
   ClaudePermissionPill,
   QuestionPanel,
@@ -1343,6 +1345,12 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
           generation: 1,
           provider: forcedHudState.timeoutProvider,
         }
+      : forcedHudState?.languageSwitch !== undefined
+      ? {
+          state: forcedHudState.languageSwitch.reason ? "language_unavailable" : "language_switched",
+          generation: 1,
+          language: forcedHudState.languageSwitch,
+        }
       : forcedHudState?.agentsToggle !== undefined
       ? {
           state: forcedHudState.agentsToggle.enabled ? "agents_on" : "agents_paused",
@@ -2378,6 +2386,9 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
       transient.state === "enhance_timeout" ||
       transient.state === "enhance_error"
         ? ENHANCE_TIMEOUT_MS
+        : transient.state === "language_switched" ||
+            transient.state === "language_unavailable"
+          ? AGENTS_TOGGLE_MS
         : transient.state === "agents_on" || transient.state === "agents_paused"
           ? transient.attention
             ? AGENTS_TOGGLE_ATTENTION_MS
@@ -2948,6 +2959,22 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
         }
       }
 
+      if (event.type === "language.switched") {
+        // Same in-place replacement as the Agents shortcut: each press shows
+        // its own result. "unchanged" confirms the language that is current.
+        const reason =
+          event.outcome === "detects" || event.outcome === "unsupported"
+            ? event.outcome
+            : undefined;
+        console.log(`[HUD] language shortcut outcome=${event.outcome}`);
+        const generation = ++transientGenerationRef.current;
+        setTransient({
+          state: reason ? "language_unavailable" : "language_switched",
+          generation,
+          language: { code: event.language, reason, model: event.model },
+        });
+      }
+
 
     });
   }, [send, subscribe, toggleHudExpansion, setReplyBuffers, fadeOutConsole]);
@@ -3371,7 +3398,9 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
               pillState === "enhance_timeout" ||
               pillState === "enhance_error" ||
               pillState === "agents_on" ||
-              pillState === "agents_paused"
+              pillState === "agents_paused" ||
+              pillState === "language_switched" ||
+              pillState === "language_unavailable"
             ? PILL_WIDTH
             : showPillProfileMark
               ? PILL_WIDTH_PROFILE
@@ -3427,6 +3456,22 @@ export function HUD({ uiQaFixtureId, demoForcedState }: HudProps = {}) {
         attention={
           presentation.mode === "pill" ? presentation.agentsAttention : null
         }
+      />
+    ) : (pillState === "language_switched" ||
+        pillState === "language_unavailable") &&
+      presentation.mode === "pill" &&
+      presentation.languageSwitch ? (
+      <LanguageSwitchIndicator
+        label={languageLabel(presentation.languageSwitch.code)}
+        reason={presentation.languageSwitch.reason}
+        modelName={
+          presentation.languageSwitch.model === "qwen"
+            ? "Qwen"
+            : presentation.languageSwitch.model === "parakeet"
+              ? "NVIDIA Parakeet"
+              : undefined
+        }
+        detectOn={presentation.languageSwitch.model === "cohere"}
       />
     ) : pillState === "blocked" ? (
       <BlockedIndicator />

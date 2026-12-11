@@ -54,7 +54,9 @@ type TransientPillState =
   | "enhance_timeout"
   | "enhance_error"
   | "agents_on"
-  | "agents_paused";
+  | "agents_paused"
+  | "language_switched"
+  | "language_unavailable";
 // Iteration 03: Claude merely working has NO HUD presentation. The pill appears
 // only for a question, a permission request, or a final response.
 type ClaudeAttentionState = "permission";
@@ -83,6 +85,15 @@ export interface TimedTransient {
   provider?: EnhancementTimeoutProvider;
   /** Agents on/off shortcut only: a remembered provider that did not resume. */
   attention?: AgentName | null;
+  /** Language shortcut only: the pressed language and, when it could not
+   *  switch, why. */
+  language?: LanguageSwitchDetail;
+}
+
+export interface LanguageSwitchDetail {
+  code: string;
+  reason?: "detects" | "unsupported";
+  model?: "parakeet" | "qwen" | "cohere";
 }
 
 type HudPresentation =
@@ -95,6 +106,7 @@ type HudPresentation =
       timeoutProvider?: EnhancementTimeoutProvider;
       errorProvider?: EnhancementTimeoutProvider;
       agentsAttention?: AgentName | null;
+      languageSwitch?: LanguageSwitchDetail;
     }
   | { mode: "preview"; phase: "recording" | "processing" }
   | { mode: "question_pill" }
@@ -264,6 +276,7 @@ export function derivePresentation({
       timeoutProvider: transient.provider,
       errorProvider: transient.provider,
       agentsAttention: transient.attention,
+      languageSwitch: transient.language,
     };
   }
   if (

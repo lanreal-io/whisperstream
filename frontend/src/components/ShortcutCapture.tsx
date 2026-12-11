@@ -20,6 +20,10 @@ interface ShortcutCaptureProps {
   captureTarget?: string;
   clearable?: boolean; // default true; onboarding passes false
   clearAriaLabel?: string; // default "Clear shortcut"
+  /** Names the field for screen readers; the bound keys (or "Not set") follow. */
+  ariaLabel?: string;
+  /** Start capturing once on mount, for a row the user just added. */
+  autoStart?: boolean;
 }
 
 export function ShortcutCapture({
@@ -31,6 +35,8 @@ export function ShortcutCapture({
   captureTarget,
   clearable = true,
   clearAriaLabel,
+  ariaLabel,
+  autoStart = false,
 }: ShortcutCaptureProps) {
   const [capturing, setCapturing] = useState(false);
   const [liveKeys, setLiveKeys] = useState("");
@@ -62,6 +68,13 @@ export function ShortcutCapture({
   useEffect(() => {
     capturingRef.current = capturing;
   }, [capturing]);
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || !connected) return;
+    autoStarted.current = true;
+    startCapture();
+  }, [autoStart, connected, startCapture]);
 
   const clearShortcut = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -161,6 +174,11 @@ export function ShortcutCapture({
         <button
           ref={buttonRef}
           onClick={capturing ? stopCapture : startCapture}
+          aria-label={
+            ariaLabel === undefined
+              ? undefined
+              : `${ariaLabel}, ${value ? formatShortcut(value) : "Not set"}`
+          }
           onKeyDown={(e) => { if (capturing) { e.preventDefault(); e.stopPropagation(); } }}
           className={`relative min-w-[120px] rounded-xl cursor-pointer flex items-center justify-center gap-1.5 ${chips ? "h-[33.5px] pl-2" : "py-1.5 pl-4"}${showClear ? " pr-10" : chips ? " pr-2" : " pr-4"}`}
           style={{

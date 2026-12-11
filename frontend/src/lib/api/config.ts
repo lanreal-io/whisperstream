@@ -246,6 +246,9 @@ export interface AppConfig {
    *  "ctrl+alt+1"). Pressing it sticky-switches the active profile until focus
    *  moves to another app (issue 14). Empty by default; never seeded. */
   profile_hotkeys: Record<string, string>;
+  /** Per-language dictation shortcut: ISO language code -> shortcut. A press
+   *  changes `language` when the loaded model serves it without a swap. */
+  language_hotkeys?: Record<string, string>;
   /** Local LLM provider: catalog id of the active GGUF model. */
   enhancement_local_model: string;
   /** Local LLM provider: last-used llama-server port (diagnostic only; 0 = auto). */

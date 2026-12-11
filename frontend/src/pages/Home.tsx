@@ -8,6 +8,9 @@ import { DurationSelect } from "../components/DurationSelect";
 import { Badge } from "../components/Badge";
 import { HoverTooltip } from "../components/HoverTooltip";
 import { SecondaryButton } from "../components/SecondaryButton";
+import { GearIcon } from "../components/SettingsPopover";
+import { LanguageShortcutsDialog } from "../components/LanguageShortcutsDialog";
+import { languageShortcutSupport, showLanguageShortcutGear } from "../lib/languageShortcuts";
 import { PermissionsSummary } from "../components/PermissionsSummary";
 import {
   SttModelPicker,
@@ -176,6 +179,8 @@ interface HomeProps {
   openLockdownSetupSignal?: number;
   capabilities: DailyUseCapabilityReport;
   connected?: boolean;
+  /** WebSocket sender, for shortcut capture in Language shortcuts. */
+  send?: (msg: Record<string, unknown>) => boolean;
 }
 
 export function Home({
@@ -197,6 +202,7 @@ export function Home({
   openLockdownSetupSignal,
   capabilities,
   connected = true,
+  send,
 }: HomeProps) {
   // Whether an administrator machine policy owns Lockdown Mode on this device.
   // Managed authority removes only the user's ability to turn Lockdown OFF; it
@@ -393,6 +399,17 @@ export function Home({
   );
   const currentArtifact =
     sttStatus === undefined ? configuredArtifact : loadedArtifact;
+  // Shown where a set language is honoured, or where shortcuts exist that the
+  // user may want to remove (Parakeet, Qwen with Force selected language off,
+  // Transcribe 2 or Nano with Detect language automatically on).
+  const showLanguageGear = showLanguageShortcutGear(
+    languageShortcutSupport(
+      currentArtifact,
+      config.qwen_force_language,
+      config.cohere_detect_language,
+    ),
+    config.language_hotkeys,
+  );
   const activeBackend: SttBackend | null = currentArtifact
     ? sttArtifactBackend(currentArtifact)
     : null;
@@ -528,6 +545,8 @@ export function Home({
 
   // Non-null while the deletion confirmation is up. The trash is only rendered
   // for a removable artifact, so this never targets the running model.
+  const [languageShortcutsOpen, setLanguageShortcutsOpen] = useState(false);
+  const languageGearRef = useRef<HTMLButtonElement>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     choice: SttModelChoice;
     modelName: string;
@@ -704,7 +723,8 @@ export function Home({
           />
         </SettingRow>
 
-        <SettingRow index={3} title="Dictation Language" description="Configure multiple languages by setting them in enhancement profiles.">
+        <SettingRow index={3} title="Dictation Language" description="The language you dictate in.">
+          <div className="flex items-center gap-2">
           <button
             onClick={() => onRequestOpenLanguagePopup()}
             // Frozen while a switch runs: a second language pick would race the
@@ -737,6 +757,19 @@ export function Home({
               <path d="M3 4.5l3 3 3-3" />
             </svg>
           </button>
+          {send && showLanguageGear && (
+            <SecondaryButton
+              ref={languageGearRef}
+              type="button"
+              onClick={() => setLanguageShortcutsOpen(true)}
+              aria-label="Language shortcuts"
+              aria-haspopup="dialog"
+              className="w-[34px] h-[34px] shrink-0 rounded-full inline-flex items-center justify-center text-steel hover:text-slate"
+            >
+              <GearIcon size={14} />
+            </SecondaryButton>
+          )}
+          </div>
         </SettingRow>
 
         <SettingRow
@@ -1108,6 +1141,23 @@ export function Home({
               </motion.div>
         </AdvancedDisclosure>
       </div>
+
+      {/* Language shortcuts portals itself to document.body. */}
+      {send && (
+        <LanguageShortcutsDialog
+          open={languageShortcutsOpen}
+          onClose={() => {
+            setLanguageShortcutsOpen(false);
+            languageGearRef.current?.focus();
+          }}
+          config={config}
+          onConfigChange={onConfigChange}
+          loadedArtifact={currentArtifact}
+          send={send}
+          subscribe={subscribe}
+          connected={connected}
+        />
+      )}
 
       {/* Targeted speech-model deletion. Portalled to document.body because
           <main> is a backdrop-blur containing block, which would otherwise

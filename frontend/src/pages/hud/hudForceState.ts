@@ -72,6 +72,12 @@ export interface HudForcedState {
   errorProvider?: EnhancementTimeoutProvider;
   /** Holds the Agents on/off shortcut confirmation, which clears in 1.6 s. */
   agentsToggle?: { enabled: boolean; attention?: "claude" | "codex" | null };
+  /** Holds the language shortcut confirmation, which clears in 1.6 s. */
+  languageSwitch?: {
+    code: string;
+    reason?: "detects" | "unsupported";
+    model?: "parakeet" | "qwen" | "cohere";
+  };
   /** Holds the debounced microphone-open presentation for visual QA. */
   startupArming?: boolean;
   /** Live Preview fixtures only: hold the preview at its expanded size. */
@@ -1155,6 +1161,27 @@ export const HUD_FORCED_STATES: HudForcedState[] = [
     label: "On/off shortcut, Codex needs attention",
     note: "A resume that left Codex unsettled names it on a second line.",
     agentsToggle: { enabled: true, attention: "codex" },
+  },
+  {
+    id: "language_switched",
+    group: "Language",
+    label: "Language shortcut, switched",
+    note: "A language shortcut changed the dictation language. Held; the real pill clears after 1,600ms.",
+    languageSwitch: { code: "fr" },
+  },
+  {
+    id: "language_switched_long",
+    group: "Language",
+    label: "Language shortcut, long name",
+    note: "One of the longest language names in the 120px envelope.",
+    languageSwitch: { code: "pt" },
+  },
+  {
+    id: "language_unavailable",
+    group: "Language",
+    label: "Language shortcut, model detects",
+    note: "Pressed on Parakeet, which detects the language itself.",
+    languageSwitch: { code: "fr", reason: "detects", model: "parakeet" },
   },
 ];
 
