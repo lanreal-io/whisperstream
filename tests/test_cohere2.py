@@ -223,7 +223,11 @@ def test_status_reports_the_configured_cohere_artifact():
     config = _factory_config(language="en", stt_model_selection_mode="manual",
                              stt_backend="cohere", cohere_model=NANO)
     present = {ModelId(NANO)}
-    with patch("whisperstream.stt_factory.is_present", side_effect=lambda mid: mid in present):
+    # Nano is a native FluidAudio asset on Mac; patch both presence checks so
+    # the result never depends on the host's real model folders.
+    with patch("whisperstream.stt_factory.is_present", side_effect=lambda mid: mid in present), \
+            patch("whisperstream.macos_stt_manager.macos_native_model_present",
+                  side_effect=lambda mid: ModelId(getattr(mid, "value", mid)) in present):
         status = stt_factory.stt_model_status(config, MagicMock())
     assert status["cohere"] == {"downloaded": True, "active": True}
 
@@ -449,3 +453,56 @@ def test_transcribe_2_accepts_detection_and_transcribe_1_does_not():
         validated_cohere2_language("xx")
     with pytest.raises(ValueError):
         validated_cohere_language("auto")
+
+
+# ------------------------------------------- Mac language detection (FluidAudio)
+
+
+def _mac_cohere2(tmp_path, language):
+    from whisperstream.macos_stt_manager import MacosCohere2Manager
+
+    with patch("whisperstream.macos_stt_manager.SttWorkerSupervisor") as supervisor, \
+            patch.object(MacosCohere2Manager, "_load_model_unlocked"):
+        manager = MacosCohere2Manager(
+            model_name=NANO, language=language, logger=MagicMock(),
+            worker_path=tmp_path / "worker", worker_environment={"HOME": str(tmp_path)}, timeout=0,
+        )
+    return manager, supervisor.return_value
+
+
+def test_mac_is_a_detection_platform():
+    assert "darwin" in lr.DETECT_LANGUAGE_PLATFORMS
+
+
+def test_mac_factory_starts_transcribe_2_with_detection():
+    from whisperstream import stt_factory
+
+    with patch("whisperstream.stt_factory.sys.platform", "darwin"), \
+            patch("whisperstream.macos_stt_manager.macos_native_model_present", return_value=True), \
+            patch("whisperstream.macos_stt_manager.MacosCohere2Manager") as manager:
+        stt_factory.make_stt_manager(_detect_config(), logger=MagicMock(), config_manager=MagicMock())
+    assert manager.call_args.kwargs["language"] == "auto"
+
+
+def test_mac_detection_sends_no_language_to_the_worker(tmp_path):
+    manager, supervisor = _mac_cohere2(tmp_path, "auto")
+    assert manager._load_body()["forced_language"] is None
+    # A per-call detection override is null; a profile language still forces.
+    assert manager._language_body("auto") == {"language_override": None}
+    assert manager._language_body("fr") == {"language_override": "fr"}
+    assert manager._language_body(None) == {}
+    manager._loaded = True
+    manager.set_language_hint("de")
+    supervisor.set_language_hint.assert_called_with("de")
+    assert manager._load_body()["forced_language"] == "de"
+    manager.set_language_hint("auto")
+    supervisor.set_language_hint.assert_called_with(None)
+    assert manager._load_body()["forced_language"] is None
+    with pytest.raises(ValueError):
+        manager.set_language_hint("xx")
+
+
+def test_mac_set_language_still_reaches_the_worker(tmp_path):
+    manager, _ = _mac_cohere2(tmp_path, "ja")
+    assert manager._load_body()["forced_language"] == "ja"
+    assert manager._language_body("ja") == {"language_override": "ja"}

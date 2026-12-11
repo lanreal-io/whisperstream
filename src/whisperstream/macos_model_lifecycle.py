@@ -119,39 +119,61 @@ FLUIDAUDIO_MODEL_INVENTORY = (
 
 # Cohere Transcribe 2 Nano (q8: INT8 encoder + FP16 decoder) and Transcribe 2
 # (f16; its weights do not survive INT8) as FluidInference's CoreML exports of
-# the official CohereLabs Apache-2.0 weights, pinned for FluidAudio 0.18.6.
-# Only the compiled models FluidAudio loads are fetched; the repo's .mlpackage
-# sources are not. Each sha256 was verified against the Hugging Face LFS oid.
+# the official CohereLabs Apache-2.0 weights, pinned for FluidAudio main
+# 21da845. These are the `x * x` re-exports (encoder v3, decoder v4) that
+# replaced the fp16 `pow` exports, which decode garbage on some Neural Engines
+# (FluidInference/FluidAudio#1242, #1243). Their weight.bin files are the same
+# bytes as before; only the graphs changed. Only the compiled models FluidAudio
+# loads are fetched, including the word-timestamp files (the FP32
+# cohere_alignment_head.mlmodelc and alignment_tokenizer.json, ~55 MB for Nano
+# and ~87 MB for Transcribe 2); the repo's .mlpackage sources and older encoder
+# and decoder exports are not. Each sha256 is the Hugging Face
+# LFS oid, or for small non-LFS files the digest of the file whose git blob id
+# matched the tree API. An install that still holds the old files no longer
+# matches this inventory, so it reads as not downloaded and the next download
+# replaces the whole folder.
 COHERE2_NANO_COREML_ASSET_ID = "fluidaudio-cohere-transcribe-2.0-nano-coreml-q8"
 COHERE2_NANO_COREML_REPOSITORY = "FluidInference/cohere-transcribe-2.0-nano-coreml"
-COHERE2_NANO_COREML_REVISION = "e662d2c9cf781c4a6303f023d99999e8acfcbe87"
+COHERE2_NANO_COREML_REVISION = "98f452ae43451bd13c66d9a9ef697f439c5e8a61"
 COHERE2_NANO_COREML_INVENTORY = (
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin", 243, "59e1059c7766ca10b1bb9117628781d57bbce5109e99dd43a8bef008ddcc62ad"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin", 1127, "4aee9019bf9be03b38543480feb7a76e01a415762bd96474f8f2f591705dd277"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/metadata.json", 8727, "2b0cea92a591f7870656c67c443da500fd7fcaae1cdb9988f09d077533e8cf45"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/model.mil", 198499, "664cb97f69c9385d15f3fec2d14dea3fb67bd0d69fed42cbcc83d88182a34d4f"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin", 167981120, "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/analytics/coremldata.bin", 243, "c150fc09c261bf8463ba41155267c03c19dbf2be7312077f32c618e26aee574d"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/coremldata.bin", 540, "576fc238202d7677759121887a2fc97c904a330cafc08d40dbf77b4d83608769"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/metadata.json", 2869, "f8514a5765b65fcb6851df62365d1d93b1f2399b587834039532d6e4bf3ee5de"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/model.mil", 1301280, "2b6bcd7b39131ff3b87268781fdcaa14a8c13cef2fd6cb8b48500e23be20c5b8"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/weights/weight.bin", 359977728, "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"),
+    MacosModelArtifact("alignment_tokenizer.json", 1639617, "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/analytics/coremldata.bin", 243, "80194757ad5bf93ade57a102ee9c1dd9af4537eb0d7090d47fcd88b0c2100f4f"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/coremldata.bin", 738, "3477c0b78200a83872070a506e9dd0ab75118866750d23a3dccd5e35e4960abe"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/metadata.json", 3485, "55194e468d8359eb432a81b07a4cabe459aeaac8b75d777457e10eb862c206b3"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/model.mil", 55308, "7574ddbac4741b9bcd635998a5f2f1111e0d191db3e5e971de5c6fc900e54561"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/weights/weight.bin", 53796416, "f7d7d7f7b0554a406c1955d85b8a018df8e9460b08c18aae1d60f19a93540f2e"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin", 243, "a41164899ccfa5303fe62d87796f4bf5df43bb415d72abc46f7b88c8b9d0cb08"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin", 1127, "00c43be36ed504cc3a3b32c1e7b16e8ed41c9d8e55fdcf4a16f7def5a191cbba"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/metadata.json", 8703, "75d4b5b4eaa8b5f590ec34092cb14fbf9b48de09f726930c09ddceb14c357008"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/model.mil", 193766, "e01bc229146924fb5a8f5aa72f104dfd263ebe360189cc4a99815296ce29d386"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin", 167981120, "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/analytics/coremldata.bin", 243, "c467108ec9242bedfdc18019cd433fd7af1aeaeee579b1ca7282f7cb78cc0287"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/coremldata.bin", 758, "a8a91233101c67e7cf5b20651960075b78cb84ddfefe5ddcbf2ff364c1505192"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/metadata.json", 3600, "35483b73da322692e7900ed793e8aa8430a89da6bc436f021fee4d32a2e4a5ab"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/model.mil", 1276775, "f3e39a468d1056b3aaab655dc1d4a56fc51052c50f5ca75c647e4e72e7b1461a"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/weights/weight.bin", 359977728, "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"),
     MacosModelArtifact("vocab.json", 322131, "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"),
 )
 COHERE2_COREML_ASSET_ID = "fluidaudio-cohere-transcribe-2.0-coreml-f16"
 COHERE2_COREML_REPOSITORY = "FluidInference/cohere-transcribe-2.0-coreml"
-COHERE2_COREML_REVISION = "3e9a4f2e3a86282173b26554533434beae79d29e"
+COHERE2_COREML_REVISION = "ac0591f6573091690500983ac4645e098f51cecc"
 COHERE2_COREML_INVENTORY = (
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin", 243, "ceee88110bdce7450ccb21e0f7286af986c5acb8f6e7721488776845c14e947f"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin", 1623, "d9a0aa9779e24b34c2ea1b26b6dd64aad71794c0f5ae46ddc7e7f212e601555d"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/metadata.json", 13820, "b6129b912736a3bdfe623f6250a867bdf6f195b462bbcbdd73dcc5ca61738fc5"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/model.mil", 384935, "55ba0e3730db1446d0fe64ec5bebc6e747acb13643ef199c10b97399cd9b588e"),
-    MacosModelArtifact("cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin", 302232128, "d71006f19f7e9cd97f866df295583a691e7613a2de032f30d108628291e433b0"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/analytics/coremldata.bin", 243, "36d7fd4ffdf65c7ce919526544c90c3f3676b511b2bc64fd28105de67568f1d2"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/coremldata.bin", 540, "fa871747683994d31cb6458a4a0a3628a33cf24ce6d8dedc61475d2d63d2f1e3"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/metadata.json", 2813, "f51096fb5eac61672ab66a69614ec5eef7f1b31ce706b42f40f61d44e1df08c9"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/model.mil", 2321010, "2d40435845772c5c5295200276528a98d0e86517376208648fd9e43792c91953"),
-    MacosModelArtifact("cohere_encoder.mlmodelc/weights/weight.bin", 3949896320, "60d281eac35b82692881902d0bdb6cb2eeadd0ccd9d56268f69a350f764fac25"),
+    MacosModelArtifact("alignment_tokenizer.json", 1639617, "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/analytics/coremldata.bin", 243, "3dca19976f6a69fa514335ab7f7d331e4764de30a667963d1951167eca972fab"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/coremldata.bin", 738, "318109c67e3d342972041797efc749e355e759c0638537a92fdd82f5d8572e9d"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/metadata.json", 3489, "2329a33037e1c8becdfae15239b66eccc614d0e842d8d6cb77e2f7cab386acbe"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/model.mil", 55317, "8e8d58c43a7e0bbab28ab546fe5cf4f53386091d395e6c496b44c0595844f839"),
+    MacosModelArtifact("cohere_alignment_head.mlmodelc/weights/weight.bin", 84969024, "c2b334e9ea35e62542153ff8e3408cf215150f1257641a3cc64979ec2b91617f"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin", 243, "7814dded2fa1a5524e30dd2e87934ec579a8c0b5fb3341d291a5f90503e48330"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin", 1623, "2461fb31228666b2549d11e941bee7ce44c573ea67d35d9edf1d27d129b615ba"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/metadata.json", 13796, "a198213d7a1073798dc459314c8e88659749b090f3caff2efee2b46baefefc1e"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/model.mil", 375594, "bd8c92dc04b7ec56b48af6f34590939ac11b424853c1db406d408357d7703394"),
+    MacosModelArtifact("cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin", 302232128, "d71006f19f7e9cd97f866df295583a691e7613a2de032f30d108628291e433b0"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/analytics/coremldata.bin", 243, "699b1f2afbe09908a18ef8687ef5a1eeb1cee9904fe6cb2a8a703e8e82168c0c"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/coremldata.bin", 758, "cf06615b0fd4142d70ad106540b98c46118774275a802baa4276d3ee1e16df14"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/metadata.json", 3548, "14acc0ede98484a08d9a41ebae8251a156cf6ed187ab6ce73167db42152c5a53"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/model.mil", 2272105, "fa911ab22e2bd70f261a1ed79114acce9f7dea8184dcde4b22316ecec6dcd6c1"),
+    MacosModelArtifact("cohere_encoder_v3.mlmodelc/weights/weight.bin", 3949896320, "60d281eac35b82692881902d0bdb6cb2eeadd0ccd9d56268f69a350f764fac25"),
     MacosModelArtifact("vocab.json", 322131, "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"),
 )
 
@@ -459,6 +481,28 @@ class MacosModelLifecycleAdapter:
         return fluid_model_root(self.storage.active_home if home is None else home, spec.folder)
 
     @staticmethod
+    def _matches(path: Path, item: MacosModelArtifact) -> bool:
+        """Whether ``path`` is a regular file with the pinned size and digest."""
+        try:
+            if not path.is_file() or path.stat().st_size != item.size:
+                return False
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return digest.hexdigest() == item.sha256
+        except OSError:
+            return False
+
+    @staticmethod
+    def _reuse(source: Path, destination: Path) -> None:
+        """Hard-link a verified file into staging, or copy it across volumes."""
+        try:
+            os.link(source, destination)
+        except OSError:
+            shutil.copyfile(source, destination)
+
+    @staticmethod
     def _verified(
         root: Path, inventory: Iterable[MacosModelArtifact]
     ) -> tuple[ModelState, bool]:
@@ -659,6 +703,14 @@ class MacosModelLifecycleAdapter:
                     raise DownloadCancelled("macOS model acquisition cancelled")
                 destination = staging / item.path
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                # A file the folder already holds with the pinned size and
+                # digest is kept, not downloaded again: a pin that adds files
+                # (or re-exports some) fetches only what changed.
+                if self._matches(root / item.path, item):
+                    self._reuse(root / item.path, destination)
+                    completed += item.size
+                    report(completed)
+                    continue
 
                 def on_chunk(size: int) -> None:
                     nonlocal completed

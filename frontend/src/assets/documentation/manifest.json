@@ -96,11 +96,11 @@
     "docs/offline/articles/enhancement-profiles-routing.md": "sha256:135b61be1d4ae9c61b8a4c81b76f70e19eb0c4508ee97b4433a28cdc5975a70c",
     "docs/offline/articles/enhancement-providers.md": "sha256:f57e68f56917919eea0ee2e8e7ff73c1e99de2cb72c7b1bf4f30558cd199629c",
     "docs/offline/articles/install-get-started.md": "sha256:1616ddfe2b9b8acbbd05bab381122440de5876a3327ba90c42f0e84e07986bac",
-    "docs/offline/articles/languages-models.md": "sha256:1139bd9810abd7179764114f3d20b09892e7b2f57ff3c60ed74a23898bd78166",
+    "docs/offline/articles/languages-models.md": "sha256:808b7e2f1343ad9ccf223f9389e7c0ca5c0ca9ea6c615350d11d3eacb53c8bf5",
     "docs/offline/articles/live-preview.md": "sha256:22394daaf00d3990500323601682bfc8ca0dc3498ac179bcadc96a263b1d19dd",
     "docs/offline/articles/lockdown-mode.md": "sha256:a87cd9bf3c4e3b29eab50236fb43286ffae2e8f97d5c9e49c535887a4d8b497b",
     "docs/offline/articles/managed-lockdown-deployment.md": "sha256:2a369492c955ab4fa950471083dc1b82b525374a8b8a670a30db57fd843d4c01",
-    "docs/offline/articles/model-recovery.md": "sha256:b8cf4042228d758c1868dda936b2f9a857c2e3eb40aeff0f2c4acb326a13e03e",
+    "docs/offline/articles/model-recovery.md": "sha256:2a5c839a54958d9be1ad88e1bae23e9581f4b654258f3b60766dce7b3fcba6bf",
     "docs/offline/articles/recording-controls.md": "sha256:ebac4b0f7e89b6d68f5eb1c388809d43ff5036963222e22c34b5418e0fbb424d",
     "docs/offline/articles/settings-data-locations.md": "sha256:6356c69488ad4838b4d46912f4fa40802fa1287f44d312ae973481240d65c13d",
     "docs/offline/articles/text-insertion.md": "sha256:4ff1db5ea6ad0a592740a91eaaf607b9b6dd60707112d3155541e01a55a66da6",
@@ -119,7 +119,7 @@
     "markdown/install-get-started.md": "sha256:96023cc95fc8537d21ecd74e49e85668745f43d7ce902da1edf4202e3244c9d3",
     "markdown/app-basics.md": "sha256:3bcf0f11e47140869529ec47a3c42de914fda2c10b5f339747eb825df8b29d43",
     "markdown/recording-controls.md": "sha256:c09ae1ceee99113294edae62de0a38c03b8c4a5a0bb593759858fe8d50c802b3",
-    "markdown/languages-models.md": "sha256:8c7ea3f6683c4396a659fed46f6324ae7501b38c00250a9fa878f84258e5bd38",
+    "markdown/languages-models.md": "sha256:0342ecbda99a1fe8ff3d278903ebd35b4b7240366a9d0007e7f200bf4a392e2e",
     "markdown/audio.md": "sha256:f072750f8422a0d39aeccf79ebd51ab88e47c5edba071e6aa41ba08f71b4e5e3",
     "markdown/live-preview.md": "sha256:12e67fdc27ab5b74cb05f58caa4b25a91c629231de763f98c30625dd003fb5fd",
     "markdown/text-insertion.md": "sha256:5ab4a88f237c3f3823ed613dda3ac7a64f74f3a139bafaad37ee3fe5d8c938f6",
@@ -132,8 +132,8 @@
     "markdown/agent-speak.md": "sha256:a3bd9c587f2b3ad06d00612485aa3cc616878d6c1f35b4ff99701100f47eb852",
     "markdown/coding-agent-sessions.md": "sha256:290be6f11653050a7e0e934f3e77bcbd957133064f8ae3ae2ccc671bf53ac92a",
     "markdown/settings-data-locations.md": "sha256:3243e8d69f82a925a195acb178cb9dc8659f777dca7a5869d88b4ba03e3892e4",
-    "markdown/model-recovery.md": "sha256:b88a82cb4dfb96d8a6f0df4324f27b223714677f70ba67ccc9aa5186e12b6ab9",
+    "markdown/model-recovery.md": "sha256:930c24934e67c66d9fb425504f794e5c19ac8f5bf56bba3bd6001f0f627c91ae",
     "markdown/README.md": "sha256:b9c9f2831ff6143b874f11ec8639e0a9b53b530020f7c9847b1ff407a0fd7e1d",
-    "Whisperstream-Documentation.pdf": "sha256:d4341053fbee9d5bbc76d9e3758623b933158e94af2940520af670964f4f2d00"
+    "Whisperstream-Documentation.pdf": "sha256:67c0bc2cde7ccc065d13978080a5acb542b1166f6dc89310915b6c0c04610fbf"
   }
 }

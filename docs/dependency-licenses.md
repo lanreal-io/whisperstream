@@ -85,7 +85,7 @@ Rust audit tool: `cargo-about`
 | Native | eSpeak NG ucd-tools | bundled | GPL-3.0-or-later | https://github.com/csukuangfj/espeak-ng | GPL |
 | Native | eSpeak NG Unicode data | bundled | Unicode-DFS-2016 | https://github.com/csukuangfj/espeak-ng |  |
 | Native | fastcluster (via FluidAudio FastClusterWrapper) | bundled | BSD-2-Clause | https://github.com/fastcluster/fastcluster |  |
-| Native | FluidAudio | 0.18.6 | Apache-2.0 | https://github.com/FluidInference/FluidAudio |  |
+| Native | FluidAudio | 0.18.6+main-21da845 | Apache-2.0 | https://github.com/FluidInference/FluidAudio |  |
 | Native | FunASR-derived code (via FluidAudio) | bundled | MIT | https://github.com/modelscope/FunASR |  |
 | Native | ONNX Runtime | bundled | MIT | https://github.com/microsoft/onnxruntime |  |
 | Native | piper-phonemize | f3ff95afc03640bc1399e113e83361192a2fafb4 | MIT | https://github.com/csukuangfj/piper-phonemize |  |

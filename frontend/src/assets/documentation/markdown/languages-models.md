@@ -22,8 +22,8 @@ If your current model also supports a new language, Whisperstream may ask whethe
 
 | Model | Used for | Languages | Approximate download |
 |---|---|---|---|
-| Cohere Transcribe 2 Nano | Default on new installations in its languages | 14 languages | 640 MB (530 MB on a Mac) |
-| Cohere Transcribe 2 | Optional choice for the best accuracy | 14 languages | 2.9 GB (4.3 GB on a Mac) |
+| Cohere Transcribe 2 Nano | Default on new installations in its languages | 14 languages | 700 MB (585 MB on a Mac) |
+| Cohere Transcribe 2 | Optional choice for the best accuracy | 14 languages | 3.0 GB (4.3 GB on a Mac) |
 | NVIDIA Parakeet v2 | English on installations from before 2.2 | English | 661 MB |
 | NVIDIA Parakeet v3 | Default for its languages outside Nano's range | 25 languages | 670 MB |
 | Qwen3 ASR | Languages outside Parakeet's and Nano's range | 30 languages | 987 MB |

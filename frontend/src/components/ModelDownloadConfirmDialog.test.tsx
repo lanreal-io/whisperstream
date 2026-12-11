@@ -493,7 +493,7 @@ it.each([
 });
 
 it.each([
-  ["cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano is about 530 MB."],
+  ["cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano is about 585 MB."],
   ["cohere-transcribe-2", "Cohere Transcribe 2 is about 4.3 GB."],
   ["cohere-transcribe", "Cohere Transcribe 1 is about 2.9 GB."],
 ] as const)("on Mac names %s with the CoreML size and this Mac", (artifact, sentence) => {

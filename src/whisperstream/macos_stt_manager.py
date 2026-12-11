@@ -5,11 +5,14 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 
 from .cohere2_manager import Cohere2Manager
 from .config_manager import get_log_dir
+from .language_routing import DETECT_LANGUAGE
+from .qwen_manager import QwenManager
 from .stt_contracts import SttCapabilities
 from .stt_supervisor import SttWorkerSupervisor
 from .supervised_stt_manager import SupervisedSttManager
@@ -202,15 +205,25 @@ class MacosFluidAudioManager(SupervisedSttManager):
         )
 
 
+def _worker_language(language: str | None) -> str | None:
+    """The Mac worker's language value: null asks FluidAudio to detect."""
+    return None if language == DETECT_LANGUAGE else language
+
+
 class MacosCohere2Manager(Cohere2Manager):
     """Transcribe 2 / 2 Nano on FluidAudio CoreML in the native macOS worker.
 
     Same contract as the Windows ONNX manager (text-only preview, dynamic
-    language hint, clean or verbatim, no alignment); the native worker loads
-    the pinned CoreML folder for the artifact from the lifecycle-owned home.
+    language hint or detection, clean or verbatim) plus final word alignment: FluidAudio's
+    2.0 alignment head times each word when its files sit beside the v3
+    encoder, and the worker sends one ``▁word`` token per word. Without those
+    files a final decode carries text only and meetings space words evenly.
+    The native worker loads the pinned CoreML folder for the artifact from the
+    lifecycle-owned home.
     """
 
     _log_tag = "macos-cohere2"
+    capabilities = replace(Cohere2Manager.capabilities, final_alignment=True)
 
     def __init__(
         self,
@@ -249,8 +262,22 @@ class MacosCohere2Manager(Cohere2Manager):
         return {
             "model_name": self._model_name,
             "transcript_mode": self._transcript_mode,
-            "forced_language": self._forced_language,
+            "forced_language": _worker_language(self._forced_language),
         }
+
+    # Detection: DETECT_LANGUAGE ("auto") reaches the worker as a null
+    # language. The worker passes no language to the Swift bridge, which hands
+    # FluidAudio nil, and FluidAudio prompts with <|unklang|>.
+    def _language_body(self, language: str | None) -> dict[str, Any]:
+        body = super()._language_body(language)
+        if "language_override" in body:
+            body["language_override"] = _worker_language(body["language_override"])
+        return body
+
+    def set_language_hint(self, language: str | None) -> None:
+        # Validate as Transcribe 2 does, then send the worker value (null for
+        # detection) through the shared supervised hint path.
+        QwenManager.set_language_hint(self, _worker_language(self._validated_language(language)))
 
     def _log_loading(self, *, reason: str) -> None:
         self._logger.info(

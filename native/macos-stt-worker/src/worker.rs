@@ -49,11 +49,16 @@ const REQUIRED_MODEL_ASSETS: &[&str] = &[
 ];
 
 const REQUIRED_COHERE_ASSETS: &[&str] = &[
-    "cohere_encoder.mlmodelc/model.mil",
-    "cohere_encoder.mlmodelc/weights/weight.bin",
-    "cohere_decoder_cache_external_v3.mlmodelc/model.mil",
-    "cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin",
+    "cohere_encoder_v3.mlmodelc/model.mil",
+    "cohere_encoder_v3.mlmodelc/weights/weight.bin",
+    "cohere_decoder_cache_external_v4.mlmodelc/model.mil",
+    "cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin",
     "vocab.json",
+    // Word timestamps are on: the bridge loads the alignment head, and a
+    // folder without it would silently decode text without times.
+    "cohere_alignment_head.mlmodelc/model.mil",
+    "cohere_alignment_head.mlmodelc/weights/weight.bin",
+    "alignment_tokenizer.json",
 ];
 
 #[derive(Debug)]
@@ -448,7 +453,7 @@ impl Runtime {
             None => state.language.clone(),
             Some(value) => cohere_language(Some(value))?,
         };
-        let text = state
+        let result = state
             .audio
             .transcribe_samples(&samples, language.as_deref(), &state.mode)
             .map_err(|error| {
@@ -458,12 +463,14 @@ impl Runtime {
                     error,
                 ))
             })?;
-        let mut body = object([("text", Value::String(text))]);
         if request.operation == "preview" {
+            // Preview stays text-only; word timings are for final decodes.
+            let mut body = object([("text", Value::String(result.text))]);
             body.insert("busy".into(), Value::Bool(false));
             body.insert("metadata".into(), Value::String("text".into()));
+            return Ok(body);
         }
-        Ok(body)
+        Ok(result.body)
     }
 
     fn capabilities(&self) -> Map<String, Value> {
@@ -628,10 +635,13 @@ fn transcript_mode(value: Option<&Value>) -> Result<&'static str, ProtocolError>
     }
 }
 
-/// A missing or null language lets the model detect it.
+/// A missing or null language, or "auto", lets the model detect it.
 fn cohere_language(value: Option<&Value>) -> Result<Option<String>, ProtocolError> {
     match value {
+        // "auto" is the shared detection value (DETECT_LANGUAGE); the parent
+        // already sends it as null, and both reach the bridge as no language.
         None | Some(Value::Null) => Ok(None),
+        Some(Value::String(language)) if language == "auto" => Ok(None),
         Some(Value::String(language)) if COHERE_LANGUAGES.contains(&language.as_str()) => {
             Ok(Some(language.clone()))
         }
@@ -955,11 +965,13 @@ mod tests {
     fn cohere_language_hint_accepts_supported_codes_and_detection() {
         let mut runtime = Runtime::new();
         runtime.dispatch(&hello(COHERE_ENGINE_ID), &[]).expect("hello");
-        for language in [Value::String("ja".into()), Value::Null] {
+        for language in [Value::String("ja".into()), Value::Null, Value::String("auto".into())] {
             let hint = request("set_language_hint", COHERE_ENGINE_ID, object([("language", language)]));
             let (body, _) = runtime.dispatch(&hint, &[]).expect("hint");
             assert_eq!(body.get("updated"), Some(&Value::Bool(true)));
         }
+        assert_eq!(cohere_language(Some(&Value::String("auto".into()))).expect("auto"), None);
+        assert_eq!(cohere_language(Some(&Value::Null)).expect("null"), None);
         let bad = request("set_language_hint", COHERE_ENGINE_ID, object([("language", Value::String("xx".into()))]));
         assert!(matches!(runtime.dispatch(&bad, &[]), Err(DispatchError::Protocol(_))));
     }

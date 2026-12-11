@@ -91,7 +91,7 @@ impl CohereAudio {
     }
     /// `language` None lets the model detect the language.
     pub fn transcribe_samples(&self, samples: &[f32], language: Option<&str>, mode: &str)
-        -> Result<String, &'static str> {
+        -> Result<AsrResult, &'static str> {
         // TRANSCRIPT DATA - DO NOT LOG. Audio, result JSON and text remain
         // inside the owned worker pipe. Errors expose only fixed stage names.
         if !self.is_ready() { return Err("bridge_not_loaded"); }
@@ -104,8 +104,10 @@ impl CohereAudio {
         if output.is_null() { return Err("native_decode_failed"); }
         let parsed = unsafe { serde_json::from_slice::<Value>(CStr::from_ptr(output).to_bytes()) };
         unsafe { ws_cohere_free(output) };
-        parsed.map_err(|_| "bridge_result_invalid")?
-            .get("text").and_then(Value::as_str).map(str::to_owned).ok_or("bridge_result_invalid")
+        // Same body shape as Parakeet: text plus optional tokens/timestamps/durations.
+        let body = parsed.map_err(|_| "bridge_result_invalid")?.as_object().cloned().ok_or("bridge_result_invalid")?;
+        let text = body.get("text").and_then(Value::as_str).ok_or("bridge_result_invalid")?.to_owned();
+        Ok(AsrResult { text, body })
     }
     pub fn cleanup(&self) {
         let handle = self.handle.replace(std::ptr::null_mut());
