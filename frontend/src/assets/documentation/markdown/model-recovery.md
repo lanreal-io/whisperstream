@@ -25,8 +25,8 @@ Customizable first downloads Unsloth's pinned Gemma 4 E2B Q4_K_M file. If that s
 
 | What you need | Model | Required format | Approximate space for model files |
 | --- | --- | --- | --- |
-| Default dictation in Cohere's 14 languages (new installations) | Cohere Transcribe 2 Nano | Whisperstream INT8 ONNX export | 642 MB |
-| Best-quality dictation in Cohere's 14 languages | Cohere Transcribe 2 | Whisperstream INT8 ONNX export | 2.92 GB |
+| Default dictation in Cohere's 14 languages (new installations) | Cohere Transcribe 2 Nano | Whisperstream INT8 ONNX export | 698 MB |
+| Best-quality dictation in Cohere's 14 languages | Cohere Transcribe 2 | Whisperstream INT8 ONNX export | 3.00 GB |
 | English dictation (installations from before Cohere Transcribe 2) | NVIDIA Parakeet TDT 0.6B v2 | sherpa-onnx INT8 ONNX bundle | 661 MB |
 | Dictation in Parakeet's supported non-English languages | NVIDIA Parakeet TDT 0.6B v3 | sherpa-onnx INT8 ONNX bundle | 670 MB |
 | Dictation in Qwen's supported languages | Qwen3-ASR 0.6B | sherpa-onnx INT8 ONNX bundle | 987 MB |
@@ -98,8 +98,8 @@ Parakeet v3, Cohere Transcribe 2 Nano and Cohere Transcribe 2 are different on a
 | Model | Pinned source | Revision | Approximate size | Folder |
 | --- | --- | --- | --- | --- |
 | Parakeet v3 | [FluidInference/parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/aed02740059203c4a87495924f685de3722ae9ce) | `aed02740059203c4a87495924f685de3722ae9ce` | 483 MB | `parakeet-tdt-0.6b-v3` |
-| Cohere Transcribe 2 Nano | [FluidInference/cohere-transcribe-2.0-nano-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/tree/e662d2c9cf781c4a6303f023d99999e8acfcbe87), `q8` folder | `e662d2c9cf781c4a6303f023d99999e8acfcbe87` | 530 MB | `cohere-transcribe-2.0-nano-coreml` |
-| Cohere Transcribe 2 | [FluidInference/cohere-transcribe-2.0-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-coreml/tree/3e9a4f2e3a86282173b26554533434beae79d29e), `f16` folder | `3e9a4f2e3a86282173b26554533434beae79d29e` | 4.26 GB | `cohere-transcribe-2.0-coreml` |
+| Cohere Transcribe 2 Nano | [FluidInference/cohere-transcribe-2.0-nano-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/tree/98f452ae43451bd13c66d9a9ef697f439c5e8a61), `q8` folder | `98f452ae43451bd13c66d9a9ef697f439c5e8a61` | 585 MB | `cohere-transcribe-2.0-nano-coreml` |
+| Cohere Transcribe 2 | [FluidInference/cohere-transcribe-2.0-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-coreml/tree/ac0591f6573091690500983ac4645e098f51cecc), `f16` folder | `ac0591f6573091690500983ac4645e098f51cecc` | 4.34 GB | `cohere-transcribe-2.0-coreml` |
 
 Each folder is stored in:
 
@@ -107,7 +107,7 @@ Each folder is stored in:
 ~/Library/Application Support/FluidAudio/Models/
 ```
 
-For the two Cohere models, the folder holds the files from the repository's `q8` or `f16` folder without that folder name: `vocab.json` plus the `cohere_encoder.mlmodelc` and `cohere_decoder_cache_external_v3.mlmodelc` folders. Keep the `.mlmodelc` folders intact. The [Mac Core ML checksums](model-recovery.md#checksums-cohere-transcribe-2-nano-on-a-mac) list every file.
+For the two Cohere models, the folder holds these files from the repository's `q8` or `f16` folder, without that folder name: `vocab.json` and `alignment_tokenizer.json`, plus the `cohere_encoder_v3.mlmodelc`, `cohere_decoder_cache_external_v4.mlmodelc` and `cohere_alignment_head.mlmodelc` folders. The repository holds other files that Whisperstream does not use; leave them out. Keep the `.mlmodelc` folders intact. The [Mac Core ML checksums](model-recovery.md#checksums-cohere-transcribe-2-nano-on-a-mac) list every file.
 
 If you moved models with **Model storage location**, these folders are under the folder you chose. To restore one without downloading, copy its complete folder from a working Mac's backup into that location. Otherwise, let Whisperstream download it again.
 
@@ -144,11 +144,13 @@ preprocessor.onnx
 encoder.int8.onnx
 decoder.int8.onnx
 tokens.txt
+alignment_head.onnx
+alignment_tokenizer.json
 ```
 
-**Pinned source:** [whisperstream/cohere-transcribe-2-nano-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8/tree/744d0bb6d012f17a6c498cccbce5eaf53a567680)
+**Pinned source:** [whisperstream/cohere-transcribe-2-nano-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8/tree/80666d48ba9bcc6820656e0c54502b41625a97d1)
 
-**Revision:** `744d0bb6d012f17a6c498cccbce5eaf53a567680`
+**Revision:** `80666d48ba9bcc6820656e0c54502b41625a97d1`
 
 The repository also holds LICENSE, NOTICE, README.md and build-receipt.json. The app downloads only the required files, but keep the others with a manual backup. There is no GitHub archive or other compatible export, so restore from a backup of a working installation if the pinned source is unavailable.
 
@@ -172,13 +174,15 @@ encoder.int8.onnx
 encoder.int8.onnx.data
 decoder.int8.onnx
 tokens.txt
+alignment_head.onnx
+alignment_tokenizer.json
 ```
 
 Keep `encoder.int8.onnx.data` beside `encoder.int8.onnx`. The `.data` file contains most of the encoder weights and is required. Nano's files cannot replace these, even where the names match.
 
-**Pinned source:** [whisperstream/cohere-transcribe-2-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-int8/tree/e48e1ab169797e62d37dec585f9950f10da6d965)
+**Pinned source:** [whisperstream/cohere-transcribe-2-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-int8/tree/aa113664fbaacb8cd1f6e8441e1de5886d9882f2)
 
-**Revision:** `e48e1ab169797e62d37dec585f9950f10da6d965`
+**Revision:** `aa113664fbaacb8cd1f6e8441e1de5886d9882f2`
 
 The repository holds the same accompanying files as Nano's. There is no GitHub archive or other compatible export.
 
@@ -543,10 +547,10 @@ ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910
 f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362
 ```
 
-**`encoder.int8.onnx`** (498,042,132 bytes)
+**`encoder.int8.onnx`** (498,042,376 bytes)
 
 ```text
-4eb3f8f659b2fe993bee209a9a66554cefe011cb34ffc47a3b8e9f41e461f1cc
+ba5cc589edaa651884a5ebfd20434bfbea590d6bfb690717fb9e132b9cffefec
 ```
 
 **`decoder.int8.onnx`** (142,881,678 bytes)
@@ -561,6 +565,18 @@ cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181
 bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b
 ```
 
+**`alignment_head.onnx`** (53,811,311 bytes)
+
+```text
+7fa78acacceb734596b73bc552d3a251e81235e5eea2005caebb29fc14a7fe22
+```
+
+**`alignment_tokenizer.json`** (1,639,617 bytes)
+
+```text
+f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587
+```
+
 ### Checksums: Cohere Transcribe 2
 
 **`preprocessor.onnx`** (1,192,392 bytes)
@@ -569,10 +585,10 @@ bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b
 f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362
 ```
 
-**`encoder.int8.onnx`** (8,856,343 bytes)
+**`encoder.int8.onnx`** (8,856,587 bytes)
 
 ```text
-d0c949c9154f5e70e1b800ecc17dd7b2fef2199f69c8f3da8833a39e5fc56c4a
+a697be530dc5ecf6d08863788169f2385aaa723ced6c6126571e3dcb99371888
 ```
 
 **`encoder.int8.onnx.data`** (2,705,631,232 bytes)
@@ -591,6 +607,18 @@ d0c949c9154f5e70e1b800ecc17dd7b2fef2199f69c8f3da8833a39e5fc56c4a
 
 ```text
 bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b
+```
+
+**`alignment_head.onnx`** (84,983,919 bytes)
+
+```text
+f03aa68205981629e865ee80a17d09b956e3646ba117bea25721906e1c9715a1
+```
+
+**`alignment_tokenizer.json`** (1,639,617 bytes)
+
+```text
+f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587
 ```
 
 ### Checksums: Cohere Transcribe 1
@@ -657,16 +685,22 @@ Paths are relative to `cohere-transcribe-2.0-nano-coreml`.
 
 | File | Bytes | SHA256 |
 | --- | --- | --- |
-| `cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin` | 243 | `59e1059c7766ca10b1bb9117628781d57bbce5109e99dd43a8bef008ddcc62ad` |
-| `cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin` | 1,127 | `4aee9019bf9be03b38543480feb7a76e01a415762bd96474f8f2f591705dd277` |
-| `cohere_decoder_cache_external_v3.mlmodelc/metadata.json` | 8,727 | `2b0cea92a591f7870656c67c443da500fd7fcaae1cdb9988f09d077533e8cf45` |
-| `cohere_decoder_cache_external_v3.mlmodelc/model.mil` | 198,499 | `664cb97f69c9385d15f3fec2d14dea3fb67bd0d69fed42cbcc83d88182a34d4f` |
-| `cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin` | 167,981,120 | `466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f` |
-| `cohere_encoder.mlmodelc/analytics/coremldata.bin` | 243 | `c150fc09c261bf8463ba41155267c03c19dbf2be7312077f32c618e26aee574d` |
-| `cohere_encoder.mlmodelc/coremldata.bin` | 540 | `576fc238202d7677759121887a2fc97c904a330cafc08d40dbf77b4d83608769` |
-| `cohere_encoder.mlmodelc/metadata.json` | 2,869 | `f8514a5765b65fcb6851df62365d1d93b1f2399b587834039532d6e4bf3ee5de` |
-| `cohere_encoder.mlmodelc/model.mil` | 1,301,280 | `2b6bcd7b39131ff3b87268781fdcaa14a8c13cef2fd6cb8b48500e23be20c5b8` |
-| `cohere_encoder.mlmodelc/weights/weight.bin` | 359,977,728 | `6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475` |
+| `alignment_tokenizer.json` | 1,639,617 | `f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587` |
+| `cohere_alignment_head.mlmodelc/analytics/coremldata.bin` | 243 | `80194757ad5bf93ade57a102ee9c1dd9af4537eb0d7090d47fcd88b0c2100f4f` |
+| `cohere_alignment_head.mlmodelc/coremldata.bin` | 738 | `3477c0b78200a83872070a506e9dd0ab75118866750d23a3dccd5e35e4960abe` |
+| `cohere_alignment_head.mlmodelc/metadata.json` | 3,485 | `55194e468d8359eb432a81b07a4cabe459aeaac8b75d777457e10eb862c206b3` |
+| `cohere_alignment_head.mlmodelc/model.mil` | 55,308 | `7574ddbac4741b9bcd635998a5f2f1111e0d191db3e5e971de5c6fc900e54561` |
+| `cohere_alignment_head.mlmodelc/weights/weight.bin` | 53,796,416 | `f7d7d7f7b0554a406c1955d85b8a018df8e9460b08c18aae1d60f19a93540f2e` |
+| `cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin` | 243 | `a41164899ccfa5303fe62d87796f4bf5df43bb415d72abc46f7b88c8b9d0cb08` |
+| `cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin` | 1,127 | `00c43be36ed504cc3a3b32c1e7b16e8ed41c9d8e55fdcf4a16f7def5a191cbba` |
+| `cohere_decoder_cache_external_v4.mlmodelc/metadata.json` | 8,703 | `75d4b5b4eaa8b5f590ec34092cb14fbf9b48de09f726930c09ddceb14c357008` |
+| `cohere_decoder_cache_external_v4.mlmodelc/model.mil` | 193,766 | `e01bc229146924fb5a8f5aa72f104dfd263ebe360189cc4a99815296ce29d386` |
+| `cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin` | 167,981,120 | `466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f` |
+| `cohere_encoder_v3.mlmodelc/analytics/coremldata.bin` | 243 | `c467108ec9242bedfdc18019cd433fd7af1aeaeee579b1ca7282f7cb78cc0287` |
+| `cohere_encoder_v3.mlmodelc/coremldata.bin` | 758 | `a8a91233101c67e7cf5b20651960075b78cb84ddfefe5ddcbf2ff364c1505192` |
+| `cohere_encoder_v3.mlmodelc/metadata.json` | 3,600 | `35483b73da322692e7900ed793e8aa8430a89da6bc436f021fee4d32a2e4a5ab` |
+| `cohere_encoder_v3.mlmodelc/model.mil` | 1,276,775 | `f3e39a468d1056b3aaab655dc1d4a56fc51052c50f5ca75c647e4e72e7b1461a` |
+| `cohere_encoder_v3.mlmodelc/weights/weight.bin` | 359,977,728 | `6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475` |
 | `vocab.json` | 322,131 | `43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076` |
 
 ### Checksums: Cohere Transcribe 2 on a Mac
@@ -675,16 +709,22 @@ Paths are relative to `cohere-transcribe-2.0-coreml`.
 
 | File | Bytes | SHA256 |
 | --- | --- | --- |
-| `cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin` | 243 | `ceee88110bdce7450ccb21e0f7286af986c5acb8f6e7721488776845c14e947f` |
-| `cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin` | 1,623 | `d9a0aa9779e24b34c2ea1b26b6dd64aad71794c0f5ae46ddc7e7f212e601555d` |
-| `cohere_decoder_cache_external_v3.mlmodelc/metadata.json` | 13,820 | `b6129b912736a3bdfe623f6250a867bdf6f195b462bbcbdd73dcc5ca61738fc5` |
-| `cohere_decoder_cache_external_v3.mlmodelc/model.mil` | 384,935 | `55ba0e3730db1446d0fe64ec5bebc6e747acb13643ef199c10b97399cd9b588e` |
-| `cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin` | 302,232,128 | `d71006f19f7e9cd97f866df295583a691e7613a2de032f30d108628291e433b0` |
-| `cohere_encoder.mlmodelc/analytics/coremldata.bin` | 243 | `36d7fd4ffdf65c7ce919526544c90c3f3676b511b2bc64fd28105de67568f1d2` |
-| `cohere_encoder.mlmodelc/coremldata.bin` | 540 | `fa871747683994d31cb6458a4a0a3628a33cf24ce6d8dedc61475d2d63d2f1e3` |
-| `cohere_encoder.mlmodelc/metadata.json` | 2,813 | `f51096fb5eac61672ab66a69614ec5eef7f1b31ce706b42f40f61d44e1df08c9` |
-| `cohere_encoder.mlmodelc/model.mil` | 2,321,010 | `2d40435845772c5c5295200276528a98d0e86517376208648fd9e43792c91953` |
-| `cohere_encoder.mlmodelc/weights/weight.bin` | 3,949,896,320 | `60d281eac35b82692881902d0bdb6cb2eeadd0ccd9d56268f69a350f764fac25` |
+| `alignment_tokenizer.json` | 1,639,617 | `f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587` |
+| `cohere_alignment_head.mlmodelc/analytics/coremldata.bin` | 243 | `3dca19976f6a69fa514335ab7f7d331e4764de30a667963d1951167eca972fab` |
+| `cohere_alignment_head.mlmodelc/coremldata.bin` | 738 | `318109c67e3d342972041797efc749e355e759c0638537a92fdd82f5d8572e9d` |
+| `cohere_alignment_head.mlmodelc/metadata.json` | 3,489 | `2329a33037e1c8becdfae15239b66eccc614d0e842d8d6cb77e2f7cab386acbe` |
+| `cohere_alignment_head.mlmodelc/model.mil` | 55,317 | `8e8d58c43a7e0bbab28ab546fe5cf4f53386091d395e6c496b44c0595844f839` |
+| `cohere_alignment_head.mlmodelc/weights/weight.bin` | 84,969,024 | `c2b334e9ea35e62542153ff8e3408cf215150f1257641a3cc64979ec2b91617f` |
+| `cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin` | 243 | `7814dded2fa1a5524e30dd2e87934ec579a8c0b5fb3341d291a5f90503e48330` |
+| `cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin` | 1,623 | `2461fb31228666b2549d11e941bee7ce44c573ea67d35d9edf1d27d129b615ba` |
+| `cohere_decoder_cache_external_v4.mlmodelc/metadata.json` | 13,796 | `a198213d7a1073798dc459314c8e88659749b090f3caff2efee2b46baefefc1e` |
+| `cohere_decoder_cache_external_v4.mlmodelc/model.mil` | 375,594 | `bd8c92dc04b7ec56b48af6f34590939ac11b424853c1db406d408357d7703394` |
+| `cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin` | 302,232,128 | `d71006f19f7e9cd97f866df295583a691e7613a2de032f30d108628291e433b0` |
+| `cohere_encoder_v3.mlmodelc/analytics/coremldata.bin` | 243 | `699b1f2afbe09908a18ef8687ef5a1eeb1cee9904fe6cb2a8a703e8e82168c0c` |
+| `cohere_encoder_v3.mlmodelc/coremldata.bin` | 758 | `cf06615b0fd4142d70ad106540b98c46118774275a802baa4276d3ee1e16df14` |
+| `cohere_encoder_v3.mlmodelc/metadata.json` | 3,548 | `14acc0ede98484a08d9a41ebae8251a156cf6ed187ab6ce73167db42152c5a53` |
+| `cohere_encoder_v3.mlmodelc/model.mil` | 2,272,105 | `fa911ab22e2bd70f261a1ed79114acce9f7dea8184dcde4b22316ecec6dcd6c1` |
+| `cohere_encoder_v3.mlmodelc/weights/weight.bin` | 3,949,896,320 | `60d281eac35b82692881902d0bdb6cb2eeadd0ccd9d56268f69a350f764fac25` |
 | `vocab.json` | 322,131 | `43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076` |
 
 ## Keep a recovery backup

@@ -4,13 +4,13 @@ scope = "shipped-macos-native-helper"
 [[dependency]]
 name = "FluidAudio"
 source = "https://github.com/FluidInference/FluidAudio.git"
-revision = "c95fd7a2b744a70d6c58631093d5b6f8eabc81cd"
-swift_fluidaudio_version = "0.18.6"
+revision = "21da845be254c736aa7f02e68e0b5e129f8deb6f"
+swift_fluidaudio_version = "0.18.6+main-21da845"
 enabled_traits = ["Diarizer"]  # TTS and the prebuilt NemoTextProcessing binary are not linked
 declared_license = "Apache-2.0"
 tracked_license_text = true
 distribution_status = "REVIEWED_NOTICES_IN_THIRD_PARTY_LICENSES"
-review = "2026-12-08 closure check of FluidAudio 0.18.6 (c8b41f98..c95fd7a2) with the Diarizer trait: LICENSE sha256 and ThirdPartyLicenses unchanged, no new linked third-party code; the NemoTextProcessing binary moved to v0.3.4 and stays unlinked. Notices in THIRD_PARTY_LICENSES.txt"
+review = "2026-12-11 closure check of untagged FluidAudio main (c95fd7a2..21da845, 5 Cohere commits incl. #1243 and #1247), pinned for 2.2.0 to pick up the x*x Core ML re-exports (#1242): LICENSE sha256 and ThirdPartyLicenses unchanged, Package.resolved unchanged (no dependencies), the only manifest change adds a Cohere fixture to the FluidAudioTests target; new library code (CohereWordAligner, Float16Conversion) is FluidInference Apache-2.0 with no third-party attribution. Prior: 2026-12-08 check of 0.18.6 (c8b41f98..c95fd7a2). Notices in THIRD_PARTY_LICENSES.txt"
 license_sha256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
 notice_file = "none"
 linked_third_party = [

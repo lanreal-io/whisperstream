@@ -4,7 +4,7 @@
   "assets": [
     {
       "path": "frontend/src/assets/documentation/Whisperstream-Documentation.pdf",
-      "sha256": "d4341053fbee9d5bbc76d9e3758623b933158e94af2940520af670964f4f2d00",
+      "sha256": "67c0bc2cde7ccc065d13978080a5acb542b1166f6dc89310915b6c0c04610fbf",
       "generator": "npm --prefix docs/offline/toolchain run docs:offline"
     },
     {

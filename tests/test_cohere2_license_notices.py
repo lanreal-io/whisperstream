@@ -36,6 +36,9 @@ def test_mac_coreml_notices_match_the_pinned_lifecycle_assets():
     output = text.text()
     for asset in (COHERE2_NATIVE_ASSET, COHERE2_NANO_NATIVE_ASSET):
         assert f"Source    : https://huggingface.co/{asset.repository}\nRevision  : {asset.revision}\n" in output
-        assert f"{asset.source_prefix}vocab.json" in output
+        # Every top-level file or folder the lifecycle pins is named.
+        for top in {item.path.split("/", 1)[0] for item in asset.inventory}:
+            suffix = "/" if top.endswith(".mlmodelc") else ""
+            assert f"{asset.source_prefix}{top}{suffix}" in output
     names = {row[1] for row in rows.all_rows() if row[3] == "Apache-2.0"}
     assert {"Cohere Transcribe 2 (Core ML)", "Cohere Transcribe 2 Nano (Core ML)"} <= names

@@ -631,9 +631,9 @@ def _section2_native(txt: TxtBuilder, rows: Rows) -> None:
     emit_native(
         "FluidAudio", "FluidInference", "Apache-2.0",
         "https://github.com/FluidInference/FluidAudio", APACHE_FILE,
-        version="0.18.6",
+        version="0.18.6+main-21da845",
         provenance=(
-            "Revision: c95fd7a2b744a70d6c58631093d5b6f8eabc81cd",
+            "Revision: 21da845be254c736aa7f02e68e0b5e129f8deb6f",
             "Package traits: Diarizer only (TTS and NemoTextProcessing not linked)",
             "Includes code derived from: VBx (Copyright 2021-2024 BUT Speech@FIT, Apache-2.0); "
             "NVIDIA NeMo (Copyright NVIDIA Corporation, Apache-2.0); LocalVQE (localai-org, Apache-2.0)",
@@ -643,7 +643,7 @@ def _section2_native(txt: TxtBuilder, rows: Rows) -> None:
         "fastcluster (via FluidAudio FastClusterWrapper)", "Daniel Müllner; Google Inc.",
         "BSD-2-Clause", "https://github.com/fastcluster/fastcluster",
         LICENSE_TEXTS_DIR / "fastcluster-bsd2.txt",
-        provenance=("Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.6",),
+        provenance=("Notice: ThirdPartyLicenses/fastcluster-LICENSE.md in FluidAudio 0.18.6+main-21da845",),
     )
     emit_native(
         "FunASR-derived code (via FluidAudio)", "FunASR", "MIT",
@@ -1481,9 +1481,9 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     # per-file SHA-256 in macos_model_lifecycle.py.
     for name, repo, revision, folder, precision in (
         ("Cohere Transcribe 2", "cohere-transcribe-2.0-coreml",
-         "3e9a4f2e3a86282173b26554533434beae79d29e", "f16", "FP16"),
+         "ac0591f6573091690500983ac4645e098f51cecc", "f16", "FP16"),
         ("Cohere Transcribe 2 Nano", "cohere-transcribe-2.0-nano-coreml",
-         "e662d2c9cf781c4a6303f023d99999e8acfcbe87", "q8", "INT8"),
+         "98f452ae43451bd13c66d9a9ef697f439c5e8a61", "q8", "INT8"),
     ):
         txt.line(SUB_SEP)
         txt.line(f"Component : {name} (Core ML conversion, downloaded on demand, Mac)")
@@ -1491,7 +1491,8 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         txt.line("License   : Apache-2.0")
         txt.line(f"Source    : https://huggingface.co/FluidInference/{repo}")
         txt.line(f"Revision  : {revision}")
-        txt.line(f"Files     : {folder}/cohere_encoder.mlmodelc/, {folder}/cohere_decoder_cache_external_v3.mlmodelc/,")
+        txt.line(f"Files     : {folder}/cohere_encoder_v3.mlmodelc/, {folder}/cohere_decoder_cache_external_v4.mlmodelc/,")
+        txt.line(f"            {folder}/cohere_alignment_head.mlmodelc/, {folder}/alignment_tokenizer.json,")
         txt.line(f"            {folder}/vocab.json")
         txt.line(f"Origin    : converted from CohereLabs/{repo.removesuffix('-coreml')}")
         txt.line(SUB_SEP)

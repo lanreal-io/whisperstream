@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-const REVISION: &str = "c95fd7a2b744a70d6c58631093d5b6f8eabc81cd";
+const REVISION: &str = "21da845be254c736aa7f02e68e0b5e129f8deb6f";
 fn root() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")) }
 
 #[test]
@@ -51,6 +51,14 @@ fn cohere_bridge_loads_cached_models_and_owns_json_lifetime() {
     assert!(!swift.contains("downloadAndLoad("));
     assert!(!swift.contains("DownloadUtils"));
     assert!(swift.contains("ws_cohere_free"));
+    // Only the `x * x` re-exports (FluidAudio#1242): the fp16 `pow` encoder
+    // and v3 decoder decode garbage on some Neural Engines.
+    assert!(swift.contains("decoderVariant: .v4"));
+    assert!(!swift.contains("decoderVariant: .v3"));
+    let worker = fs::read_to_string(root().join("src/worker.rs")).unwrap();
+    assert!(worker.contains("\"cohere_encoder_v3.mlmodelc/model.mil\""));
+    assert!(worker.contains("\"cohere_decoder_cache_external_v4.mlmodelc/model.mil\""));
+    assert!(!worker.contains("\"cohere_encoder.mlmodelc/"));
     let rust = fs::read_to_string(root().join("src/bridge.rs")).unwrap();
     assert!(rust.contains("ws_cohere_free(output)"));
     let policy = fs::read_to_string(root().join("license-audit.toml")).unwrap();

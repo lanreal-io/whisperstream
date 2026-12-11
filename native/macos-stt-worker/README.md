@@ -7,8 +7,9 @@ supervisor. The Unit 01 fixture canary remains available through `--fixture` for
 direct bridge checks.
 
 The original Swift FFI in `swift/WhisperstreamAsrBridge.swift` depends directly
-on Apache-2.0 FluidAudio `0.18.6`, revision
-`c95fd7a2b744a70d6c58631093d5b6f8eabc81cd`, with only its `Diarizer` package
+on Apache-2.0 FluidAudio untagged `main` (after `0.18.6`), revision
+`21da845be254c736aa7f02e68e0b5e129f8deb6f` (pinned for 2.2.0 to load the
+Cohere `x * x` re-exports, FluidAudio#1242), with only its `Diarizer` package
 trait enabled (TTS and the prebuilt NeMo text-normalization library are not
 linked; this needs Swift tools 6.2). `Package.resolved` freezes that revision. The former `fluidaudio-rs` dependency is removed; none of its wrapper
 implementation is copied or linked. The compiled closure (FluidAudio, fastcluster and FunASR-derived code) was
@@ -40,8 +41,16 @@ accepts exactly these fields and warms the model with one silent decode:
 ```
 
 It advertises `preview` (text metadata) and dynamic `language_hint`; `transcribe`
-accepts `language_override`. Word timings are absent because the 2.0 exports
-carry no alignment heads.
+accepts `language_override`. Final `transcribe` replies carry word timings in
+Parakeet's shape (`tokens`, `timestamps`, `durations`, one `▁word` token per
+word) from FluidAudio's 2.0 alignment head, which runs on CPU and GPU; the
+worker refuses to load a folder without the head and its tokenizer. `preview`
+replies stay text-only.
+
+`build.rs` adds an rpath to `/usr/lib/swift`: below a macOS 12 deployment
+target Swift links its concurrency runtime through `@rpath`, and the binary
+would otherwise abort at launch. Packaging and the commands below set
+`MACOSX_DEPLOYMENT_TARGET=14.0`, which links it directly.
 
 The model cache is selected only by the child process's isolated `HOME` and
 `CFFIXED_USER_HOME`. For Parakeet, preview and language hints are absent

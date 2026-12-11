@@ -108,7 +108,9 @@ DETECT_LANGUAGE = "auto"
 NEW_INSTALLS_DETECT_LANGUAGE = False
 # Platforms (sys.platform values) whose Transcribe 2 runtime can decode with
 # detection. Elsewhere the setting is kept but decodes use the set language.
-DETECT_LANGUAGE_PLATFORMS: frozenset[str] = frozenset()
+DETECT_LANGUAGE_PLATFORMS: frozenset[str] = frozenset({
+    "darwin",  # FluidAudio: macos_stt_manager sends no language (<|unklang|>)
+})
 
 
 def decode_language(artifact: str, language: str | None, detect: bool) -> str | None:

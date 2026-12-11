@@ -21,9 +21,16 @@ private final class CohereHandle {
                 // Encoder and decoder stay on the Neural Engine (FluidAudio's
                 // default): on the GPU the encoder weights are materialised at
                 // full precision and resident memory grows by gigabytes.
+                // The `x * x` re-exports only (FluidAudio#1242): an explicit
+                // v4 never falls back to the v3 decoder, and FluidAudio picks
+                // cohere_encoder_v3, which the worker requires. Word
+                // timestamps load the FP32 alignment head on CPU and GPU (off
+                // the Neural Engine) from cohere_alignment_head.mlmodelc and
+                // alignment_tokenizer.json, which the worker also requires.
                 loaded = try await CoherePipeline.loadModels(
                     encoderDir: root, decoderDir: root, vocabDir: root,
-                    model: model, decoderVariant: .v3)
+                    model: model, decoderVariant: .v4, wordTimestamps: true,
+                    alignmentComputeUnits: .cpuAndGPU)
             } catch { /* Rust publishes only a fixed content-free error. */ }
         }
         completed.wait()
@@ -51,13 +58,62 @@ private final class CohereHandle {
                 let result = try await pipeline.transcribeLong(
                     audio: samples, models: models, language: hint,
                     transcriptMode: transcriptMode)
-                // No word timings: the 2.0 alignment heads are not exported.
-                output = try JSONSerialization.data(withJSONObject: ["text": result.text])
+                var body: [String: Any] = ["text": result.text]
+                if let timed = Self.wordTokens(text: result.text, timings: result.wordTimings,
+                                               duration: Double(samples.count) / 16_000) {
+                    body["tokens"] = timed.tokens
+                    body["timestamps"] = timed.starts
+                    body["durations"] = timed.durations
+                }
+                output = try JSONSerialization.data(withJSONObject: body)
             } catch { /* Transcript/audio/error content never reaches logs. */ }
         }
         completed.wait()
         guard let output = output, let encoded = String(data: output, encoding: .utf8) else { return nil }
         return strdup(encoded)
+    }
+}
+
+extension CohereHandle {
+    /// One `▁word` token per whitespace word of `text`, timed by FluidAudio's
+    /// aligned words, in the sherpa token shape Parakeet already sends. The
+    /// aligner skips words with no CTC labels (punctuation alone); those get a
+    /// zero-length time at the previous word's end so the tokens still rejoin
+    /// to exactly `text`. Any other mismatch (a no-space script, a stitched
+    /// long-form cut) returns nil and the parent spaces words evenly.
+    static func wordTokens(text: String, timings: [WordTiming]?, duration: Double)
+        -> (tokens: [String], starts: [Double], durations: [Double])? {
+        // TRANSCRIPT DATA - DO NOT LOG.
+        guard let timings, !timings.isEmpty else { return nil }
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var tokens: [String] = []
+        var starts: [Double] = []
+        var durations: [Double] = []
+        var next = 0
+        var cursor = 0.0
+        for word in words {
+            if next < timings.count, timings[next].word == word {
+                let timing = timings[next]
+                next += 1
+                let start = max(cursor, timing.startTime)
+                let end = min(max(start, timing.endTime), duration)
+                guard start.isFinite, end.isFinite, start < duration else { return nil }
+                tokens.append("\u{2581}" + word)
+                starts.append(start)
+                durations.append(end - start)
+                cursor = start
+            } else {
+                // Only label-free words may go untimed.
+                guard word.unicodeScalars.allSatisfy({ !CharacterSet.alphanumerics.contains($0) }),
+                      cursor < duration else { return nil }
+                let at = starts.last.map { start in min(start + durations.last!, duration) } ?? cursor
+                tokens.append("\u{2581}" + word)
+                starts.append(max(cursor, min(at, duration - 0.001)))
+                durations.append(0)
+                cursor = starts.last!
+            }
+        }
+        return next == timings.count && !tokens.isEmpty ? (tokens, starts, durations) : nil
     }
 }
 

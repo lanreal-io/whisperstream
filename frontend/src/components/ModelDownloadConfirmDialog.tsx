@@ -23,7 +23,7 @@ const COHERE_DOWNLOAD_SIZES: Partial<Record<ActiveSttArtifact, string>> = {
 };
 const MAC_COHERE_DOWNLOAD_SIZES: Partial<Record<ActiveSttArtifact, string>> = {
   ...COHERE_DOWNLOAD_SIZES,
-  "cohere-transcribe-2-nano": "530 MB",
+  "cohere-transcribe-2-nano": "585 MB",
   "cohere-transcribe-2": "4.3 GB",
 };
 

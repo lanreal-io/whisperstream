@@ -48,10 +48,13 @@ def _mini(asset, files: dict[str, bytes]):
 
 PARAKEET, PARAKEET_FILES = _mini(PARAKEET_V3_NATIVE_ASSET, {"Encoder.mlmodelc/model.mil": b"parakeet"})
 NANO, NANO_FILES = _mini(COHERE2_NANO_NATIVE_ASSET, {
-    "cohere_encoder.mlmodelc/model.mil": b"nano-encoder",
+    "cohere_encoder_v3.mlmodelc/model.mil": b"nano-encoder",
     "vocab.json": b"{}",
+    "cohere_alignment_head.mlmodelc/model.mil": b"nano-alignment-head",
+    "alignment_tokenizer.json": b'{"model": {}}',
 })
-LARGE, LARGE_FILES = _mini(COHERE2_NATIVE_ASSET, {"cohere_encoder.mlmodelc/model.mil": b"large"})
+ALIGNMENT_FILES = ("cohere_alignment_head.mlmodelc/model.mil", "alignment_tokenizer.json")
+LARGE, LARGE_FILES = _mini(COHERE2_NATIVE_ASSET, {"cohere_encoder_v3.mlmodelc/model.mil": b"large"})
 
 
 class _Response:
@@ -136,15 +139,23 @@ def test_production_pins_are_exact_and_distinct():
         assert all(len(item.sha256) == 64 for item in asset.inventory)
     for asset in (COHERE2_NANO_NATIVE_ASSET, COHERE2_NATIVE_ASSET):
         paths = {item.path for item in asset.inventory}
-        # Exactly what the native worker loads: compiled models and vocab.
-        assert "vocab.json" in paths
-        assert "cohere_encoder.mlmodelc/weights/weight.bin" in paths
-        assert "cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin" in paths
+        # Exactly what the native worker loads: the `x * x` re-exports
+        # (encoder v3, decoder v4), vocab and the word-timestamp head and
+        # tokenizer. The fp16 `pow` exports (FluidAudio#1242) stay out.
+        assert {path.split("/", 1)[0] for path in paths} == {
+            "cohere_encoder_v3.mlmodelc", "cohere_decoder_cache_external_v4.mlmodelc", "vocab.json",
+            "cohere_alignment_head.mlmodelc", "alignment_tokenizer.json",
+        }
+        assert "cohere_encoder_v3.mlmodelc/weights/weight.bin" in paths
+        assert "cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin" in paths
+        assert "cohere_alignment_head.mlmodelc/weights/weight.bin" in paths
         assert not any(".mlpackage" in path for path in paths)
     assert COHERE2_NANO_NATIVE_ASSET.source_prefix == "q8/"
     assert COHERE2_NATIVE_ASSET.source_prefix == "f16/"
-    assert COHERE2_NANO_NATIVE_ASSET.size_bytes == 529_794_507
-    assert COHERE2_NATIVE_ASSET.size_bytes == 4_255_175_806
+    assert COHERE2_NANO_NATIVE_ASSET.revision == "98f452ae43451bd13c66d9a9ef697f439c5e8a61"
+    assert COHERE2_NATIVE_ASSET.revision == "ac0591f6573091690500983ac4645e098f51cecc"
+    assert COHERE2_NANO_NATIVE_ASSET.size_bytes == 585_262_001
+    assert COHERE2_NATIVE_ASSET.size_bytes == 4_341_786_917
 
 
 def test_acquire_installs_only_the_requested_asset(storage):
@@ -196,11 +207,87 @@ def test_relocation_refuses_a_destination_holding_any_asset_folder(storage, tmp_
 
 
 def test_source_requests_allow_each_pinned_asset_path_only():
-    nano_url = COHERE2_NANO_NATIVE_ASSET.url(COHERE2_NANO_NATIVE_ASSET.inventory[0])
+    decoder = next(item for item in COHERE2_NANO_NATIVE_ASSET.inventory
+                   if item.path.startswith("cohere_decoder_cache_external_v4.mlmodelc/"))
+    nano_url = COHERE2_NANO_NATIVE_ASSET.url(decoder)
     _validate_fluidaudio_request(httpx.Request("GET", nano_url))
-    unpinned = nano_url.replace("cohere_decoder_cache_external_v3.mlmodelc", "cohere_decoder_cache_external.mlmodelc")
+    assert "cohere_decoder_cache_external_v4.mlmodelc" in nano_url
+    unpinned = nano_url.replace("cohere_decoder_cache_external_v4.mlmodelc", "cohere_decoder_cache_external_v3.mlmodelc")
     with pytest.raises(RuntimeError):
         _validate_fluidaudio_request(httpx.Request("GET", unpinned))
     other_revision = nano_url.replace(COHERE2_NANO_NATIVE_ASSET.revision, "main")
     with pytest.raises(RuntimeError):
         _validate_fluidaudio_request(httpx.Request("GET", other_revision))
+
+
+def test_install_holding_the_pow_exports_is_replaced_by_the_next_download(storage, monkeypatch):
+    """An install from the earlier pins (fp16 `pow` exports, FluidAudio#1242)
+    reads as not downloaded, and acquiring replaces the whole folder, so the
+    old graphs never stay beside the re-exports."""
+    from whisperstream import macos_stt_manager
+
+    adapter, _ = _adapter(storage)
+    nano_root = fluid_model_root(storage.active_home, NANO.folder)
+    old_files = {
+        "cohere_encoder.mlmodelc/model.mil": b"pow-encoder",
+        "cohere_decoder_cache_external_v3.mlmodelc/model.mil": b"pow-decoder",
+        "vocab.json": b"{}",
+    }
+    for relative, body in old_files.items():
+        (nano_root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (nano_root / relative).write_bytes(body)
+
+    nano_ref = ModelAssetRef(NANO.asset_id, ModelFamily.STT)
+    assert adapter.snapshot(nano_ref).state is ModelState.PARTIAL
+    monkeypatch.setattr("whisperstream.macos_model_lifecycle.native_stt_asset_for_model", lambda _m: NANO)
+    monkeypatch.setattr(macos_stt_manager, "macos_native_model_root", lambda _m: nano_root)
+    assert macos_stt_manager.macos_native_model_present(ModelId.COHERE_TRANSCRIBE_2_NANO_INT8) is False
+
+    result = adapter.execute(_request(1, NANO))
+    assert (result.state, result.failure, result.changed) == (ModelState.READY, ModelFailure.NONE, True)
+    assert not (nano_root / "cohere_encoder.mlmodelc").exists()
+    assert not (nano_root / "cohere_decoder_cache_external_v3.mlmodelc").exists()
+    assert (nano_root / "cohere_encoder_v3.mlmodelc/model.mil").read_bytes() == b"nano-encoder"
+    assert macos_stt_manager.macos_native_model_present(ModelId.COHERE_TRANSCRIBE_2_NANO_INT8) is True
+
+
+def _write(root: Path, files: dict[str, bytes]) -> None:
+    for relative, body in files.items():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_bytes(body)
+
+
+def test_install_missing_the_alignment_files_reads_as_not_downloaded(storage, monkeypatch):
+    """A folder from the text-only pin (no word-timestamp head or tokenizer)
+    is not a usable install: the worker requires both while timestamps are on."""
+    from whisperstream import macos_stt_manager
+
+    adapter, _ = _adapter(storage)
+    nano_root = fluid_model_root(storage.active_home, NANO.folder)
+    _write(nano_root, {k: v for k, v in NANO_FILES.items() if k not in ALIGNMENT_FILES})
+
+    assert adapter.snapshot(ModelAssetRef(NANO.asset_id, ModelFamily.STT)).state is ModelState.PARTIAL
+    monkeypatch.setattr("whisperstream.macos_model_lifecycle.native_stt_asset_for_model", lambda _m: NANO)
+    monkeypatch.setattr(macos_stt_manager, "macos_native_model_root", lambda _m: nano_root)
+    assert macos_stt_manager.macos_native_model_present(ModelId.COHERE_TRANSCRIBE_2_NANO_INT8) is False
+
+    (nano_root / ALIGNMENT_FILES[1]).write_bytes(NANO_FILES[ALIGNMENT_FILES[1]])
+    assert macos_stt_manager.macos_native_model_present(ModelId.COHERE_TRANSCRIBE_2_NANO_INT8) is False
+
+
+def test_acquire_downloads_only_files_the_folder_lacks(storage):
+    """Files already present with the pinned digest are kept; a stale one is replaced."""
+    adapter, client = _adapter(storage)
+    nano_root = fluid_model_root(storage.active_home, NANO.folder)
+    present = {k: v for k, v in NANO_FILES.items() if k not in ALIGNMENT_FILES}
+    present["vocab.json"] = b"stale"
+    _write(nano_root, present)
+
+    progress = []
+    result = adapter.execute(_request(1, NANO), on_progress=lambda p: progress.append(p.completed_bytes))
+    assert (result.state, result.failure, result.changed) == (ModelState.READY, ModelFailure.NONE, True)
+    fetched = sorted(url.rsplit("/q8/", 1)[1] for url in client.urls)
+    assert fetched == sorted([*ALIGNMENT_FILES, "vocab.json"])
+    assert (nano_root / "vocab.json").read_bytes() == b"{}"
+    assert adapter.snapshot(ModelAssetRef(NANO.asset_id, ModelFamily.STT)).verified is True
+    assert progress[-1] == NANO.size_bytes
