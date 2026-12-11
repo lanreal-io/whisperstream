@@ -146,6 +146,22 @@ def test_browser_reader_keeps_url_private_and_routes_exact_lowercase_host() -> N
     ).tier is ProfileRouteTier.SITE
 
 
+def test_browser_reader_accepts_chromium_schemeless_address() -> None:
+    # Chromium hides the scheme in its address bar by default.
+    adapter = MacosApplicationContextAdapter(
+        workspace=_Workspace(_observation()),
+        browser_location_reader=lambda _app: "Meet.Synthetic.Example.Test/abc-defg-hij",
+        browser_bundle_ids={"org.example.synthetic-browser"},
+    )
+    snapshot = adapter.capture(
+        11, ContextRequirement.APPLICATION_AND_BROWSER_PAGE
+    )
+
+    assert snapshot.status is ContextStatus.RESOLVED
+    assert snapshot.browser_page is not None
+    assert snapshot.browser_page.normalized_host == "meet.synthetic.example.test"
+
+
 def test_browser_reader_strips_only_leading_www_without_etld_folding() -> None:
     adapter = MacosApplicationContextAdapter(
         workspace=_Workspace(_observation()),
@@ -272,7 +288,14 @@ def test_missing_unrecognized_or_invalid_browser_identity_falls_through() -> Non
     assert unrecognized.status is ContextStatus.APPLICATION_ONLY
     reader.assert_not_called()
 
-    for value in (None, "", "localized address text", "file:///private/document"):
+    for value in (
+        None,
+        "",
+        "localized address text",
+        "file:///private/document",
+        "searchword",
+        "about:blank",
+    ):
         adapter = MacosApplicationContextAdapter(
             workspace=_Workspace(_observation()),
             browser_location_reader=lambda _app, value=value: value,

@@ -211,7 +211,7 @@ def register_meeting_routes(
             return blocked_response(request.url.path)
         meeting_detector = detector()
         if meeting_detector is None:
-            return {"state": "idle", "app": None, "icon": None}
+            return {"state": "idle", "app": None}
         return getattr(meeting_detector, action)()
 
     @api.get("/api/meetings/detection")

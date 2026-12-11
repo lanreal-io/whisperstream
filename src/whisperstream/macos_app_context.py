@@ -24,7 +24,6 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urlsplit
 
 from .app_context_contract import (
     ApplicationContextAdapter,
@@ -37,6 +36,7 @@ from .app_context_contract import (
     ContextSnapshot,
     ContextStatus,
 )
+from .browser_domain import extract_registrable_domain
 from .browser_favicons import (
     _FAVICON_MISS_TTL_SECONDS,
     _query_chromium,
@@ -676,6 +676,46 @@ class _NativeAccessibilityReader:
             return None
         return buffer.value.decode("utf-8")
 
+    def window_ids(
+        self, process_identifier: int, matches: Callable[[str], bool]
+    ) -> list[int] | None:
+        get_window = getattr(self._ax, "_AXUIElementGetWindow", None)
+        if get_window is None:
+            return None
+        get_window.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        get_window.restype = ctypes.c_int32
+        root = self._ax.AXUIElementCreateApplication(process_identifier)
+        if not root:
+            return None
+        self._deadline = time.monotonic() + _AX_READ_DEADLINE_SECONDS
+        windows = None
+        try:
+            windows = self._attribute(root, "AXWindows")
+            if not windows or self._cf.CFGetTypeID(windows) != self._cf.CFArrayGetTypeID():
+                return None
+            found: list[int] = []
+            for index in range(min(self._cf.CFArrayGetCount(windows), 32)):
+                window = self._cf.CFArrayGetValueAtIndex(windows, index)
+                if not window:
+                    continue
+                title_value = self._attribute(int(window), "AXTitle")
+                try:
+                    title = self._string(title_value) or ""
+                finally:
+                    if title_value:
+                        self._cf.CFRelease(title_value)
+                if not matches(title):
+                    continue
+                window_id = ctypes.c_uint32(0)
+                if get_window(window, ctypes.byref(window_id)) == 0 and window_id.value:
+                    found.append(int(window_id.value))
+            return found
+        finally:
+            self._deadline = 0.0
+            if windows:
+                self._cf.CFRelease(windows)
+            self._cf.CFRelease(root)
+
     def browser_location(
         self,
         application: _MacosApplicationObservation,
@@ -774,6 +814,22 @@ class _NativeAccessibilityReader:
             self._deadline = 0.0
             self._cancel_event = None
             self._cf.CFRelease(root)
+
+
+def _native_window_ids(
+    process_identifier: int, matches: Callable[[str], bool]
+) -> list[int] | None:
+    """Window IDs of an app's windows whose titles ``matches`` accepts.
+
+    Reads only the app's top-level window titles through Accessibility (no
+    Screen Recording) and returns only the matching windows' IDs; a title never
+    leaves this function. None when Accessibility or the window ID read is
+    unavailable, so the caller falls back to other signals.
+    """
+    try:
+        return _NativeAccessibilityReader().window_ids(process_identifier, matches)
+    except Exception:  # noqa: BLE001 - window identity is best effort
+        return None
 
 
 def _native_browser_location(application: _MacosApplicationObservation) -> str | None:
@@ -909,19 +965,9 @@ class _BrowserLocationWorker:
 
 
 def _host_from_location(value: object) -> str | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        parsed = urlsplit(value.strip())
-        if parsed.scheme.lower() not in {"http", "https"}:
-            return None
-        host = parsed.hostname
-        normalized = normalize_favicon_domain(host)
-        if normalized and normalized.startswith("www."):
-            normalized = normalized[4:]
-        return normalized or None
-    except (TypeError, ValueError, UnicodeError):
-        return None
+    """The address control's normalized host, by the shared omnibox guard."""
+
+    return extract_registrable_domain(value)
 
 
 def _local_favicon(home: Path, host: str) -> str | None:
