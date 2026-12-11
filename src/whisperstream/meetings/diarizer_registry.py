@@ -58,6 +58,8 @@ class DiarizerEngine:
     download or load models. ``stream``, when set, opens one channel's live
     session (``diarization.DiarizerStream``) from the same options, so speakers
     are labelled during the meeting; ``None`` means after-meeting only.
+    ``models_present``, when set, is a cheap check that ``ensure`` would not
+    download; ``None`` means the engine cannot tell (it is never prefetched).
     """
 
     id: str
@@ -65,6 +67,7 @@ class DiarizerEngine:
     ensure: Callable[..., Any]
     make: Callable[[], Diarizer]
     stream: Callable[[Any], DiarizerStream] | None = None
+    models_present: Callable[[], bool] | None = None
 
 
 _engines: dict[str, DiarizerEngine] = {}

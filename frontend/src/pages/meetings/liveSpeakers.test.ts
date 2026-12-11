@@ -89,6 +89,14 @@ describe("meeting.speakers event", () => {
     });
   });
 
+  it("carries a known speaker model state and drops an unknown one", () => {
+    const base = { type: "meeting.speakers", meeting_id: "m1", streaming: true, version: 1, spans: [] };
+    expect(parseMeetingEvent({ ...base, speaker_model: "downloading" })).toMatchObject({ speaker_model: "downloading" });
+    expect(parseMeetingEvent({ ...base, speaker_model: "unavailable" })).toMatchObject({ speaker_model: "unavailable" });
+    expect(parseMeetingEvent({ ...base, speaker_model: "ready" })).not.toHaveProperty("speaker_model");
+    expect(parseMeetingEvent({ ...base, speaker_model: "later" })).not.toHaveProperty("speaker_model");
+  });
+
   it("rejects a malformed span", () => {
     expect(
       parseMeetingEvent({ type: "meeting.speakers", meeting_id: "m1", streaming: true, version: 1, spans: [{ speaker_id: "s1" }] }),

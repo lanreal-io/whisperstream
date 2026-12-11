@@ -58,6 +58,12 @@ const LABELS_PROVISIONAL =
   "The transcript appears about 20 seconds behind the conversation. Whisperstream works out who said what when the meeting ends.";
 const LABELS_STREAMING =
   "The transcript appears about 20 seconds behind the conversation, and speakers are named about 30 seconds behind. You can name people as they appear.";
+// The speaker model a first meeting may still be waiting for. These stay up
+// while lines arrive: they are the only explanation of the missing speakers.
+const SPEAKER_MODEL_DOWNLOADING =
+  "Downloading the speaker model. Speakers are named once it finishes.";
+const SPEAKER_MODEL_UNAVAILABLE =
+  "Couldn't download the speaker model, so speakers won't be named during this meeting. Whisperstream tries again when the meeting ends.";
 
 interface LiveMeetingProps {
   meetingId: string;
@@ -115,7 +121,7 @@ export function LiveMeeting({ meetingId, state, elapsed, micLabel, mic, subscrib
         if (event.type === "meeting.transcript" && event.meeting_id === meetingId) {
           setLiveTurns((prev) => mergeTurns(prev, event.turns));
         } else if (event.type === "meeting.speakers" && event.meeting_id === meetingId) {
-          keepNewest({ streaming: event.streaming, version: event.version, spans: event.spans });
+          keepNewest({ streaming: event.streaming, version: event.version, spans: event.spans, speaker_model: event.speaker_model });
         } else if (event.type === "meetings.changed" && (event.meeting_id === meetingId || event.meeting_id === null)) {
           void refresh();
         }
@@ -130,6 +136,7 @@ export function LiveMeeting({ meetingId, state, elapsed, micLabel, mic, subscrib
     return identifying && liveSpeakers ? liveSpeakerTurns(merged, liveSpeakers.spans) : merged;
   }, [record, liveTurns, identifying, liveSpeakers]);
   const pending = identifying ? CHANNEL_SOURCES : undefined;
+  const speakerModel = liveSpeakers?.speaker_model ?? "ready";
   const allSpeakers = useMemo(
     () => orderedSpeakers(record?.speakers ?? [], turns, true).filter((s) => !identifying || !isChannelSpeaker(s.id)),
     [record, turns, identifying],
@@ -272,6 +279,10 @@ export function LiveMeeting({ meetingId, state, elapsed, micLabel, mic, subscrib
             />
             {identifying && <span className="text-[11px] text-steel">Their newest turns appear once they're identified.</span>}
           </div>
+        ) : speakerModel === "downloading" ? (
+          <Banner>{SPEAKER_MODEL_DOWNLOADING}</Banner>
+        ) : speakerModel === "unavailable" ? (
+          <Banner tone="warn">{SPEAKER_MODEL_UNAVAILABLE}</Banner>
         ) : turns.length === 0 ? (
           // Only while nothing has been transcribed: once lines arrive, the
           // "Not identified yet" headings carry the delay on their own.
@@ -300,6 +311,7 @@ export function LiveMeeting({ meetingId, state, elapsed, micLabel, mic, subscrib
           provisional
           typing
           pending={pending}
+          pendingIdentifying={speakerModel !== "downloading"}
           only={shownOnly}
           onNameClick={(id, anchor) => setRename({ id, anchor })}
         />

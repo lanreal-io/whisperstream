@@ -1,6 +1,10 @@
 """Live (streamed) speaker labels: feeding, fallbacks and the engine contract."""
 from __future__ import annotations
 
+import dataclasses
+import threading
+import time
+
 import numpy as np
 
 from whisperstream.meetings.diarization import DiarizerStream, SpeakerTurn
@@ -189,7 +193,7 @@ def test_a_broken_callback_never_stops_the_stream():
 
 def test_live_labels_keep_ids_in_arrival_order():
     labels = LiveSpeakerLabels()
-    assert labels.snapshot() == {"streaming": False, "version": 0, "spans": []}
+    assert labels.snapshot() == {"streaming": False, "version": 0, "spans": [], "speaker_model": "ready"}
     labels.start()
     labels.add("mic", [SpeakerTurn(4.0, 6.0, 1), SpeakerTurn(0.0, 2.0, 0)])
     # A computer turn that starts earlier never renumbers what was shown.
@@ -204,3 +208,59 @@ def test_live_labels_keep_ids_in_arrival_order():
     stopped = labels.stop()
     assert stopped is not None and stopped["streaming"] is False and len(stopped["spans"]) == 4
     assert labels.stop() is None
+
+
+def test_live_labels_carry_the_speaker_model_state():
+    labels = LiveSpeakerLabels()
+    labels.start()
+    snap = labels.set_speaker_model("downloading")
+    assert snap["speaker_model"] == "downloading" and snap["version"] == 2
+    assert labels.set_speaker_model("downloading") is None  # unchanged, nothing to send
+    stopped = labels.set_speaker_model("unavailable")
+    assert stopped is not None and stopped["speaker_model"] == "unavailable"
+    assert labels.stop()["speaker_model"] == "unavailable"
+
+
+def test_the_live_view_hears_the_model_is_downloading_then_ready():
+    from whisperstream.meetings.speaker_model import SpeakerModelDownloads
+
+    present = {"value": False}
+    release = threading.Event()
+    states: list[str] = []
+    base = engine([])
+
+    def ensure(progress_callback=None, cancel_event=None):
+        release.wait(5)
+        present["value"] = True
+        return "options"
+
+    slow = dataclasses.replace(base, ensure=ensure, models_present=lambda: present["value"])
+    live = LiveDiarization(slow, downloads=SpeakerModelDownloads(), on_model_state=states.append)
+    for start, audio in windows(40):
+        live.add_window("mic", start, audio)
+    deadline = time.monotonic() + 5
+    while not states and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert states == ["downloading"]
+    release.set()
+    assert live.finish({"mic": 40 * SR}) is not None
+    assert states == ["downloading", "ready"]
+
+
+def test_a_present_model_reports_nothing_and_a_failed_download_says_unavailable():
+    from whisperstream.meetings.speaker_model import SpeakerModelDownloads
+
+    states: list[str] = []
+    ready = dataclasses.replace(engine([]), models_present=lambda: True)
+    live = LiveDiarization(ready, downloads=SpeakerModelDownloads(), on_model_state=states.append)
+    for start, audio in windows(40):
+        live.add_window("mic", start, audio)
+    assert live.finish({"mic": 40 * SR}) is not None
+    assert states == []
+
+    failed: list[bool] = []
+    broken = dataclasses.replace(engine([], ensure_error=OSError("offline")), models_present=lambda: False)
+    live = LiveDiarization(broken, downloads=SpeakerModelDownloads(),
+                           on_model_state=states.append, on_failed=lambda: failed.append(True))
+    assert live.finish({"mic": 0}) is None
+    assert states == ["downloading", "unavailable"] and failed == [True]

@@ -164,6 +164,36 @@ describe("LiveMeeting streamed speakers", () => {
   });
 });
 
+describe("LiveMeeting speaker model", () => {
+  it("says the speaker model is downloading and heads lines with their source only", async () => {
+    mocked.getMeeting.mockResolvedValue(recordWith({ streaming: true, version: 1, spans: [], speaker_model: "downloading" }));
+    const emit = renderSubscribed();
+    expect(
+      await screen.findByText("Downloading the speaker model. Speakers are named once it finishes."),
+    ).toBeInTheDocument();
+    const heading = (await screen.findAllByTestId("turn-not-identified"))[0];
+    expect(heading.textContent).not.toContain("Not identified yet");
+    expect(screen.queryByRole("button", { name: /Speaker 1/ })).not.toBeInTheDocument();
+    // Ready: the banner goes and the usual headings return.
+    emit({ type: "meeting.speakers", meeting_id: "m1", streaming: true, version: 2, spans: [], speaker_model: "ready" });
+    await waitFor(() => expect(screen.queryByText(/Downloading the speaker model/)).not.toBeInTheDocument());
+    expect(screen.getAllByTestId("turn-not-identified")[0].textContent).toContain("Not identified yet");
+  });
+
+  it("says the speaker model couldn't download and keeps channel speakers", async () => {
+    mocked.getMeeting.mockResolvedValue(recordWith({ streaming: false, version: 2, spans: [], speaker_model: "unavailable" }));
+    renderSubscribed();
+    expect(
+      await screen.findByText(
+        "Couldn't download the speaker model, so speakers won't be named during this meeting. Whisperstream tries again when the meeting ends.",
+      ),
+    ).toBeInTheDocument();
+    expect((await screen.findAllByRole("button", { name: /Speaker 1/ })).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("turn-not-identified")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("—");
+  });
+});
+
 describe("LiveMeeting layout and following", () => {
   function scrollRegion() {
     const el = screen.getByTestId("live-transcript-scroll");

@@ -35,6 +35,10 @@ interface TranscriptTurnsProps {
    *  keyed by id with the channel's source name. Shown as a neutral heading,
    *  not as a person, and not renamable. */
   pending?: Record<string, string>;
+  /** Pending headings say "Not identified yet" (default). False while the
+   *  speaker model downloads: the heading is the source name alone, since a
+   *  banner explains why nobody is named yet. */
+  pendingIdentifying?: boolean;
   /** Show only this speaker's turns. Indices stay the full list's, and a
    *  dotted stretch of rail marks where other speakers' turns are hidden. */
   only?: string | null;
@@ -42,7 +46,7 @@ interface TranscriptTurnsProps {
 
 export const NOT_IDENTIFIED_LABEL = "Not identified yet";
 
-export function TranscriptTurns({ turns, names, tints, provisional, typing, actions, onNameClick, flashIndex, dim, pending, only }: TranscriptTurnsProps) {
+export function TranscriptTurns({ turns, names, tints, provisional, typing, actions, onNameClick, flashIndex, dim, pending, pendingIdentifying = true, only }: TranscriptTurnsProps) {
   const [hover, setHover] = useState<number | null>(null);
   let previous = -1;
   return (
@@ -94,8 +98,14 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
             >
               {first && source !== undefined && (
                 <span className="flex items-center gap-1.5 mt-0.5 mb-[3px]" data-testid="turn-not-identified">
-                  <span className="text-[12px] font-medium text-steel">{NOT_IDENTIFIED_LABEL}</span>
-                  <SourceTag>{source}</SourceTag>
+                  {pendingIdentifying ? (
+                    <>
+                      <span className="text-[12px] font-medium text-steel">{NOT_IDENTIFIED_LABEL}</span>
+                      <SourceTag>{source}</SourceTag>
+                    </>
+                  ) : (
+                    <span className="text-[12px] font-medium text-steel">{source}</span>
+                  )}
                 </span>
               )}
               {first && source === undefined && (
