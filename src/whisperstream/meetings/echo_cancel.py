@@ -180,12 +180,15 @@ def create_aec3() -> FrameCanceller | None:
 
 @dataclass(frozen=True, slots=True)
 class EchoParams:
-    """The echo rule; defaults tuned on an offline echo simulation.
+    """The echo rule; defaults tuned on an offline echo simulation and a real
+    Mac laptop-speaker meeting.
 
     AEC3 pushes pure echo down to the noise floor, while local speech keeps
     most of its level even when it is attenuated during double-talk. So a frame
     is echo when the reference was playing, cancellation removed a lot, and
-    what is left sits near the floor of the cancelled signal.
+    what is left sits near the floor of the cancelled signal. Energy that
+    survives cancellation in only one or two bands, with no broadband survival
+    nearby, is residual echo rather than speech.
     """
 
     # The reference must have been audible within this many frames before
@@ -205,17 +208,58 @@ class EchoParams:
     # Surviving speech protects frames this close to it, so the edges of
     # local words are never silenced.
     protect_frames: int = 10
+    # Survival only counts as local speech when it looks like speech nearby:
+    # some surviving frame within ``confirm_frames`` kept at least
+    # ``broad_bands`` of the ``BAND_EDGES_HZ`` bands (audible after
+    # cancellation, less than ``band_survive_db`` removed). On laptop speakers
+    # AEC3 sometimes leaves echo in one or two bands for up to a few hundred
+    # milliseconds with the rest 20-40 dB down; local speech survives across
+    # bands. Unconfirmed survival is residual echo where the reference played.
+    band_survive_db: float = 15.0
+    band_audible_dbfs: float = -90.0
+    broad_bands: int = 3
+    confirm_frames: int = 30
 
     @property
     def lookahead_frames(self) -> int:
-        return self.protect_frames
+        return self.protect_frames + self.confirm_frames
 
     @property
     def lookback_frames(self) -> int:
-        return max(self.ref_hold_frames, self.floor_frames) + 2 * self.protect_frames
+        return max(self.ref_hold_frames, self.floor_frames) + 2 * self.lookahead_frames
 
 
 DEFAULT_PARAMS = EchoParams()
+
+
+# Bands for the speech-like survival test (Hz, lower edge inclusive).
+BAND_EDGES_HZ = (100, 300, 600, 1200, 2400, 4000, 8000)
+_WINDOW = np.hanning(FRAME_SAMPLES)
+_BIN_HZ = np.fft.rfftfreq(FRAME_SAMPLES, 1.0 / SAMPLE_RATE)
+_BAND_BINS = tuple(
+    np.flatnonzero((_BIN_HZ >= lo) & (_BIN_HZ < hi)) for lo, hi in zip(BAND_EDGES_HZ[:-1], BAND_EDGES_HZ[1:])
+)
+# Windowed band energy of a full-scale sine, so band levels read as dBFS.
+_BAND_FULL_SCALE_DB = 20.0 * np.log10(np.sum(_WINDOW) / 2.0)
+
+
+def _band_db(samples: np.ndarray) -> np.ndarray:
+    """Per-frame, per-band level (dBFS) of a float signal whose length is a frame multiple."""
+    frames = samples.reshape(-1, FRAME_SAMPLES).astype(np.float64) * _WINDOW
+    power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+    return np.stack(
+        [10.0 * np.log10(power[:, bins].sum(axis=1) + 1e-12) - _BAND_FULL_SCALE_DB for bins in _BAND_BINS], axis=1
+    )
+
+
+def surviving_band_counts(
+    mic: np.ndarray, cancelled: np.ndarray, params: EchoParams = DEFAULT_PARAMS
+) -> np.ndarray:
+    """Per frame, how many bands kept audible energy through cancellation."""
+    mic_bands = _band_db(mic)
+    can_bands = _band_db(cancelled)
+    kept = (can_bands > params.band_audible_dbfs) & (mic_bands - can_bands < params.band_survive_db)
+    return np.count_nonzero(kept, axis=1).astype(np.int16)
 
 
 def _frame_db(samples: np.ndarray) -> np.ndarray:
@@ -230,10 +274,15 @@ class FrameFeatures:
     cancelled_db: np.ndarray
     ref_db: np.ndarray
     active: np.ndarray  # bool: canceller ran for this frame
+    bands: np.ndarray  # int: bands that survived cancellation (``surviving_band_counts``)
 
 
 def frame_features(
-    mic: np.ndarray, reference: np.ndarray, cancelled: np.ndarray, active: np.ndarray
+    mic: np.ndarray,
+    reference: np.ndarray,
+    cancelled: np.ndarray,
+    active: np.ndarray,
+    params: EchoParams = DEFAULT_PARAMS,
 ) -> FrameFeatures:
     """Features for whole frames of aligned float signals (full scale 1.0)."""
     n = (min(mic.size, reference.size, cancelled.size) // FRAME_SAMPLES) * FRAME_SAMPLES
@@ -242,6 +291,7 @@ def frame_features(
         cancelled_db=_frame_db(cancelled[:n]),
         ref_db=_frame_db(reference[:n]),
         active=np.asarray(active[: n // FRAME_SAMPLES], dtype=bool),
+        bands=surviving_band_counts(mic[:n], cancelled[:n], params),
     )
 
 
@@ -262,6 +312,13 @@ def _dilate(flags: np.ndarray, radius: int) -> np.ndarray:
     return out
 
 
+def _near(flags: np.ndarray, radius: int) -> np.ndarray:
+    """``out[k]``: some flag within ``radius`` frames of ``k`` (clipped at the ends)."""
+    counts = np.concatenate([[0], np.cumsum(flags, dtype=np.int64)])
+    idx = np.arange(flags.size)
+    return counts[np.minimum(idx + radius + 1, flags.size)] - counts[np.maximum(idx - radius, 0)] > 0
+
+
 def candidate_frames(features: FrameFeatures, params: EchoParams = DEFAULT_PARAMS) -> tuple[np.ndarray, np.ndarray]:
     """Per-frame ``(echo_candidate, surviving_speech)`` for active frames."""
     active = features.active
@@ -269,12 +326,16 @@ def candidate_frames(features: FrameFeatures, params: EchoParams = DEFAULT_PARAM
     cancelled = np.where(active, features.cancelled_db, np.inf)
     floor = _trailing(cancelled, params.floor_frames, np.min, np.inf)
     removed = features.mic_db - features.cancelled_db
-    surviving = (
+    survived = (
         active
         & (features.cancelled_db - floor >= params.residual_db)
         & (removed < params.survive_max_removed_db)
     )
-    candidate = active & ref_recent & (removed >= params.suppression_db) & ~surviving
+    # Survival with no speech-like (broadband) survival nearby is residual echo.
+    broad = survived & (features.bands >= params.broad_bands)
+    surviving = survived & _near(broad, params.confirm_frames)
+    residual = survived & ~surviving
+    candidate = active & ref_recent & (((removed >= params.suppression_db) & ~survived) | residual)
     return candidate, surviving
 
 
@@ -390,6 +451,7 @@ class EchoGate:
         self._can_db: list[float] = []
         self._ref_db: list[float] = []
         self._act: list[bool] = []
+        self._bands: list[int] = []
 
     # -- control ----------------------------------------------------------- #
 
@@ -531,10 +593,13 @@ class EchoGate:
             self._append_features(self._mic_pending.pop(0), cancelled, self._ref_db_pending.pop(0), active=True)
 
     def _append_features(self, mic: np.ndarray, cancelled: np.ndarray, ref_db: float, *, active: bool) -> None:
-        self._mic_db.append(float(_frame_db(mic.astype(np.float64) / _INT16_FULL_SCALE)[0]))
-        self._can_db.append(float(_frame_db(cancelled.astype(np.float64) / _INT16_FULL_SCALE)[0]))
+        mic_f = mic.astype(np.float64) / _INT16_FULL_SCALE
+        can_f = cancelled.astype(np.float64) / _INT16_FULL_SCALE
+        self._mic_db.append(float(_frame_db(mic_f)[0]))
+        self._can_db.append(float(_frame_db(can_f)[0]))
         self._ref_db.append(ref_db)
         self._act.append(bool(active))
+        self._bands.append(int(surviving_band_counts(mic_f, can_f, self._params)[0]) if active else 0)
 
     # -- decisions ------------------------------------------------------- #
 
@@ -554,6 +619,7 @@ class EchoGate:
             cancelled_db=np.asarray(self._can_db[sl]),
             ref_db=np.asarray(self._ref_db[sl]),
             active=np.asarray(self._act[sl], dtype=bool),
+            bands=np.asarray(self._bands[sl], dtype=np.int16),
         )
         echo = decide_echo(features, params)
         self.mask.extend(echo[done - lo : target - lo])
@@ -561,7 +627,7 @@ class EchoGate:
         keep_from = max(self._hist_start, target - back)
         drop = keep_from - self._hist_start
         if drop > 0:
-            del self._mic_db[:drop], self._can_db[:drop], self._ref_db[:drop], self._act[:drop]
+            del self._mic_db[:drop], self._can_db[:drop], self._ref_db[:drop], self._act[:drop], self._bands[:drop]
             self._hist_start = keep_from
 
 
@@ -617,6 +683,7 @@ def aec_available_for(engine_factory: EngineFactory) -> bool:
 
 __all__ = [
     "AEC3_LATENCY_SAMPLES",
+    "BAND_EDGES_HZ",
     "DEFAULT_PARAMS",
     "ENGINE_NAME",
     "FRAME_SAMPLES",
@@ -634,4 +701,5 @@ __all__ = [
     "frame_features",
     "replay_mask",
     "route_needs_aec",
+    "surviving_band_counts",
 ]
