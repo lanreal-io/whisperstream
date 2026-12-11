@@ -55,6 +55,10 @@ fn cohere_bridge_loads_cached_models_and_owns_json_lifetime() {
     // and v3 decoder decode garbage on some Neural Engines.
     assert!(swift.contains("decoderVariant: .v4"));
     assert!(!swift.contains("decoderVariant: .v3"));
+    // Windows parity: the duration-scaled cap and the capped-loop collapse.
+    assert!(swift.contains("maxNewTokens: Self.tokenBudget(sampleCount: samples.count)"));
+    assert!(swift.contains("result.cappedWindows > 0"));
+    assert!(swift.contains("Self.collapseLoop(result.tokenIds)"));
     let worker = fs::read_to_string(root().join("src/worker.rs")).unwrap();
     assert!(worker.contains("\"cohere_encoder_v3.mlmodelc/model.mil\""));
     assert!(worker.contains("\"cohere_decoder_cache_external_v4.mlmodelc/model.mil\""));

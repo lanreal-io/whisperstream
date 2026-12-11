@@ -55,9 +55,20 @@ private final class CohereHandle {
         Task {
             defer { completed.signal() }
             do {
-                let result = try await pipeline.transcribeLong(
+                var result = try await pipeline.transcribeLong(
                     audio: samples, models: models, language: hint,
-                    transcriptMode: transcriptMode)
+                    transcriptMode: transcriptMode,
+                    maxNewTokens: Self.tokenBudget(sampleCount: samples.count))
+                // A decode that ran out of budget without the end token has
+                // looped. Decoding is greedy, so decoding again with the
+                // budget cut to one copy of the repeated tail yields exactly
+                // the kept prefix, with FluidAudio's own text and word times.
+                if result.cappedWindows > 0, samples.count <= Self.singleWindowSamples,
+                   let keep = Self.collapseLoop(result.tokenIds) {
+                    result = try await pipeline.transcribeLong(
+                        audio: samples, models: models, language: hint,
+                        transcriptMode: transcriptMode, maxNewTokens: keep)
+                }
                 var body: [String: Any] = ["text": result.text]
                 if let timed = Self.wordTokens(text: result.text, timings: result.wordTimings,
                                                duration: Double(samples.count) / 16_000) {
@@ -75,6 +86,41 @@ private final class CohereHandle {
 }
 
 extension CohereHandle {
+    // Windows parity: the same token cap and loop rule as `cohere2_onnx.py`
+    // (`token_budget`, `collapse_loop`). FluidAudio clamps the budget to its
+    // decoder cache (251 outputs for the 2.0 prompt).
+    static let maxNewTokensCeiling = 448
+    static let tokensPerSecond = 12
+    static let tokenFloor = 32
+    static let repeatMaxPattern = 12
+    static let loopMinRepeats = 20
+    /// Audio FluidAudio decodes as one window; the app sends at most 20 s.
+    static let singleWindowSamples = 35 * 16_000
+
+    /// The decode cap for `sampleCount` samples of 16 kHz audio.
+    static func tokenBudget(sampleCount: Int) -> Int {
+        let seconds = max(0.0, Double(sampleCount) / 16_000)
+        return min(maxNewTokensCeiling, tokenFloor + Int((seconds * Double(tokensPerSecond)).rounded(.up)))
+    }
+
+    /// The length to keep when `tokens` ends in a 1 to 12 token pattern
+    /// repeated at least 20 times in a row (one copy stays); nil otherwise.
+    /// Only applied to decodes that hit the budget without the end token.
+    static func collapseLoop(_ tokens: [Int]) -> Int? {
+        let n = tokens.count
+        for size in 1...repeatMaxPattern {
+            if n < size * loopMinRepeats { break }
+            let pattern = tokens[(n - size)...]
+            var count = 1
+            while n - size * (count + 1) >= 0,
+                  tokens[(n - size * (count + 1))..<(n - size * count)].elementsEqual(pattern) {
+                count += 1
+            }
+            if count >= loopMinRepeats { return n - size * (count - 1) }
+        }
+        return nil
+    }
+
     /// One `▁word` token per whitespace word of `text`, timed by FluidAudio's
     /// aligned words, in the sherpa token shape Parakeet already sends. The
     /// aligner skips words with no CTC labels (punctuation alone); those get a
