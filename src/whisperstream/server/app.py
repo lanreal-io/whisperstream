@@ -5752,7 +5752,10 @@ class WhisperstreamServer:
                         start = time.perf_counter()
                         text = self._app.stt_engine.transcribe(
                             waveform, sample_rate=sample_rate,
-                            language=stt_decode_language(self._app.config),
+                            language=stt_decode_language(
+                                self._app.config,
+                                getattr(self._app, "_loaded_stt_artifact_id", None),
+                            ),
                         )
                         return text, time.perf_counter() - start
                     finally:

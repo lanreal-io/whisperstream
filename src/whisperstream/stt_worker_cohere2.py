@@ -1,8 +1,11 @@
 """Cohere Transcribe 2 runtime, imported only by the supervised STT worker.
 
 Pure onnxruntime: it never imports sherpa-onnx, so the Lanreal ONNX export runs
-without the sherpa native closure. The request protocol matches the Qwen and
-Transcribe 1 workers (text-only preview, dynamic language hint).
+without the sherpa native closure. Previews are text-only, the language hint is
+dynamic and there are no hotwords. ``transcribe_chunk`` decodes from an
+alignment-capable export also carry Parakeet's word-timing fields (``tokens``,
+``timestamps``, ``durations``), one ``▁word`` token per word; ``transcribe`` is
+a text-only final decode (the parent sends it for audio with no seam).
 """
 
 from __future__ import annotations
@@ -14,9 +17,11 @@ from typing import Any
 
 import numpy as np
 
+from .cohere2_alignment import timed_tokens
 from .cohere2_onnx import TRANSCRIPT_MODES, Cohere2Recognizer
-from .cohere_manager import COHERE_DEFAULT_THREADS, validated_cohere_language
-from .language_routing import COHERE2_ARTIFACTS
+from .cohere2_manager import validated_cohere2_language
+from .cohere_manager import COHERE_DEFAULT_THREADS
+from .language_routing import COHERE2_ARTIFACTS, DETECT_LANGUAGE
 from .stt_worker_protocol import (
     PROTOCOL_VERSION,
     SttWorkerProtocolMismatch,
@@ -85,13 +90,19 @@ class Cohere2WorkerRuntime:
         if operation in {"transcribe", "transcribe_chunk", "preview"}:
             waveform, sample_rate = decode_audio_request(request, payload)
             override = request.body.get("language_override")
-            language = self._language if override is None else validated_cohere_language(override)
-            text = self._decode(waveform, sample_rate=sample_rate, language=language)
+            language = self._language if override is None else validated_cohere2_language(override)
             if operation == "preview":
+                text, _ = self._decode(waveform, sample_rate=sample_rate, language=language, align=False)
                 return {"text": text, "busy": False, "metadata": "text"}, False
-            return {"text": text}, False
+            # "transcribe_chunk" asks for word times; "transcribe" is text only.
+            return self._final_body(
+                waveform,
+                sample_rate=sample_rate,
+                language=language,
+                align=operation == "transcribe_chunk",
+            ), False
         if operation == "set_language_hint":
-            self._language = validated_cohere_language(request.body.get("language"))
+            self._language = validated_cohere2_language(request.body.get("language"))
             return {"updated": True, "loaded": self.loaded}, False
         if operation == "shutdown":
             self._recognizer = None
@@ -115,17 +126,41 @@ class Cohere2WorkerRuntime:
             raise SttWorkerValidationError("transcript_mode must be 'clean' or 'verbatim'")
         self._model_dir = Path(model_dir)
         self._threads = threads
-        self._language = validated_cohere_language(body.get("forced_language"))
+        self._language = validated_cohere2_language(body.get("forced_language"))
         self._mode = mode
 
     def _warm(self) -> None:
         """One silent decode so the first dictation is not a cold pass. Best effort."""
         try:
-            self._decode(np.zeros(_WARMUP_SAMPLES, dtype=np.float32), sample_rate=_SAMPLE_RATE, language=self._language)
+            self._decode(
+                np.zeros(_WARMUP_SAMPLES, dtype=np.float32),
+                sample_rate=_SAMPLE_RATE,
+                language=self._language,
+                align=False,
+            )
         except Exception:  # noqa: BLE001 - a real decode reports real failures
             pass
 
-    def _decode(self, waveform: np.ndarray, *, sample_rate: int, language: str) -> str:
+    def _final_body(
+        self, waveform: np.ndarray, *, sample_rate: int, language: str, align: bool
+    ) -> dict[str, Any]:
+        """Text, plus word timings when the export can align this language."""
+        # ============================================================================
+        # TRANSCRIPT DATA - DO NOT LOG
+        # MAKE SURE you do not log transcript data anywhere. If you add a new function
+        # that receives, returns, or passes transcript text, COPY this banner to it.
+        # ============================================================================
+        text, word_times = self._decode(waveform, sample_rate=sample_rate, language=language, align=align)
+        body: dict[str, Any] = {"text": text}
+        if word_times is not None:
+            timed = timed_tokens(word_times, waveform.size / sample_rate)
+            if timed is not None:
+                body["tokens"], body["timestamps"], body["durations"] = timed
+        return body
+
+    def _decode(
+        self, waveform: np.ndarray, *, sample_rate: int, language: str, align: bool
+    ) -> tuple[str, Any]:
         # ============================================================================
         # TRANSCRIPT DATA - DO NOT LOG
         # MAKE SURE you do not log transcript data anywhere. If you add a new function
@@ -139,7 +174,10 @@ class Cohere2WorkerRuntime:
             count = max(1, round(waveform.size * _SAMPLE_RATE / sample_rate))
             positions = np.linspace(0, waveform.size - 1, count)
             waveform = np.interp(positions, np.arange(waveform.size), waveform).astype(np.float32)
-        return self._recognizer.transcribe(waveform, language=language, mode=self._mode)
+        # Word times are in seconds, so they hold at the caller's rate too.
+        # Detection decodes with <|unklang|> in place of the language token.
+        detected = None if language == DETECT_LANGUAGE else language
+        return self._recognizer.transcribe_timed(waveform, language=detected, mode=self._mode, align=align)
 
 
 __all__ = ["Cohere2WorkerRuntime"]

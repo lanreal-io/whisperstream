@@ -18,8 +18,12 @@ def test_transcribe2_notices_name_the_exact_upstream_revisions():
     assert "Revision  : 48365bd792a8542f8a833ee468c261106a9dc80d" in notice
     assert "CohereLabs/cohere-transcribe-2.0-nano" in notice
     assert "Revision  : 5c711e69110b7a9759876fe2e1ad4d831ab7bdc8" in notice
-    assert notice.count("Modification notice:") == 4  # ONNX exports and Mac Core ML
-    assert "(per-channel scales)" in notice and "(per-tensor scales)" in notice
+    # ONNX exports, the adapted word timing code and the Mac Core ML conversions
+    assert notice.count("Modification notice:") == 5
+    flat = " ".join(notice.split())
+    assert "(per-channel scales)" in flat and "(per-tensor scales)" in flat
+    assert flat.count("word timestamp and word boundary heads as a separate FP32 graph") == 2
+    assert "Revision : 4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0" in flat
     names = {row[1] for row in rows.all_rows() if row[3] == "Apache-2.0"}
     assert {"Cohere Transcribe 2", "Cohere Transcribe 2 Nano"} <= names
     for path in (licenses.OUT_TXT, licenses.OUT_STAGED):

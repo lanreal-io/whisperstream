@@ -1246,7 +1246,16 @@ class WhisperstreamConfig:
             else LINEUP_LEGACY
         )
         merged["stt_automatic_lineup"] = lineup
-        merged["cohere_detect_language"] = merged.get("cohere_detect_language") is True
+        if "cohere_detect_language" in merged:
+            merged["cohere_detect_language"] = merged["cohere_detect_language"] is True
+        else:
+            # Saved before the setting existed: detect only for someone who
+            # never chose a language; a chosen language stays explicit.
+            from whisperstream.language_routing import NEW_INSTALLS_DETECT_LANGUAGE  # noqa: PLC0415
+
+            merged["cohere_detect_language"] = (
+                NEW_INSTALLS_DETECT_LANGUAGE and merged.get("language") is None
+            )
         mode = str(merged.get("cohere_transcript_mode") or "clean").strip().lower()
         merged["cohere_transcript_mode"] = mode if mode in ("clean", "verbatim") else "clean"
 

@@ -476,8 +476,8 @@ it("names Cohere and its actual download size before starting", async () => {
 });
 
 it.each([
-  ["cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano is about 640 MB."],
-  ["cohere-transcribe-2", "Cohere Transcribe 2 is about 2.9 GB."],
+  ["cohere-transcribe-2-nano", "Cohere Transcribe 2 Nano is about 700 MB."],
+  ["cohere-transcribe-2", "Cohere Transcribe 2 is about 3.0 GB."],
   ["cohere-transcribe", "Cohere Transcribe 1 is about 2.9 GB."],
 ] as const)("names %s and its own download size", (artifact, sentence) => {
   renderVoiceDialog({

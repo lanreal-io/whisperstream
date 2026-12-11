@@ -28820,12 +28820,15 @@ Lanreal converted the official Cohere Transcribe 2 weights to ONNX for
 on-demand download to Whisperstream's model directory; the model
 is not bundled in the installer. Modification notice: ONNX
 conversion (opset 17), the mel preprocessor as an ONNX graph,
-cross-attention keys and values computed in the encoder, a stacked
-self-attention cache, and dynamic INT8 quantization of MatMul weights
-(per-channel scales). The conversion method follows an Apache-2.0
-exporter; no files from that repository are included. The download
-carries the Apache License 2.0 text and a NOTICE listing these
-changes.
+cross-attention keys and values computed in the encoder, which also
+returns the states of the two blocks the word timing heads read, a
+stacked self-attention cache, the word timestamp and word boundary
+heads as a separate FP32 graph with their log-softmax and log-sigmoid
+folded in, and dynamic INT8 quantization of MatMul weights (per-channel
+scales). The alignment tokenizer is copied unchanged. The conversion
+method follows an Apache-2.0 exporter; no files from that repository
+are included. The download carries the Apache License 2.0 text and a
+NOTICE listing these changes.
 
 ------------------------------------------------------------
 Component : Cohere Transcribe 2 Nano (INT8 ONNX, user-downloaded)
@@ -28841,12 +28844,30 @@ Lanreal converted the official Cohere Transcribe 2 Nano weights to ONNX for
 on-demand download to Whisperstream's model directory; the model
 is not bundled in the installer. Modification notice: ONNX
 conversion (opset 17), the mel preprocessor as an ONNX graph,
-cross-attention keys and values computed in the encoder, a stacked
-self-attention cache, and dynamic INT8 quantization of MatMul weights
-(per-tensor scales). The conversion method follows an Apache-2.0
-exporter; no files from that repository are included. The download
-carries the Apache License 2.0 text and a NOTICE listing these
-changes.
+cross-attention keys and values computed in the encoder, which also
+returns the states of the two blocks the word timing heads read, a
+stacked self-attention cache, the word timestamp and word boundary
+heads as a separate FP32 graph with their log-softmax and log-sigmoid
+folded in, and dynamic INT8 quantization of MatMul weights (per-tensor
+scales). The alignment tokenizer is copied unchanged. The conversion
+method follows an Apache-2.0 exporter; no files from that repository
+are included. The download carries the Apache License 2.0 text and a
+NOTICE listing these changes.
+
+------------------------------------------------------------
+Component : Cohere Transcribe 2 word timing (code in Whisperstream)
+Holder    : Cohere and the HuggingFace Inc. team
+License   : Apache-2.0
+Source    : https://github.com/huggingface/transformers
+Revision  : 4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0
+------------------------------------------------------------
+
+Whisperstream's Windows word timing for Cohere Transcribe 2 adapts
+CohereAsrV2Processor.align_word_timestamps (CTC labelling, forced
+alignment and word boundary placement) to NumPy. Modification notice:
+rewritten without PyTorch, torchaudio or tokenizers, and Chinese and
+Japanese are not aligned. The Apache License 2.0 text appears in this
+file.
 
 ------------------------------------------------------------
 Component : Cohere Transcribe 2 (Core ML conversion, downloaded on demand, Mac)

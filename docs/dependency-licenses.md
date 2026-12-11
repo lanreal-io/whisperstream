@@ -59,6 +59,7 @@ Rust audit tool: `cargo-about`
 | Font | Inter | bundled | OFL-1.1 | https://rsms.me/inter/ | Custom |
 | Font | Outfit | bundled | OFL-1.1 | https://fonts.google.com/specimen/Outfit | Custom |
 | Model | Cohere Transcribe 03-2026 | INT8 ONNX | Apache-2.0 (owner-accepted intermediary provenance risk) | https://huggingface.co/CohereLabs/cohere-transcribe-03-2026 |  |
+| Code | Cohere Transcribe 2 word timing (adapted from Transformers) | 4d3c8dcf | Apache-2.0 | https://github.com/huggingface/transformers |  |
 | Model | Cohere Transcribe 2 | INT8 ONNX (Lanreal export) | Apache-2.0 | https://huggingface.co/CohereLabs/cohere-transcribe-2.0 |  |
 | Model | Cohere Transcribe 2 (Core ML) | FP16 Core ML | Apache-2.0 | https://huggingface.co/FluidInference/cohere-transcribe-2.0-coreml |  |
 | Model | Cohere Transcribe 2 Nano | INT8 ONNX (Lanreal export) | Apache-2.0 | https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano |  |
