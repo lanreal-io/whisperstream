@@ -23,13 +23,13 @@ class CohereManager(QwenManager):
 
     def __init__(self, *, language: str, threads=None, **kwargs):
         super().__init__(
-            forced_language=validated_cohere_language(language),
+            forced_language=self._validated_language(language),
             threads=threads or COHERE_DEFAULT_THREADS,
             **kwargs,
         )
 
     def _language_body(self, language):
-        return {} if language is None else {"language_override": validated_cohere_language(language)}
+        return {} if language is None else {"language_override": self._validated_language(language)}
 
     def _load_body(self):
         body = super()._load_body()
@@ -40,4 +40,4 @@ class CohereManager(QwenManager):
         self._logger.info("cohere model loading threads=%s reason=%s", self._threads, reason)
 
     def set_language_hint(self, language: str | None) -> None:
-        super().set_language_hint(validated_cohere_language(language))
+        super().set_language_hint(self._validated_language(language))

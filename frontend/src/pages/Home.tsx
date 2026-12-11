@@ -897,6 +897,25 @@ export function Home({
           onToggle={() => setAdvancedOpen((prev) => !prev)}
           entranceDelay={6 * 0.03}
         >
+              {/* First while a model that can detect language runs (Transcribe 2
+                  and Nano): it changes how the Language picker above applies. */}
+              {showTranscriptMode && (
+                <SettingRow
+                  index={0}
+                  title="Detect language automatically"
+                  description="Recognize the language you speak instead of using the one chosen above."
+                >
+                  <Toggle
+                    checked={config.cohere_detect_language ?? false}
+                    ariaLabel="Detect language automatically"
+                    disabled={modelControlsLocked}
+                    onChange={(next) =>
+                      onConfigChange({ cohere_detect_language: next })
+                    }
+                  />
+                </SettingRow>
+              )}
+
               {/* The escape hatch, and the ONLY place Automatic is left
                   deliberately. Turning it on pins the exact model already
                   running; turning it off resolves the recommended one for the

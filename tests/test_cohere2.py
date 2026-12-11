@@ -385,3 +385,67 @@ def test_production_worker_transcribes_a_fixture_end_to_end():
         manager.try_transcribe_preview(audio[: 16_000 * 4])
     finally:
         manager.shutdown()
+
+
+# ------------------------------------------------------- language detection
+
+
+def test_new_installs_follow_the_detection_default():
+    assert _new_install_config().cohere_detect_language is lr.NEW_INSTALLS_DETECT_LANGUAGE
+
+
+def test_detection_loads_off_unless_saved_true():
+    assert _upgrade(language="fr").cohere_detect_language is False
+    assert _upgrade(language="fr", cohere_detect_language="yes").cohere_detect_language is False
+    assert _upgrade(language="fr", cohere_detect_language=True).cohere_detect_language is True
+
+
+def _detect_config(artifact=NANO, **fields):
+    return _factory_config(language="fr", stt_model_selection_mode="manual",
+                           stt_backend="cohere", cohere_model=artifact,
+                           cohere_detect_language=True, **fields)
+
+
+@pytest.mark.parametrize("artifact,expected", [(NANO, "auto"), (LARGE, "auto"), (T1, "fr")])
+def test_detection_applies_only_to_transcribe_2(artifact, expected):
+    from whisperstream import stt_factory
+
+    config = _detect_config(artifact)
+    with patch("whisperstream.stt_factory.sys.platform", "win32"), \
+            patch.object(lr, "DETECT_LANGUAGE_PLATFORMS", frozenset({"win32"})):
+        assert stt_factory.stt_decode_language(config) == expected
+        assert stt_factory.stt_decode_language(config, ModelId(artifact)) == expected
+        config.cohere_detect_language = False
+        assert stt_factory.stt_decode_language(config) == "fr"
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_platform_without_a_detection_runtime_keeps_the_set_language(platform):
+    from whisperstream import stt_factory
+
+    with patch("whisperstream.stt_factory.sys.platform", platform), \
+            patch.object(lr, "DETECT_LANGUAGE_PLATFORMS", frozenset()):
+        assert stt_factory.stt_decode_language(_detect_config()) == "fr"
+
+
+def test_factory_starts_transcribe_2_with_detection():
+    from whisperstream import stt_factory
+
+    with patch("whisperstream.stt_factory.sys.platform", "win32"), \
+            patch.object(lr, "DETECT_LANGUAGE_PLATFORMS", frozenset({"win32"})), \
+            patch("whisperstream.stt_factory.is_present", return_value=True), \
+            patch("whisperstream.cohere2_manager.Cohere2Manager") as manager:
+        stt_factory.make_stt_manager(_detect_config(), logger=MagicMock(), config_manager=MagicMock())
+    assert manager.call_args.kwargs["language"] == "auto"
+
+
+def test_transcribe_2_accepts_detection_and_transcribe_1_does_not():
+    from whisperstream.cohere2_manager import validated_cohere2_language
+    from whisperstream.cohere_manager import validated_cohere_language
+
+    assert validated_cohere2_language(" AUTO ") == "auto"
+    assert validated_cohere2_language("fr") == "fr"
+    with pytest.raises(ValueError):
+        validated_cohere2_language("xx")
+    with pytest.raises(ValueError):
+        validated_cohere_language("auto")

@@ -402,6 +402,31 @@ describe("Manual mode", () => {
     fireEvent.click(toggle);
     expect(onConfigChange).toHaveBeenCalledWith({ cohere_transcript_mode: "verbatim" });
   });
+
+  it("offers Detect language automatically only while a Transcribe 2 model runs", async () => {
+    renderHome(manualDual);
+    await settled();
+    openAdvanced();
+    expect(screen.queryByText("Detect language automatically")).toBeNull();
+
+    cleanup();
+    getSttStatus.mockResolvedValue(
+      sttStatus({ configured: "cohere-transcribe-2-nano-int8", downloaded: [PARAKEET_V3] }),
+    );
+    const { onConfigChange } = renderHome(
+      makeConfig({
+        language: "fr",
+        stt_backend: "cohere",
+        cohere_model: "cohere-transcribe-2-nano-int8",
+      }),
+    );
+    await settled();
+    openAdvanced();
+    const toggle = await screen.findByRole("switch", { name: "Detect language automatically" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(onConfigChange).toHaveBeenCalledWith({ cohere_detect_language: true });
+  });
 });
 
 describe("Model deletion from the picker", () => {

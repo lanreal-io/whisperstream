@@ -291,7 +291,9 @@ class ImportOperation:
                 engine = self._current_engine()
                 if engine is None:
                     raise RuntimeError("Model not loaded")
-                language = self._current_config().language
+                from ..stt_factory import stt_decode_language
+
+                language = stt_decode_language(self._current_config())
                 recognizer = (
                     engine.for_language(language)
                     if language is not None and callable(getattr(engine, "for_language", None))

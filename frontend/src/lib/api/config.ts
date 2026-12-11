@@ -68,6 +68,8 @@ export interface AppConfig {
   /** Cohere Transcribe 2 output: "clean" drops fillers and false starts,
    *  "verbatim" keeps them. */
   cohere_transcript_mode?: "clean" | "verbatim";
+  /** Transcribe 2 and Nano detect the spoken language instead of using `language`. */
+  cohere_detect_language?: boolean;
   /** Absolute path to the folder that contains the `models/` and `local-llm/`
    *  subdirectories. Empty string = default data dir. */
   model_storage_dir: string;
