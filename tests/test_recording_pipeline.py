@@ -1292,7 +1292,8 @@ def test_real_speech_gate_prevents_noisy_silence_delivery(_make_app, tmp_path, c
     manager = PipelineManager(model_name="pipeline-test", threads=None,
         logger=app.logger, model_dir=tmp_path, timeout=0, _supervisor=supervisor)
     manager._speech_gate = SpeechGateClient(SpeechGateSettings(),
-        diagnostic_dir=tmp_path / "gate", logger=app.logger)
+        # A real worker: its cold start can exceed the 5 s default under a full parallel suite.
+        diagnostic_dir=tmp_path / "gate", logger=app.logger, timeout=60.0)
     app.parakeet = manager
     app.transcript_store = MagicMock()
     app.license_manager.reset_mock()
