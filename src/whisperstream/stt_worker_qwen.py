@@ -31,7 +31,6 @@ from .qwen_models import get_qwen_model
 from .stt_errors import ModelNotPreparedError
 from .stt_worker_protocol import (
     PROTOCOL_VERSION,
-    SttWorkerCapabilityError,
     SttWorkerProtocolMismatch,
     SttWorkerValidationError,
     ValidatedRequest,
@@ -182,8 +181,6 @@ class QwenWorkerRuntime:
                 )
             self._forced_language = language
             return {"updated": True, "loaded": self.loaded}, False
-        if operation == "update_hotwords":
-            raise SttWorkerCapabilityError("Qwen does not support hotword updates")
         if operation == "shutdown":
             self._recognizer = None
             self.loaded = False

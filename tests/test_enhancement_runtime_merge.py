@@ -74,7 +74,6 @@ async def test_timeout_outcome_crosses_real_adapter_boundary(
         assert cancelled.is_set()
     if runtime is not None:
         assert not runtime._active
-    assert not enhancer._active_provider_adapters
 
 
 @pytest.mark.asyncio

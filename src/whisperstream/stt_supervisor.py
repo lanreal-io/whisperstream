@@ -5,7 +5,7 @@ free of sherpa/ONNX imports and platform-specific transport types so the later
 macOS worker can use the same parent lifecycle.
 
 DO NOT LOG request/reply bodies, audio, transcript text, preview text,
-hotwords, language hints, or worker traceback text.  Only content-free process
+language hints, or worker traceback text.  Only content-free process
 and operation metadata may cross into routine parent logs.
 """
 
@@ -298,22 +298,6 @@ class SttWorkerSupervisor:
                 sample_rate=sample_rate,
                 timeout=self._inference_timeout,
             )
-
-    def update_hotwords(self, hotwords: list[str], score: float) -> dict[str, Any]:
-        """Apply supported hotwords without exposing their values to logs."""
-
-        with self._lock:
-            self._require_available()
-            result = self._request_with_recovery(
-                "update_hotwords",
-                body={"hotwords": list(hotwords), "score": float(score)},
-                timeout=self._load_timeout,
-            )
-            if self._load_body is not None:
-                self._load_body["hotwords"] = list(hotwords)
-                self._load_body["hotword_score"] = float(score)
-            self._loaded = bool(result.get("loaded", True))
-            return result
 
     def set_language_hint(self, language: str | None) -> dict[str, Any]:
         """Apply a supported dynamic language hint and retain it for recovery."""
@@ -645,7 +629,7 @@ class SttWorkerSupervisor:
         self._last_failure = None
 
     def _control_timeout(self, operation: str) -> float:
-        if operation in {"load", "update_hotwords"}:
+        if operation == "load":
             return self._load_timeout
         if operation == "shutdown":
             return self._shutdown_timeout

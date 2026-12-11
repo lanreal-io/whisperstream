@@ -213,17 +213,6 @@ class BenchmarkOperation:
         # verdict still gates activation; measurement never enables cleanup.
         return best_device, best_tps if best_tps is not None else fastest_measured_tps, best_verdict
 
-    def broadcast_infrastructure_error(self, mode: str) -> None:
-        """End a benchmark that could not produce a hardware measurement."""
-        self.publish({
-            "type": "benchmark.result",
-            "verdict": "unviable",
-            "outcome": "infrastructure_error",
-            "model_downloaded": False,
-            "freshly_downloaded": False,
-            "mode": mode,
-        })
-
     def run(
         self, *, mode: str = "auto", model_id: Optional[str] = None,
         fallback_model_id: Optional[str] = None,

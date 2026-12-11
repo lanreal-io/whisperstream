@@ -86,18 +86,6 @@ class TestConfigValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "model_timeout must be non-negative"):
             conf.validate()
 
-    def test_validate_max_recording_duration_negative(self):
-        """Negative max_recording_duration should fail validation."""
-        conf = WhisperstreamConfig(max_recording_duration=-1.0)
-        with self.assertRaisesRegex(ValueError, "max_recording_duration must be non-negative"):
-            conf.validate()
-
-    def test_validate_max_recording_duration_excessive(self):
-        """Excessive max_recording_duration should fail validation (DoS prevention)."""
-        conf = WhisperstreamConfig(max_recording_duration=7201.0)
-        with self.assertRaisesRegex(ValueError, "max_recording_duration must be <="):
-            conf.validate()
-
     def test_validate_sound_path_missing(self):
         """Non-existent sound paths should fail validation."""
         conf = WhisperstreamConfig(start_sound_path="/this/path/absolutely/should/not/exist.wav")
@@ -141,7 +129,7 @@ class TestConfigValidation(unittest.TestCase):
 
     def test_valid_config_with_zero_timeouts(self):
         """Zero timeouts (disable) should pass validation."""
-        conf = WhisperstreamConfig(model_timeout=0, max_recording_duration=0)
+        conf = WhisperstreamConfig(model_timeout=0)
         conf.validate()  # Should not raise
 
     def test_show_live_preview_defaults_false_and_round_trips(self):
@@ -230,15 +218,14 @@ class TestConfigValidation(unittest.TestCase):
         self.assertEqual(conf.clipboard_clear_delay, 1.5)
         conf.validate()  # Should not raise
 
-    # --- toggle_safety_timeout / max_recording_duration ---
+    # --- toggle_safety_timeout ---
     # chunk_duration / chunk_overlap were removed: chunking is locked at the
     # constants in chunking.py and is no longer a config field.
 
     def test_default_config_still_passes_validation(self):
-        """Default config (max_recording_duration=0) passes validation."""
+        """Default config passes validation."""
         conf = WhisperstreamConfig()
         self.assertEqual(conf.toggle_safety_timeout, 1800.0)
-        self.assertEqual(conf.max_recording_duration, 0.0)
         conf.validate()  # Should not raise
 
     def test_chunking_fields_removed_from_config(self):
@@ -272,10 +259,10 @@ class TestConfigValidation(unittest.TestCase):
         conf = WhisperstreamConfig(toggle_safety_timeout=1800)
         conf.validate()  # Should not raise
 
-    def test_legacy_max_recording_duration_from_dict(self):
-        """Loading a config with max_recording_duration=45.0 via from_dict still produces a valid config."""
+    def test_legacy_max_recording_duration_ignored_by_from_dict(self):
+        """A legacy config.toml carrying max_recording_duration loads cleanly."""
         conf = WhisperstreamConfig.from_dict({"max_recording_duration": 45.0})
-        self.assertEqual(conf.max_recording_duration, 45.0)
+        self.assertFalse(hasattr(conf, "max_recording_duration"))
         conf.validate()  # Should not raise
 
 

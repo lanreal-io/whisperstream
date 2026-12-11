@@ -25,9 +25,8 @@ QWEN_MAX_NEW_TOKENS = 512
 class QwenManager(SupervisedSttManager):
     """Qwen3-ASR contract with native ownership in one supervised child.
 
-    Parakeet-only construction arguments remain accepted for factory parity,
-    but Qwen advertises no hotword capability. Preview is text-only, and its
-    dynamic language hint updates worker decode options without reloading.
+    Preview is text-only, and its dynamic language hint updates worker decode
+    options without reloading.
     """
 
     _log_tag = "qwen"
@@ -49,16 +48,12 @@ class QwenManager(SupervisedSttManager):
         logger: logging.Logger,
         model_dir: Path,
         timeout: float = 300.0,
-        hotwords: list[str] | None = None,
-        hotwords_score: float = 1.5,
-        beam_width: int = 4,
         forced_language: Optional[str] = None,
         _supervisor: SttWorkerSupervisor | None = None,
     ) -> None:
-        # Parakeet-only values are deliberately accepted but not stored. Their
-        # absence from the Qwen load body makes the capability difference
-        # explicit at the process boundary.
-        _ = quantization, hotwords, hotwords_score, beam_width
+        # Quantization is accepted for a uniform factory signature but not
+        # stored: Qwen loads a single artifact.
+        _ = quantization
         self._forced_language = forced_language
         super().__init__(
             model_name=model_name,

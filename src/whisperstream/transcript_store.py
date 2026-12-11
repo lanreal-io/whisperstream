@@ -1623,11 +1623,6 @@ class TranscriptStore:
                 next_cursor = None
             return {"items": items, "next_cursor": next_cursor}
 
-    def meeting_count(self) -> int:
-        """Return the persisted meeting count without decrypting anything."""
-        with self._lock:
-            return int(self._conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0])
-
     def delete_meeting(self, meeting_id: str) -> bool:
         """Delete one meeting, its turn batches and its audio directory."""
         self._validated_meeting_id(meeting_id)

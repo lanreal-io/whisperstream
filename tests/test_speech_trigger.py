@@ -40,15 +40,12 @@ def _make_mock_config(**overrides) -> MagicMock:
     cfg.enhancement_local_endpoint = ""
     cfg.enhancement_api_key = ""
     cfg.enhancement_local_idle_timeout = 600.0
-    cfg.enhancement_local_gpu_verdict = "not_run"
     cfg.enhancement_local_gpu_device_index = -1
     cfg.parakeet_model = "nemo-parakeet-tdt-0.6b-v3"
     cfg.parakeet_quantization = "int8"
     cfg.word_boosts = []
     cfg.threads = None
     cfg.model_timeout = 0.0
-    cfg.hotword_score = 1.5
-    cfg.beam_width = 4
     cfg.claude_hud_enabled = True
     cfg.agent_speech_enabled = True
     cfg.agent_speech_activation = "always_on"

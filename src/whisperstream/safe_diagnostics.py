@@ -11,13 +11,11 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime, timezone
-import io
 import json
 from pathlib import Path
 import re
 import threading
 from typing import Callable, Mapping
-import zipfile
 
 from .atomic_io import atomic_write_text
 
@@ -41,7 +39,6 @@ _TRANSITION_PHASES = frozenset(
     {"entry_started", "entry_complete", "entry_failed", "exit_complete"}
 )
 _EXPORT_STATUSES = frozenset({"prepared"})
-_OS_FAMILIES = frozenset({"Windows", "Linux", "Darwin", "Other"})
 _ERROR_TYPES = frozenset(
     {
         "ArithmeticError",
@@ -249,43 +246,3 @@ class SafeDiagnosticSink:
     def serialized(self) -> str:
         return _serialize(self.snapshot())
 
-    def build_support_zip(
-        self,
-        *,
-        app_version: str,
-        os_family: str,
-        runtime_version: str,
-        model_loaded: bool,
-    ) -> io.BytesIO:
-        """Build the local-only Lockdown support archive entirely in memory."""
-        if not _version(app_version):
-            raise SafeDiagnosticRejected("invalid app version")
-        if os_family not in _OS_FAMILIES:
-            raise SafeDiagnosticRejected("invalid OS family")
-        if not _version(runtime_version):
-            raise SafeDiagnosticRejected("invalid runtime version")
-        if type(model_loaded) is not bool:
-            raise SafeDiagnosticRejected("invalid model-loaded value")
-
-        self.emit(
-            "support_export",
-            status="prepared",
-            event_count=min(len(self.snapshot()) + 1, MAX_EVENTS),
-        )
-        system_info = {
-            "app_version": app_version,
-            "os_family": os_family,
-            "runtime_version": runtime_version,
-            "model_loaded": model_loaded,
-            "diagnostic_kind": "lockdown_safe_metadata",
-            "automatic_upload": False,
-        }
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("safe-diagnostics.jsonl", self.serialized())
-            archive.writestr(
-                "system-info.json",
-                json.dumps(system_info, indent=2, sort_keys=True),
-            )
-        buf.seek(0)
-        return buf

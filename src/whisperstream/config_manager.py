@@ -208,26 +208,6 @@ def is_loopback_endpoint(endpoint: str | None) -> bool:
         return False
 
 
-def peek_lockdown_mode() -> bool:
-    """Return the ``lockdown_mode`` flag read straight from ``config.toml``.
-
-    A cheap pre-read used at startup (F4) to harden diagnostic logging BEFORE
-    the full ``ConfigManager.load()`` runs — ``load()`` itself logs config
-    metadata, so the flag must be known before any diagnostic line is emitted.
-    Honors ``WHISPERSTREAM_DATA_DIR`` via ``get_config_path()``. Falls back to
-    ``False`` on any error (missing file, TOML parse error, absent value).
-    """
-    try:
-        config_path = get_config_path()
-        if not config_path.exists():
-            return False
-        with open(config_path, "rb") as _f:
-            _data = tomllib.load(_f)
-        return bool(_data.get("lockdown_mode", False))
-    except Exception:
-        return False
-
-
 def _model_storage_base() -> Path:
     """Return the base directory under which model subdirs are resolved.
 
@@ -399,9 +379,6 @@ class WhisperstreamConfig:
     start_sound_path: Optional[str] = None
     stop_sound_path: Optional[str] = None
     error_sound_path: Optional[str] = None
-    # Legacy field, kept for config migration; PTT mode ignores it entirely,
-    # toggle mode uses toggle_safety_timeout instead.
-    max_recording_duration: float = 0.0
     # Audio chunking is LOCKED (not user-configurable) at the constants in
     # chunking.py (CHUNK_DURATION_SECONDS / CHUNK_OVERLAP_SECONDS). The former
     # chunk_duration / chunk_overlap config fields were removed: a disabled or
@@ -531,8 +508,6 @@ class WhisperstreamConfig:
     # The first-visit Meetings setup was finished or skipped.
     meeting_setup_done: bool = False
     setup_completed: bool = False
-    hotword_score: float = 1.5
-    beam_width: int = 4
     # Enhancement (AI post-processing) fields
     enhancement_enabled: bool = False
     enhancement_provider: str = "gemini"
@@ -1692,16 +1667,6 @@ class WhisperstreamConfig:
         if self.model_timeout < 0:
             raise ValueError(f"model_timeout must be non-negative, got {self.model_timeout}")
 
-        if self.max_recording_duration < 0:
-            raise ValueError(
-                f"max_recording_duration must be non-negative, got {self.max_recording_duration}"
-            )
-
-        if self.max_recording_duration > MAX_ALLOWED_DURATION:
-            raise ValueError(
-                f"max_recording_duration must be <= {MAX_ALLOWED_DURATION}, got {self.max_recording_duration}"
-            )
-
         if self.toggle_safety_timeout < 0:
             raise ValueError(
                 f"toggle_safety_timeout must be >= 0.0, got {self.toggle_safety_timeout}"
@@ -1744,16 +1709,6 @@ class WhisperstreamConfig:
         if self.language is not None and self.language not in SUPPORTED_LANGUAGES:
             raise ValueError(
                 f"language must be one of the 39 supported codes or None, got {self.language!r}"
-            )
-
-        if not (0.0 <= self.hotword_score <= 10.0):
-            raise ValueError(
-                f"hotword_score must be between 0.0 and 10.0, got {self.hotword_score}"
-            )
-
-        if self.beam_width < 1 or self.beam_width > 32:
-            raise ValueError(
-                f"beam_width must be between 1 and 32, got {self.beam_width}"
             )
 
         if self.enhancement_provider not in ("local", "gemini", "openai", "anthropic", "ollama", "custom"):

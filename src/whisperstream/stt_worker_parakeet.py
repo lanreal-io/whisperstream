@@ -199,7 +199,6 @@ class ParakeetWorkerRuntime:
             "metadata": "timed_tokens",
             "nonblocking_admission": True,
         },
-        "hotwords": {"update_mode": "reload"},
     }
 
     def __init__(self) -> None:
@@ -210,9 +209,6 @@ class ParakeetWorkerRuntime:
         self._model_dir: Path | None = None
         self._quantization = "int8"
         self._threads: int | None = None
-        self._hotwords: list[str] = []
-        self._hotwords_score = 1.5
-        self._beam_width = 4
 
     def dispatch(
         self,
@@ -262,24 +258,6 @@ class ParakeetWorkerRuntime:
                 body.update({"busy": False, "metadata": "timed_tokens"})
                 return body, False
             return _detailed_result_body(raw_result, text), False
-        if operation == "update_hotwords":
-            hotwords = request.body.get("hotwords")
-            score = request.body.get("score")
-            if not isinstance(hotwords, list) or not all(
-                isinstance(item, str) for item in hotwords
-            ):
-                raise SttWorkerValidationError("hotwords must be a string array")
-            if isinstance(score, bool) or not isinstance(score, (int, float)):
-                raise SttWorkerValidationError("hotword score must be numeric")
-            self._hotwords = list(hotwords)
-            self._hotwords_score = float(score)
-            self._recognizer = self._construct_recognizer()
-            self.loaded = True
-            return {
-                "updated_count": len(hotwords),
-                "state": "ready",
-                "loaded": True,
-            }, False
         if operation == "set_language_hint":
             raise SttWorkerCapabilityError(
                 "Parakeet does not support dynamic language hints"
@@ -297,9 +275,6 @@ class ParakeetWorkerRuntime:
         model_dir = body.get("model_dir")
         quantization = body.get("quantization")
         threads = body.get("threads")
-        hotwords = body.get("hotwords", [])
-        hotword_score = body.get("hotword_score", 1.5)
-        beam_width = body.get("beam_width", 4)
         if not isinstance(model_name, str) or not model_name:
             raise SttWorkerValidationError("model_name must be a non-empty string")
         if not isinstance(model_dir, str) or not model_dir:
@@ -310,24 +285,11 @@ class ParakeetWorkerRuntime:
             isinstance(threads, bool) or not isinstance(threads, int) or threads <= 0
         ):
             raise SttWorkerValidationError("threads must be a positive integer or null")
-        if not isinstance(hotwords, list) or not all(
-            isinstance(item, str) for item in hotwords
-        ):
-            raise SttWorkerValidationError("hotwords must be a string array")
-        if isinstance(hotword_score, bool) or not isinstance(
-            hotword_score, (int, float)
-        ):
-            raise SttWorkerValidationError("hotword_score must be numeric")
-        if isinstance(beam_width, bool) or not isinstance(beam_width, int):
-            raise SttWorkerValidationError("beam_width must be an integer")
 
         self._model_name = model_name
         self._model_dir = Path(model_dir)
         self._quantization = quantization
         self._threads = threads
-        self._hotwords = list(hotwords)
-        self._hotwords_score = float(hotword_score)
-        self._beam_width = beam_width
 
     def _construct_recognizer(self) -> Any:
         if self._model_dir is None:

@@ -55,9 +55,6 @@ def _load_body(model_dir: Path) -> dict[str, object]:
         "model_dir": str(model_dir),
         "quantization": "int8",
         "threads": 2,
-        "hotwords": ["alpha"],
-        "hotword_score": 1.5,
-        "beam_width": 4,
     }
 
 
@@ -142,23 +139,6 @@ def test_worker_serializes_complete_timed_metadata(tmp_path: Path, operation: st
     stream.accept_waveform.assert_called_once()
     assert stream.accept_waveform.call_args.args[0] == 22_050
     recognizer.decode_stream.assert_called_once_with(stream)
-
-
-def test_worker_hotword_update_reconstructs_recognizer() -> None:
-    runtime = ParakeetWorkerRuntime()
-    runtime._model_dir = Path(r"C:\Models\Parakeet")
-    first = MagicMock()
-    second = MagicMock()
-    with patch.object(runtime, "_construct_recognizer", side_effect=[first, second]) as construct:
-        runtime.dispatch(_request("load", _load_body(runtime._model_dir)), b"")
-        body, _ = runtime.dispatch(
-            _request("update_hotwords", {"hotwords": ["beta"], "score": 2.0}),
-            b"",
-        )
-
-    assert construct.call_count == 2
-    assert runtime._recognizer is second
-    assert body == {"updated_count": 1, "state": "ready", "loaded": True}
 
 
 def test_worker_hello_and_shutdown_lifecycle() -> None:

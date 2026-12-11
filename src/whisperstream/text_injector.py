@@ -760,19 +760,6 @@ class TextInjector:
             generation=generation,
         )
 
-    def _finish_chunked_paste(self, *, remember_transcript: bool) -> None:
-        """Close an active batch exactly once and release its clipboard state."""
-        if not self._batch_active:
-            return
-        if remember_transcript and self._content_allowed():
-            self._last_transcript = "".join(self._batch_accum)
-        token = self._batch_token
-        if token is not None and bool(
-            getattr(self._delivery, "supports_incremental_delivery", False)
-        ):
-            self._delivery.abort_batch(token)
-        self._reset_batch_state()
-
     def abort_chunked_paste(self) -> None:
         """Idempotently abandon a partial chunk sequence and restore clipboard.
 
@@ -842,18 +829,6 @@ class TextInjector:
         # Normalize horizontal whitespace immediately preceding punctuation.
         result = re.sub(r"[^\S\r\n]+([,.;!?])", r"\1", result)
         return result.strip(), filters_triggered
-
-    def _apply_word_replacements(self, text: str) -> str:
-        # ============================================================================
-        # TRANSCRIPT DATA — DO NOT LOG
-        # MAKE SURE you do not log transcript data anywhere. If you add a new function
-        # that receives, returns, or passes transcript text, COPY this banner to it.
-        # Use `log_transcription_event()` from whisperstream.logger for metadata only
-        # (char count, word count, duration, stage name). Never pass `text`,
-        # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
-        # ============================================================================
-        result, _ = self._apply_word_replacements_counted(text)
-        return result
 
     def _apply_word_replacements_counted(self, text: str) -> Tuple[str, int]:
         # ============================================================================

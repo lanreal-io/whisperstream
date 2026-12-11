@@ -1698,13 +1698,6 @@ class WhisperstreamApp:
                 self.logger.error("stt model not found mode=standalone action=exit hint=run --serve for UI download")
                 raise SystemExit(1)
 
-    def _load_parakeet_blocking(self) -> None:
-        """Compatibility for source callers predating the portable STT contract."""
-        self._load_stt_engine_blocking()
-
-    def load_parakeet_async(self) -> None:
-        self.load_stt_engine_async()
-
     @property
     def configured_stt_artifact_id(self) -> str:
         """Return the exact artifact requested by current persisted config."""
@@ -2423,20 +2416,6 @@ class WhisperstreamApp:
             return
         result = policy.play_chime(generation, kind)
         self._audio_policy_result(f"chime-{kind.value}", result)
-
-    def _ensure_volume_interface(self) -> bool:
-        """Compatibility capability probe without exposing a native endpoint."""
-        return (
-            sys.platform == "win32"
-            and getattr(self, "audio_policy", None) is not None
-            and type(self.audio_policy).__name__
-            == "WindowsRecordingAudioPolicyAdapter"
-        )
-
-    def _observe_playback_volume(self, phase: str):
-        """Compatibility seam; observations now stay inside the policy adapter."""
-        del phase
-        return None
 
     def _reduce_system_volume(self) -> None:
         """Begin the frozen post-capture audio transaction."""
@@ -5644,8 +5623,8 @@ class WhisperstreamApp:
         ):
             self.clear_manual_profile()
 
-        # Dictionary Boost belongs to enhancement. Never reload the speech
-        # recognizer or re-enable the abandoned decoder-hotword path here.
+        # Dictionary Boost belongs to enhancement; speech engines take no
+        # vocabulary. Never reload the speech recognizer for a Dictionary save.
 
         # Apply mutable decode-language state without rebuilding the loaded
         # artifact. Qwen receives its optional forced language; Cohere always

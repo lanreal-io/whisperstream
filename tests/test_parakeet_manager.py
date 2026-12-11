@@ -28,9 +28,6 @@ def _manager(
         logger=MagicMock(),
         model_dir=Path(r"C:\Models\Parakeet"),
         timeout=timeout,
-        hotwords=["alpha"],
-        hotwords_score=1.7,
-        beam_width=4,
         _supervisor=supervisor,  # type: ignore[arg-type]
     )
 
@@ -45,9 +42,6 @@ def test_initial_load_sends_complete_worker_owned_model_configuration() -> None:
                 "model_dir": r"C:\Models\Parakeet",
                 "quantization": "int8",
                 "threads": 2,
-                "hotwords": ["alpha"],
-                "hotword_score": 1.7,
-                "beam_width": 4,
             }
         ]
         assert manager.worker_pid == supervisor.pid
@@ -260,22 +254,6 @@ def test_preview_error_releases_admission_lock() -> None:
             manager.try_transcribe_preview(np.zeros(1600, dtype=np.float32))
         recovered = manager.try_transcribe_preview(np.zeros(1600, dtype=np.float32))
         assert recovered == DetailedTranscriptionResult(text="recovered")
-    finally:
-        manager.shutdown()
-
-
-def test_hotword_update_is_forwarded_as_reload_and_never_raises() -> None:
-    supervisor = _FakeSupervisor()
-    manager = _manager(supervisor)
-    try:
-        manager.update_hotwords(["beta", "gamma"], 2.5)
-        assert supervisor.hotword_calls == [(["beta", "gamma"], 2.5)]
-
-        def fail(_hotwords, _score):
-            raise RuntimeError("content-free reload failure")
-
-        supervisor.update_hotwords = fail  # type: ignore[method-assign]
-        manager.update_hotwords(["delta"], 3.0)
     finally:
         manager.shutdown()
 

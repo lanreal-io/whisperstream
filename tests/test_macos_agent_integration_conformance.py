@@ -317,7 +317,7 @@ def test_cancel_provider_exit_and_close_release_generations() -> None:
     worker = threading.Thread(target=lambda: output.append(adapter.forward(request)))
     worker.start()
     assert entered.wait(1)
-    adapter.provider_exited()
+    adapter.cancel_all()
     release.set()
     worker.join(1)
     assert not worker.is_alive()

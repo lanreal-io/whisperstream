@@ -31,7 +31,6 @@ from whisperstream.digit_repair import repair_source_digits
 from whisperstream.enhancement_provider_contract import (
     EnhancementFailure,
     EnhancementProviderKind,
-    EnhancementProviderAdapter,
     EnhancementRequest,
 )
 from whisperstream.enhancement_models import get_local_model
@@ -231,12 +230,8 @@ class LLMEnhancer:
         # to None at the top of _call_provider so a stale value from a
         # previous call/provider never leaks into a later fallback estimate.
         self._last_completion_tokens: Optional[int] = None
-        # Content-free generations let the provider adapter own exact request
-        # cancellation without retaining transcript text in lifecycle state.
+        # Content-free request generations; no transcript text is retained.
         self._provider_request_ids = itertools.count(1)
-        self._active_provider_adapters: dict[
-            str, EnhancementProviderAdapter
-        ] = {}
 
     def _notify_outcome(
         self,
@@ -998,11 +993,7 @@ class LLMEnhancer:
             endpoint_available=endpoint_available,
             lockdown=bool(getattr(self._config, "lockdown_mode", False)),
         )
-        self._active_provider_adapters[request_id] = adapter
-        try:
-            outcome = await adapter.enhance(request)
-        finally:
-            self._active_provider_adapters.pop(request_id, None)
+        outcome = await adapter.enhance(request)
         if outcome.failure is not EnhancementFailure.NONE:
             if outcome.failure is EnhancementFailure.TIMEOUT:
                 raise httpx.ReadTimeout("enhancement provider deadline exceeded")
@@ -1132,15 +1123,6 @@ class LLMEnhancer:
         if refusal is not None:
             raise ProviderRefusal(refusal)
         raise ProviderTransportFailure(EnhancementFailure.HTTP, f"HTTP {response.status_code}")
-
-    async def cancel_provider_request(self, request_id: str) -> bool:
-        """Cancel one exact in-flight cloud/Ollama request generation."""
-
-        adapter = self._active_provider_adapters.get(request_id)
-        if adapter is None:
-            return False
-        await adapter.cancel(request_id)
-        return True
 
     async def _call_openai_compat(
         self,

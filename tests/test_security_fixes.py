@@ -102,15 +102,10 @@ class TestTextInjectorSecurity(unittest.TestCase):
 
 class TestConfigSecurity(unittest.TestCase):
     def test_default_recording_limit(self):
-        """Verify the default recording limit is 0 (disabled); toggle mode uses toggle_safety_timeout instead."""
+        """Toggle mode's safety net is the only recording limit."""
         config = WhisperstreamConfig()
-        self.assertEqual(config.max_recording_duration, 0.0)
+        self.assertFalse(hasattr(config, "max_recording_duration"))
         self.assertEqual(config.toggle_safety_timeout, 1800.0)
-
-    def test_recording_limit_zero_disables(self):
-        """Verify that 0 can be used to disable the limit."""
-        config = WhisperstreamConfig(max_recording_duration=0)
-        self.assertEqual(config.max_recording_duration, 0)
 
 
 if __name__ == "__main__":

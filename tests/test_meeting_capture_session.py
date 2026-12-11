@@ -362,7 +362,8 @@ def test_microphone_failure_fails_start_and_removes_meeting(store, tmp_path):
     h = Harness(store, mic_fail=OSError("no device"))
     with pytest.raises(MicrophoneUnavailableError):
         h.session.start()
-    assert store.meeting_count() == 0
+    with store._lock:
+        assert store._conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0] == 0
     assert not any((tmp_path / "meetings").glob("*/" + MANIFEST_FILE))
 
 

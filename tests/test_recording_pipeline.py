@@ -121,7 +121,6 @@ def _make_app(tmp_path):
                 start_path=lambda: app.config.start_sound_path,
                 stop_path=lambda: app.config.stop_sound_path,
             )
-            app._observe_playback_volume = MagicMock(return_value=None)
             return app
 
     return _factory

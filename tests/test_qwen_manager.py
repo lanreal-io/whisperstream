@@ -31,9 +31,6 @@ def _manager(
         logger=MagicMock(),
         model_dir=Path(r"C:\Models\Qwen"),
         timeout=timeout,
-        hotwords=[],
-        hotwords_score=2.0,
-        beam_width=7,
         forced_language=forced_language,
         _supervisor=supervisor,  # type: ignore[arg-type]
     )
@@ -67,7 +64,6 @@ def test_capabilities_keep_qwen_differences_explicit() -> None:
         assert manager.capabilities.preview is not None
         assert manager.capabilities.preview.metadata is SttPreviewMetadata.TEXT
         assert manager.preview_capability is manager
-        assert manager.hotword_capability is None
         assert manager.language_hint_capability is manager
     finally:
         manager.shutdown()
@@ -96,18 +92,6 @@ def test_preview_is_text_only_even_when_worker_body_has_unusable_tokens() -> Non
         result = manager.try_transcribe_preview(np.zeros(1600, dtype=np.float32))
         assert result == DetailedTranscriptionResult(text="hello world")
         assert supervisor.audio_calls[-1][0] == "preview"
-    finally:
-        manager.shutdown()
-
-
-def test_hotword_compatibility_method_is_noop_without_worker_operation() -> None:
-    supervisor = _FakeSupervisor()
-    manager = _manager(supervisor)
-    try:
-        load_count = len(supervisor.load_calls)
-        manager.update_hotwords([], 2.0)
-        assert len(supervisor.load_calls) == load_count
-        assert not hasattr(supervisor, "hotword_calls")
     finally:
         manager.shutdown()
 

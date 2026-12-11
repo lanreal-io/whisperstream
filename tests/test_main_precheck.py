@@ -9,7 +9,7 @@ These tests pin these decisions:
     * Call `_dispatch_error_dialog` with code="no_input_device",
       title="No microphone found", message="Plug in a microphone to start
       recording.", retry_action="rescan_devices".
-    * NOT touch `_ensure_volume_interface` or `_reduce_system_volume`.
+    * NOT touch `_reduce_system_volume`.
     * NOT call `_start_recording`.
 
 - When `has_input_device()` returns True (and `can_start_recording()` is True),
@@ -46,7 +46,7 @@ def _make_app(*, can_start: bool) -> WhisperstreamApp:
     callbacks read, bypassing the expensive __init__ (no model load).
 
     Wires up a per-call recorder on `_broadcaster` so assertions can inspect
-    every event payload. `_ensure_volume_interface`, `_reduce_system_volume`,
+    every event payload. `_reduce_system_volume`,
     `_start_recording`, and `_dispatch_error_dialog` are replaced with
     MagicMocks on the instance so the tests can assert call counts.
     """
@@ -93,7 +93,6 @@ def _make_app(*, can_start: bool) -> WhisperstreamApp:
     # Replace volume helpers so we can assert they are not touched on the
     # error path. These are bound methods on the real class; override as
     # per-instance MagicMocks.
-    app._ensure_volume_interface = MagicMock(return_value=True)
     app._reduce_system_volume = MagicMock()
 
     # Replace _start_recording with a spy so tests do not drive the real
@@ -140,7 +139,6 @@ class TestNoPrecheckNoDevice(unittest.TestCase):
         app = _make_app(can_start=True)
         with patch("whisperstream.main.has_input_device", return_value=False):
             app._on_hotkey_press()
-        app._ensure_volume_interface.assert_not_called()
         app._reduce_system_volume.assert_not_called()
 
     def test_no_device_hotkey_press_skips_start_recording(self):
@@ -185,7 +183,6 @@ class TestNoPrecheckNoDeviceToggle(unittest.TestCase):
         app = _make_app(can_start=True)
         with patch("whisperstream.main.has_input_device", return_value=False):
             app._on_toggle_start()
-        app._ensure_volume_interface.assert_not_called()
         app._reduce_system_volume.assert_not_called()
 
     def test_no_device_toggle_start_skips_start_recording(self):

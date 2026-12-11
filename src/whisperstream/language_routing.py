@@ -30,7 +30,7 @@ backend *should* serve this language" so callers can validate or auto-select.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Literal, cast
+from typing import Literal, cast
 
 Backend = Literal["parakeet", "qwen", "cohere"]
 SelectionMode = Literal["automatic", "manual"]
@@ -121,23 +121,6 @@ class SttSelection:
 
 def _normalize(code: str | None) -> str:
     return (code or "").strip().lower()
-
-
-def models_for_language(code: str | None) -> List[Backend]:
-    """Return the backend(s) that can transcribe ``code``.
-
-    Parakeet is listed first when both support the language (Parakeet is the
-    default for dual-support languages). Unknown/empty codes return ``[]``.
-    """
-    lang = _normalize(code)
-    models: List[Backend] = []
-    if lang in PARAKEET_LANGUAGES:
-        models.append("parakeet")
-    if lang in QWEN_LANGUAGES:
-        models.append("qwen")
-    if lang in COHERE_LANGUAGES:
-        models.append("cohere")
-    return models
 
 
 def language_to_backend(code: str | None) -> Backend:

@@ -46,8 +46,6 @@ class TestMakeSttManager(unittest.TestCase):
             parakeet_quantization="int8",
             threads=3,
             model_timeout=222.0,
-            hotword_score=2.5,
-            beam_width=7,
             word_boosts=["foo", "bar"],
         )
         # config_manager is still passed for signature stability but the factory
@@ -200,9 +198,8 @@ class TestMakeSttManager(unittest.TestCase):
         self.assertIs(kwargs["logger"], self.logger)
         self.assertEqual(kwargs["model_dir"], PARAKEET_MODEL_DIR)
         self.assertEqual(kwargs["timeout"], self.config.model_timeout)
-        self.assertEqual(kwargs["hotwords"], list(self.config.word_boosts))
-        self.assertEqual(kwargs["hotwords_score"], self.config.hotword_score)
-        self.assertEqual(kwargs["beam_width"], self.config.beam_width)
+        # Dictionary words reach engines through enhancement, never the decoder.
+        self.assertNotIn("hotwords", kwargs)
         # Parakeet model_dir comes from the unified registry resolver, keyed by
         # the v2/v3 ModelId — NOT the old config_manager.model_dir(name, quant),
         # which no longer exists.

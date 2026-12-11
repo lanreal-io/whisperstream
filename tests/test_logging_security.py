@@ -49,7 +49,6 @@ class TestLoggingSecurity(unittest.TestCase):
         mock_config_instance.load.return_value.post_processing = ""
         mock_config_instance.load.return_value.clipboard_behavior = False
         mock_config_instance.load.return_value.clipboard_clear_delay = 1.0
-        mock_config_instance.load.return_value.max_recording_duration = 45.0
         mock_config_instance.load.return_value.audio_feedback = True
         mock_config_instance.load.return_value.audio_feedback_volume = 1.0
         mock_config_instance.load.return_value.start_sound_path = None

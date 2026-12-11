@@ -273,7 +273,6 @@ def test_capability_contract_is_truthful_and_unsupported_is_explicit(
         }
         for operation, body in (
             ("preview", {}),
-            ("update_hotwords", {"hotwords": [], "score": 1.5}),
             ("set_language_hint", {"language": None}),
         ):
             with pytest.raises(SttWorkerRemoteError) as captured:

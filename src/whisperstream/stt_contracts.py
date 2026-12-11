@@ -1,7 +1,7 @@
 """Portable parent-facing speech-to-text contracts.
 
 The authoritative contract is deliberately narrower than any one native
-engine. Optional preview, hotword, and language-hint behavior is exposed
+engine. Optional preview and language-hint behavior is exposed
 through explicit capability accessors so callers never have to infer support
 from a method that silently does nothing.
 """
@@ -40,12 +40,6 @@ class SttPreviewMetadata(StrEnum):
     TIMED_TOKENS = "timed_tokens"
 
 
-class SttHotwordUpdateMode(StrEnum):
-    """How a supported engine applies a hotword update."""
-
-    RELOAD = "reload"
-
-
 @dataclass(frozen=True, slots=True)
 class DetailedTranscriptionResult:
     """Immutable fresh decode result shared by every native adapter.
@@ -72,13 +66,6 @@ class SttPreviewSupport:
 
 
 @dataclass(frozen=True, slots=True)
-class SttHotwordSupport:
-    """Declared behavior of the optional hotword capability."""
-
-    update_mode: SttHotwordUpdateMode
-
-
-@dataclass(frozen=True, slots=True)
 class SttLanguageHintSupport:
     """Declared behavior of the optional mutable language-hint capability."""
 
@@ -100,7 +87,6 @@ class SttCapabilities:
     """
 
     preview: SttPreviewSupport | None = None
-    hotwords: SttHotwordSupport | None = None
     language_hint: SttLanguageHintSupport | None = None
     final_alignment: bool = False
 
@@ -128,14 +114,6 @@ class SttPreviewCapability(Protocol):
 
 
 @runtime_checkable
-class SttHotwordCapability(Protocol):
-    """Optional hotword update behavior."""
-
-    def update_hotwords(self, hotwords: list[str], score: float) -> None:
-        """Apply the complete hotword set using the advertised update mode."""
-
-
-@runtime_checkable
 class SttLanguageHintCapability(Protocol):
     """Optional mutable language-hint behavior."""
 
@@ -153,10 +131,6 @@ class SttEngine(Protocol):
     @property
     def preview_capability(self) -> SttPreviewCapability | None:
         """Return the preview implementation only when advertised."""
-
-    @property
-    def hotword_capability(self) -> SttHotwordCapability | None:
-        """Return the hotword implementation only when advertised."""
 
     @property
     def language_hint_capability(self) -> SttLanguageHintCapability | None:
@@ -239,9 +213,6 @@ __all__ = [
     "SttCapabilities",
     "SttEngine",
     "SttHealth",
-    "SttHotwordCapability",
-    "SttHotwordSupport",
-    "SttHotwordUpdateMode",
     "SttLanguageHintCapability",
     "SttLanguageHintSupport",
     "SttLifecycleState",

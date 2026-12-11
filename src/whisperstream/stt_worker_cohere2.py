@@ -2,7 +2,7 @@
 
 Pure onnxruntime: it never imports sherpa-onnx, so the Lanreal ONNX export runs
 without the sherpa native closure. The request protocol matches the Qwen and
-Transcribe 1 workers (text-only preview, dynamic language hint, no hotwords).
+Transcribe 1 workers (text-only preview, dynamic language hint).
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from .cohere_manager import COHERE_DEFAULT_THREADS, validated_cohere_language
 from .language_routing import COHERE2_ARTIFACTS
 from .stt_worker_protocol import (
     PROTOCOL_VERSION,
-    SttWorkerCapabilityError,
     SttWorkerProtocolMismatch,
     SttWorkerValidationError,
     ValidatedRequest,
@@ -94,8 +93,6 @@ class Cohere2WorkerRuntime:
         if operation == "set_language_hint":
             self._language = validated_cohere_language(request.body.get("language"))
             return {"updated": True, "loaded": self.loaded}, False
-        if operation == "update_hotwords":
-            raise SttWorkerCapabilityError("Cohere Transcribe 2 does not support hotword updates")
         if operation == "shutdown":
             self._recognizer = None
             self.loaded = False

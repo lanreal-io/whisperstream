@@ -118,7 +118,6 @@ function configWith(setup_completed: boolean): AppConfig {
     start_sound_path: null,
     stop_sound_path: null,
     error_sound_path: null,
-    max_recording_duration: 0,
     system_volume_mode: "off",
     recording_mode: "push_to_talk",
     run_on_startup: false,

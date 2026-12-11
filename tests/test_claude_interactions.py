@@ -397,7 +397,7 @@ def test_create_uses_locked_deadlines_and_privacy_safe_wire() -> None:
     assert "raw_session_id" not in wire
     assert "raw-claude-session" not in repr(wire)
     assert (
-        broker.raw_session_id_for(interaction.request_id)
+        broker._raw_session_ids.get(interaction.request_id)
         == "raw-claude-session"
     )
 
@@ -622,14 +622,14 @@ def test_terminal_discard_scrubs_raw_session_and_rejects_pending() -> None:
     )
 
     assert broker.discard_terminal(interaction.request_id) is False
-    assert broker.raw_session_id_for(interaction.request_id) == (
+    assert broker._raw_session_ids.get(interaction.request_id) == (
         "private-raw-session"
     )
     broker.resolve_reply(interaction.request_id, "private decision")
 
     assert broker.discard_terminal(interaction.request_id) is True
     assert broker.get(interaction.request_id) is None
-    assert broker.raw_session_id_for(interaction.request_id) is None
+    assert broker._raw_session_ids.get(interaction.request_id) is None
     assert broker.discard_terminal(interaction.request_id) is False
 
 
@@ -653,7 +653,7 @@ def test_broker_clear_scrubs_rows_and_wakes_pending_waiters() -> None:
         assert future.result(timeout=1.0) is None
 
     assert broker.snapshot() == ()
-    assert broker.raw_session_id_for(interaction.request_id) is None
+    assert broker._raw_session_ids.get(interaction.request_id) is None
 
 
 def test_wait_falls_through_as_expired_without_busy_polling() -> None:

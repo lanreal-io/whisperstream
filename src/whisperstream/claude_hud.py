@@ -795,66 +795,9 @@ def parse_claude_event(
     return None
 
 
-# ---------------------------------------------------------------------------
-# Task 1.5 — Forwarder script writer
-# ---------------------------------------------------------------------------
-
-# Stable relative path of the forwarder script inside the installed data dir.
+# Stable relative path of the legacy forwarder script inside the installed
+# data dir. Only cleanup of older installs still refers to it.
 _FORWARDER_SUBPATH = Path("claude-hud") / "forwarder.ps1"
-
-# Source of the packaged template (installed alongside this module).
-_TEMPLATE_PACKAGE = "whisperstream.claude_hook"
-_TEMPLATE_FILE = "forwarder.ps1"
-
-
-def install_forwarder_script(dest_dir: Path) -> Path:
-    """Materialize the PowerShell forwarder script to a stable absolute path.
-
-    Reads the packaged ``claude_hook/forwarder.ps1`` template and writes it to
-    ``<dest_dir>/claude-hud/forwarder.ps1``, creating parent directories as
-    needed.  Returns the destination :class:`~pathlib.Path` so the caller
-    (Tasks 1.6/1.7) can embed that absolute path as the marker in
-    ``~/.claude/settings.json``.
-
-    This function is idempotent: calling it multiple times with the same
-    ``dest_dir`` overwrites the script with the current template (ensuring the
-    installed copy is always up-to-date).
-
-    Parameters
-    ----------
-    dest_dir:
-        The Whisperstream application data directory, typically the return
-        value of :func:`whisperstream.config_manager.get_app_dir`.
-
-    Returns
-    -------
-    Path
-        Absolute path to the installed forwarder script.
-    """
-    dest = dest_dir / _FORWARDER_SUBPATH
-    dest.parent.mkdir(parents=True, exist_ok=True)
-
-    # Read the template from the installed package so this works in both
-    # editable dev installs (where the .ps1 lives in the source tree) and
-    # frozen/wheel installs (where hatchling bundles it into the wheel).
-    try:
-        template_text = (
-            importlib.resources.files(_TEMPLATE_PACKAGE)
-            .joinpath(_TEMPLATE_FILE)
-            .read_text(encoding="utf-8")
-        )
-    except Exception:
-        # Fallback: resolve relative to this module's own file — works in all
-        # editable install layouts where importlib.resources might struggle.
-        _here = Path(__file__).parent
-        template_text = (_here / "claude_hook" / _TEMPLATE_FILE).read_text(
-            encoding="utf-8"
-        )
-
-    dest.write_text(template_text, encoding="utf-8")
-    logger.debug("[ClaudeHUD] forwarder script status=installed")
-    return dest
-
 
 _PLUGIN_TEMPLATE_PACKAGE = "whisperstream.claude_plugin"
 _PLUGIN_MARKETPLACE_SUBPATH = Path("claude-plugin")
@@ -1859,18 +1802,6 @@ def _claude_settings_path() -> Path:
     account, independent of WHISPERSTREAM_DATA_DIR.
     """
     return Path.home() / ".claude" / "settings.json"
-
-
-def _read_settings_safe(path: Path) -> dict:
-    """Read and parse settings.json.  Returns {} on missing file or invalid JSON.
-
-    Never raises.  A missing or corrupt settings.json is treated as an empty
-    dict so enable/disable always make forward progress.
-    """
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return {}
 
 
 def _read_plugin_settings(path: Path) -> dict:

@@ -335,7 +335,7 @@ class PlaybackOwner:
         Returns ``(new_generation, previous_stream, interrupted)``. The generation is captured
         under the lock so the caller uses exactly the value it just minted (a
         concurrent speak/stop cannot make it hand a worker a foreign generation).
-        The abort itself happens OUTSIDE the lock (see :meth:`_abort_stream`) so a
+        The caller aborts the stream OUTSIDE the lock (via the playback adapter) so a
         potentially slow ``abort()`` never blocks the lock -- keeping ``stop()``
         non-blocking for the hotkey thread.
         """
@@ -349,27 +349,6 @@ class PlaybackOwner:
             prev = self._active_stream
             self._active_stream = None
         return gen, prev, interrupted
-
-    @staticmethod
-    def _abort_stream(stream: Optional[sd.OutputStream]) -> None:
-        if stream is None:
-            return
-        try:
-            stream.abort()
-        except Exception:  # noqa: BLE001 -- abort must never raise into a caller
-            pass
-
-    @staticmethod
-    def _discard_failed_stream(stream: Optional[sd.OutputStream]) -> None:
-        """Release a stream that failed before playback ownership was published."""
-
-        if stream is None:
-            return
-        PlaybackOwner._abort_stream(stream)
-        try:
-            stream.close()
-        except Exception:  # noqa: BLE001 -- cleanup is best-effort
-            pass
 
     @property
     def selection_policy(self) -> object:

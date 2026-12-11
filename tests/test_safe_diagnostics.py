@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import io
 import json
-import socket
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-import zipfile
 
 import pytest
 
@@ -248,43 +245,3 @@ def test_failed_entry_records_bounded_failure_without_raw_error(
     }
 
 
-def test_local_support_zip_has_only_safe_files_and_never_connects(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sink = SafeDiagnosticSink(tmp_path)
-    sink.emit(
-        "app_started",
-        app_version="1.4.0",
-        managed=True,
-        policy_state="enabled",
-        history_enabled=False,
-    )
-    (tmp_path / "whisperstream.log").write_text(
-        "Secret transcript words", encoding="utf-8"
-    )
-    (tmp_path / "access.log").write_text("record-secret-456", encoding="utf-8")
-
-    def refuse_network(*_args, **_kwargs):
-        raise AssertionError("support export must not make a network request")
-
-    monkeypatch.setattr(socket, "create_connection", refuse_network)
-    bundle = sink.build_support_zip(
-        app_version="1.4.0",
-        os_family="Windows",
-        runtime_version="3.12.11",
-        model_loaded=True,
-    )
-
-    with zipfile.ZipFile(io.BytesIO(bundle.getvalue())) as archive:
-        assert set(archive.namelist()) == {
-            "safe-diagnostics.jsonl",
-            "system-info.json",
-        }
-        exported = "\n".join(
-            archive.read(name).decode("utf-8") for name in archive.namelist()
-        )
-    for canary in CANARIES:
-        assert canary not in exported
-    assert "access.log" not in exported
-    assert "whisperstream.log" not in exported

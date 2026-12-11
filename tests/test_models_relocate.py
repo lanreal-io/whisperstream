@@ -53,8 +53,6 @@ def _make_mock_config(**overrides) -> MagicMock:
     cfg.word_boosts = []
     cfg.threads = None
     cfg.model_timeout = 0.0
-    cfg.hotword_score = 1.5
-    cfg.beam_width = 4
     for key, value in overrides.items():
         setattr(cfg, key, value)
 
