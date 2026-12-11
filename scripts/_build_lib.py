@@ -388,7 +388,6 @@ def validate_legal_release_documents(
     root: Path | str = REPO_ROOT,
     *,
     source_only: bool = False,
-    required_effective_date: str | None = None,
 ) -> None:
     """Validate publication dates in canonical and bundled legal documents.
 
@@ -396,16 +395,16 @@ def validate_legal_release_documents(
     Callers that create or publish a signed artifact must use this validator
     so a placeholder, malformed calendar date or stale derived file fails
     closed. Document versions and effective dates are independent; each
-    bundled document must still match its own canonical source.
+    bundled document must still match its own canonical source. The date is
+    never compared with the build or release day: a document takes effect when
+    its final text is first published, and a later release may bundle it
+    unchanged.
 
     Args:
         root: Checkout containing ``legal/`` and ``src-tauri/resources/``.
         source_only: Check only the canonical Markdown sources. The signed
             build uses this fail-fast mode before deriving bundled plaintext,
             then checks all four files after derivation.
-        required_effective_date: When provided, require each source document
-            to use this exact date. Release passes its run date so a build
-            prepared for an earlier publication date cannot ship unchanged.
     """
     checkout = Path(root)
     documents = [
@@ -472,14 +471,6 @@ def validate_legal_release_documents(
                     f"{label}: Effective date {effective!r} is not a valid YYYY-MM-DD date"
                 )
         parsed[label] = (version, effective)
-
-    if required_effective_date is not None:
-        for label in ("EULA source", "Privacy source"):
-            if label in parsed and parsed[label][1] != required_effective_date:
-                errors.append(
-                    f"{label} effective date {parsed[label][1]!r} does not "
-                    f"match required publication date {required_effective_date!r}"
-                )
 
     if not source_only:
         for source_label, bundle_label in (
