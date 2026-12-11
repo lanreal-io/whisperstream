@@ -232,6 +232,73 @@ export function AgentsToggleIndicator({
   );
 }
 
+/**
+ * Language shortcut confirmation in the 120px HUD vessel. Switched shows the
+ * language name beside a language glyph; a press the loaded model cannot honour
+ * shows a caution glyph and "Can't switch".
+ */
+export function LanguageSwitchIndicator({
+  label,
+  reason,
+  modelName,
+  detectOn = false,
+}: {
+  label: string;
+  reason?: "detects" | "unsupported";
+  modelName?: string;
+  /** Transcribe 2 or Nano with Detect language automatically on. */
+  detectOn?: boolean;
+}) {
+  const unavailable = reason !== undefined;
+  const announcement = !unavailable
+    ? `Dictation language is ${label}.`
+    : reason === "detects" && detectOn
+      ? `Can't switch to ${label}. Detect language automatically is on.`
+    : reason === "detects"
+      ? `Can't switch to ${label}. ${modelName ?? "This model"} detects the language on its own.`
+      : `Can't switch to ${label}. The current model doesn't support it.`;
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 2 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -2 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
+      className="flex items-center justify-center"
+      style={{ gap: 6, maxWidth: 104 }}
+      role="status"
+      aria-live="polite"
+      aria-label={announcement}
+      data-testid="hud-language-switch"
+      data-language-state={unavailable ? "unavailable" : "switched"}
+    >
+      {unavailable ? (
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" className="shrink-0">
+          <path d="M7 1.8 12.6 11.6H1.4L7 1.8Z" stroke="var(--color-gold-deep)" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M7 5.6v2.8" stroke="var(--color-gold-deep)" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="7" cy="9.9" r="0.7" fill="var(--color-gold-deep)" />
+        </svg>
+      ) : (
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" className="shrink-0">
+          <circle cx="7" cy="7" r="5.6" stroke="var(--color-frost-deep)" strokeWidth="1.2" />
+          <path d="M1.6 7h10.8M7 1.4c1.6 1.6 2.4 3.5 2.4 5.6S8.6 11 7 12.6M7 1.4C5.4 3 4.6 4.9 4.6 7s.8 4 2.4 5.6" stroke="var(--color-frost-deep)" strokeWidth="1.1" strokeLinecap="round" />
+        </svg>
+      )}
+      <span
+        style={{
+          fontFamily: "Inter, system-ui, sans-serif",
+          fontSize: 11,
+          fontWeight: 500,
+          color: unavailable ? "var(--color-steel)" : "var(--color-slate)",
+          lineHeight: "12px",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {unavailable ? "Can't switch" : label}
+      </span>
+    </motion.div>
+  );
+}
+
 /** Dictation is refused until the updated terms are accepted. */
 export function BlockedIndicator() {
   return (

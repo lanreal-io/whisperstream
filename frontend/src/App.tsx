@@ -1044,6 +1044,10 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
       if (event.type === "agents.toggled") {
         setConfig((current) => (current ? { ...current, agents_enabled: event.enabled } : current));
       }
+      // A language shortcut saved the language on the backend; patch only it.
+      if (event.type === "language.switched" && event.outcome === "switched") {
+        setConfig((current) => (current ? { ...current, language: event.language } : current));
+      }
       if (event.type === "error.dialog") {
         console.warn(`[App] error dialog received code=${event.code}`);
         showPopup("popup-error", {
@@ -2068,6 +2072,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             lockStatus={lockStatus}
             capabilities={dailyCapabilities}
             connected={connected}
+            send={send}
             onConfigReload={reloadConfig}
             onConfigReplace={setConfig}
             openLockdownSetupSignal={lockdownSetupRequest}

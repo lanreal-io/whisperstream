@@ -607,6 +607,12 @@ class WhisperstreamConfig:
     # drops any hotkey that collides with primary_shortcut / paste_last_shortcut
     # or is duplicated across profiles (drop the offender + warn, never raise).
     profile_hotkeys: Dict[str, str] = field(default_factory=dict)
+    # Per-language dictation shortcut: ISO language code -> shortcut. A press
+    # changes ``language`` when the loaded model can serve it without a swap
+    # (see main.WhisperstreamApp.switch_language_from_shortcut). Lowest
+    # priority: validate() drops unknown codes and any entry that collides with
+    # a global shortcut, a profile shortcut or an earlier language entry.
+    language_hotkeys: Dict[str, str] = field(default_factory=dict)
     # Per-model GPU benchmark verdict cache (tiered-benchmark). Maps a
     # LOCAL_BUNDLED_MODELS id -> tri-state verdict ("not_run"/"viable"/
     # "marginal"/"unviable"). This is the single source of truth for GPU
@@ -738,6 +744,11 @@ class WhisperstreamConfig:
             if str(k).strip() and str(v).strip()
         }
         merged.update(normalize_routing_fields(data, default_app_rules=_DEFAULT_POWER_MODE_MAP))
+        merged["language_hotkeys"] = {
+            str(k).strip().lower(): str(v).strip().lower()
+            for k, v in (merged.get("language_hotkeys") or {}).items()
+            if str(k).strip() and str(v).strip()
+        }
 
         # Migration: primary_shortcut + recording_mode -> push_to_talk_shortcut / toggle_shortcut
         # Gated on BOTH new fields being absent (frontend PUTs the full config on every
@@ -1863,6 +1874,40 @@ class WhisperstreamConfig:
         for warning in warnings:
             _log_validation_warning(warning)
 
+        # Language shortcuts yield to every other shortcut and to earlier
+        # language entries; unknown codes cannot be switched to.
+        taken = {
+            (shortcut or "").strip().lower()
+            for shortcut in (
+                self.primary_shortcut, self.push_to_talk_shortcut, self.toggle_shortcut,
+                self.paste_last_shortcut, self.paste_last_original_shortcut,
+                self.claude_view_shortcut, self.meeting_shortcut,
+                self.agents_toggle_shortcut, self.always_on_shortcut,
+                *self.profile_hotkeys.values(),
+            )
+        }
+        taken.discard("")
+        kept_language_hotkeys: Dict[str, str] = {}
+        dropped_languages: list[str] = []
+        for code, shortcut in (self.language_hotkeys or {}).items():
+            code = str(code).strip().lower()
+            norm = str(shortcut or "").strip().lower()
+            if not norm:
+                continue
+            if code not in SUPPORTED_LANGUAGES or norm in taken:
+                dropped_languages.append(code)
+                continue
+            taken.add(norm)
+            kept_language_hotkeys[code] = norm
+        if dropped_languages:
+            _log_validation_warning(
+                ValueError(
+                    f"language_hotkeys dropped {len(dropped_languages)} entries with "
+                    f"unknown languages or conflicting shortcuts: {dropped_languages}"
+                )
+            )
+        self.language_hotkeys = kept_language_hotkeys
+
 
 def get_local_gpu_verdict(config: "WhisperstreamConfig", model_id: str) -> str:
     """Return the cached GPU benchmark verdict for *model_id*.
@@ -2449,6 +2494,7 @@ class ConfigManager:
         power_mode_paths = data.pop("power_mode_paths", {})
         site_map = data.pop("site_map", {})
         profile_hotkeys = data.pop("profile_hotkeys", {})
+        language_hotkeys = data.pop("language_hotkeys", {})
         # Task 1.3 (tiered-benchmark): pop the per-model verdict map so the
         # scalar loop below doesn't hand a dict to toml_value (which raises
         # TypeError on any dict, including {}) -- mirrors every other
@@ -2516,6 +2562,12 @@ class ConfigManager:
             lines.append("")
             lines.append("[profile_hotkeys]")
             for k, v in profile_hotkeys.items():
+                lines.append(f"{toml_key(k)} = {toml_value(v)}")
+
+        if language_hotkeys:
+            lines.append("")
+            lines.append("[language_hotkeys]")
+            for k, v in language_hotkeys.items():
                 lines.append(f"{toml_key(k)} = {toml_value(v)}")
 
         if enhancement_local_gpu_verdicts:

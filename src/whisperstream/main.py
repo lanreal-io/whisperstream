@@ -267,6 +267,9 @@ def _stt_routing_state(config: WhisperstreamConfig) -> SttRoutingState:
     )
 
 
+LANGUAGE_HOTKEY_PREFIX = "language:"
+
+
 def _stt_artifact_id(config: WhisperstreamConfig) -> ModelId:
     from .stt_factory import selected_model_id
     return selected_model_id(config)
@@ -2268,13 +2271,77 @@ class WhisperstreamApp:
         to ``set_manual_profile``. Never raises (the manager skips unparseable
         entries with a warning), preserving the no-admin / never-crash contract.
         """
+        # Language shortcuts ride the same tap-style registry on both
+        # platforms under a ``language:`` prefix; profile ids never use it.
+        hotkeys = dict(self.config.profile_hotkeys)
+        for code, shortcut in getattr(self.config, "language_hotkeys", {}).items():
+            hotkeys[f"{LANGUAGE_HOTKEY_PREFIX}{code}"] = shortcut
         try:
-            self.keyboard.register_profile_hotkeys(
-                dict(self.config.profile_hotkeys),
-                self.set_manual_profile,
-            )
+            self.keyboard.register_profile_hotkeys(hotkeys, self._on_profile_or_language_hotkey)
         except Exception:
             self.logger.warning("profile hotkey registration failed")
+
+    def _on_profile_or_language_hotkey(self, key: str) -> None:
+        if key.startswith(LANGUAGE_HOTKEY_PREFIX):
+            self._on_language_hotkey_press(key[len(LANGUAGE_HOTKEY_PREFIX):])
+        else:
+            self.set_manual_profile(key)
+
+    def _on_language_hotkey_press(self, code: str) -> None:
+        """Hand a language shortcut to the server that owns config saves."""
+        if not self._require_acceptance():
+            return
+        handler = getattr(self, "_language_hotkey_handler", None)
+        if handler is None:
+            self.logger.info("hotkey press ignored mode=language reason=no_handler")
+            return
+        try:
+            handler(code)
+        except Exception:
+            self.logger.warning("hotkey action failed mode=language")
+
+    def set_language_hotkey_handler(self, callback) -> None:
+        """Install the server-owned language switch action."""
+        self._language_hotkey_handler = callback
+
+    def plan_language_switch(self, code: str) -> tuple[str, WhisperstreamConfig | None]:
+        """Decide what a language shortcut press does, without side effects.
+
+        Returns ``("switched", new_config)`` when the loaded model honours a set
+        language and still serves *code* after the change, so the live hint is
+        updated in place by ``reload_config``. ``("unchanged", None)`` when
+        *code* is already the language. ``("detects", None)`` when the loaded
+        model detects the language itself (Parakeet, Qwen without its
+        force-language option, Transcribe 2 or Nano with Detect language
+        automatically on, on any platform). ``("unsupported", None)`` when *code* would need
+        a different model. ``("busy", None)`` while a model swap is running.
+        """
+        from .language_routing import (
+            COHERE2_ARTIFACTS,
+            COHERE_ARTIFACTS,
+            artifact_supports_language,
+        )
+
+        if getattr(self, "_stt_swap_in_progress", False):
+            return "busy", None
+        config = self.config
+        artifact = getattr(self, "_loaded_stt_artifact_id", None) or _stt_artifact_id(config)
+        honours = artifact in COHERE_ARTIFACTS or (
+            artifact == ModelId.QWEN3_ASR_06B_INT8
+            and _selection_from_config(config).qwen_force_language
+        )
+        if artifact in COHERE2_ARTIFACTS and getattr(config, "cohere_detect_language", False) is True:
+            honours = False
+        if not honours:
+            return "detects", None
+        if (config.language or "") == code:
+            return "unchanged", None
+        if not artifact_supports_language(artifact, code):
+            return "unsupported", None
+        candidate = replace(config, language=code)
+        if _stt_artifact_id(candidate) != artifact:
+            return "unsupported", None
+        return "switched", candidate
 
     def _on_paste_last_press(self) -> None:
         """Callback from the extra hotkey when the paste-last shortcut is pressed.
@@ -5519,6 +5586,7 @@ class WhisperstreamApp:
         # without ever reading/mutating the stored enhancement_provider.
         old_enhancement_provider = self.config.effective_provider()
         old_profile_hotkeys = dict(self.config.profile_hotkeys)
+        old_language_hotkeys = dict(getattr(self.config, "language_hotkeys", {}))
         old_stt_routing = _stt_routing_state(self.config)
         new_stt_routing = _stt_routing_state(new_config)
         if new_stt_routing != old_stt_routing:
@@ -5602,7 +5670,10 @@ class WhisperstreamApp:
             else:
                 self.keyboard.unhook_all()
                 self._register_hotkey()
-        elif self.keyboard is not None and new_config.profile_hotkeys != old_profile_hotkeys:
+        elif self.keyboard is not None and (
+            new_config.profile_hotkeys != old_profile_hotkeys
+            or new_config.language_hotkeys != old_language_hotkeys
+        ):
             # Only the profile hotkeys changed: re-register them in place (they
             # ride the existing primary listener, so no full unhook is needed).
             self.logger.info("profile hotkeys changed action=re_register")

@@ -758,6 +758,9 @@ class WhisperstreamServer:
         set_agents_toggle = getattr(self._app, "set_agents_toggle_handler", None)
         if callable(set_agents_toggle):
             set_agents_toggle(self._schedule_agents_shortcut_toggle)
+        set_language_hotkey = getattr(self._app, "set_language_hotkey_handler", None)
+        if callable(set_language_hotkey):
+            set_language_hotkey(self._schedule_language_shortcut)
 
         # --- Lockdown Mode runtime state ---
         # Backend-managed lock + exponential-backoff state for the transcript
@@ -8775,6 +8778,58 @@ class WhisperstreamServer:
                 "[CodexPlugin] enable failed reason=%s", type(exc).__name__
             )
             return 500, {"ok": False, "error": type(exc).__name__}
+
+    def _schedule_language_shortcut(self, code: str) -> None:
+        """Hotkey-thread entry: run a language switch on the server loop."""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            self._logger.info("[Language] shortcut ignored reason=no_loop")
+            return
+        asyncio.run_coroutine_threadsafe(self._switch_language_from_shortcut(code), loop)
+
+    async def _switch_language_from_shortcut(self, code: str) -> None:
+        """Apply a language shortcut the way a Home language pick commits.
+
+        Only a switch the loaded model serves in place is saved; the HUD and
+        main window hear ``language.switched`` with the outcome either way
+        (except while a model swap runs). Presses are serialized.
+        """
+        lock = getattr(self, "_language_shortcut_lock", None)
+        if lock is None:
+            lock = self._language_shortcut_lock = asyncio.Lock()
+        async with lock:
+            outcome, new_config = self._app.plan_language_switch(code)
+            if outcome == "busy":
+                self._logger.info("[Language] shortcut ignored reason=model_switching")
+                return
+            if new_config is not None:
+                current = self._app.config
+                try:
+                    new_config.validate()
+                    self._app.config_manager.save(new_config)
+                    self._app.reload_config(new_config)
+                except Exception as exc:  # noqa: BLE001 - nothing changed; tell no one
+                    self._logger.warning(
+                        "[Language] shortcut save failed reason=%s", type(exc).__name__
+                    )
+                    return
+                self._publish_config_change(
+                    new_config,
+                    bool(getattr(current, "claude_hud_enabled", False)),
+                    bool(getattr(current, "codex_hud_enabled", False)),
+                )
+            self._logger.info("[Language] shortcut outcome=%s language=%s", outcome, code)
+            event = {"type": "language.switched", "language": code, "outcome": outcome}
+            if outcome == "detects":
+                # Names the model family that ignores a set language, for the
+                # HUD's screen-reader line. Never a path or a version.
+                loaded = str(getattr(self._app, "_loaded_stt_artifact_id", "") or "")
+                event["model"] = (
+                    "qwen" if "qwen" in loaded
+                    else "cohere" if "cohere" in loaded
+                    else "parakeet"
+                )
+            self.broadcast(event)
 
     def _schedule_agents_shortcut_toggle(self) -> None:
         """Hotkey-thread entry: run the pause/resume toggle on the server loop."""
