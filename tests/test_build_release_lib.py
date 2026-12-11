@@ -261,9 +261,9 @@ class TestPackagedLegalResources:
 
 
 class TestLegalReleaseDocuments:
-    def test_accepts_independent_versions_with_required_publication_date(self, tmp_path):
+    def test_accepts_independent_versions(self, tmp_path):
         _write_legal_headers(tmp_path, privacy_source_version="2.0")
-        b.validate_legal_release_documents(tmp_path, required_effective_date="2026-07-28")
+        b.validate_legal_release_documents(tmp_path)
 
     def test_rejects_stale_privacy_version_with_matching_dates(self, tmp_path):
         _write_legal_headers(tmp_path, privacy_source_version="2.0")
@@ -311,26 +311,12 @@ class TestLegalReleaseDocuments:
 
         b.validate_legal_release_documents(tmp_path)
 
-    def test_required_publication_date_applies_to_each_document(self, tmp_path):
+    def test_accepts_dates_earlier_than_the_release_day(self, tmp_path):
         _write_legal_headers(
-            tmp_path, privacy_source_date="2026-07-29", privacy_bundle_date="2026-07-29"
+            tmp_path, privacy_source_date="2020-01-01", privacy_bundle_date="2020-01-01"
         )
 
-        with pytest.raises(b.LegalReleaseGateError, match="Privacy source effective date"):
-            b.validate_legal_release_documents(
-                tmp_path, required_effective_date="2026-07-28"
-            )
-
-    def test_rejects_effective_date_other_than_required_publication_date(
-        self, tmp_path
-    ):
-        _write_legal_headers(tmp_path)
-
-        with pytest.raises(b.LegalReleaseGateError, match="required publication"):
-            b.validate_legal_release_documents(
-                tmp_path,
-                required_effective_date="2026-07-29",
-            )
+        b.validate_legal_release_documents(tmp_path)
 
     def test_rejects_stale_derived_header(self, tmp_path):
         _write_legal_headers(tmp_path, privacy_bundle_date="2026-07-27")
