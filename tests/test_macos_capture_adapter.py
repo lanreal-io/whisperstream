@@ -337,28 +337,6 @@ def test_remembered_selection_missing_and_open_failure_fallback(capture_stack) -
     adapter.cancel_capture(fallback)
 
 
-def test_supported_format_discovery_uses_non_mutating_coreaudio_conversion(capture_stack) -> None:
-    capture_stack.state.unsupported.add(9)
-    support = capture_stack.adapter().supported_capture_formats()
-
-    assert len(support) == 2
-    assert [item.canonical_format_supported for item in support] == [True, False]
-    assert support[0].native_sample_rate == 48_000.0
-    assert support[0].native_sample_rate_ranges == capture_stack.built_in.available_sample_rate_ranges
-    assert capture_stack.checked
-    for query in capture_stack.checked:
-        assert query["samplerate"] == CAPTURE_SAMPLE_RATE
-        assert query["channels"] == CAPTURE_CHANNELS
-        assert query["dtype"] == CAPTURE_DTYPE
-        label, settings = query["extra_settings"]
-        assert label == "coreaudio-settings"
-        assert settings == {
-            "change_device_parameters": False,
-            "fail_if_conversion_required": False,
-            "conversion_quality": "max",
-        }
-
-
 def test_open_failure_retains_unclean_stream_and_blocks_next_start(
     monkeypatch,
     capture_stack,
@@ -393,24 +371,6 @@ def test_open_failure_retains_unclean_stream_and_blocks_next_start(
     assert close_attempts == 1
     assert adapter.active_session is None
     assert adapter.stream_open
-
-
-def test_supported_format_discovery_does_not_touch_portaudio_before_grant(
-    capture_stack, monkeypatch
-) -> None:
-    checked = MagicMock()
-    monkeypatch.setattr(capture_module.sd, "check_input_settings", checked)
-    adapter = MacosCaptureAdapter(
-        _bridge=capture_stack.bridge,
-        _permission_state=lambda: PermissionState.NOT_DETERMINED,
-    )
-
-    support = adapter.supported_capture_formats()
-
-    assert support
-    assert all(item.canonical_format_supported is None for item in support)
-    assert all(item.native_sample_rate_ranges for item in support)
-    checked.assert_not_called()
 
 
 @pytest.mark.parametrize(

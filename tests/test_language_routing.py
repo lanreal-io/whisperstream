@@ -18,7 +18,6 @@ from whisperstream.language_routing import (
     artifact_supports_language,
     configured_artifact,
     language_to_backend,
-    models_for_language,
     parakeet_variant,
     recommended_artifact,
 )
@@ -52,41 +51,6 @@ class TestLanguageSets(unittest.TestCase):
         self.assertEqual(PARAKEET_LANGUAGES & QWEN_LANGUAGES, DUAL)
         self.assertEqual(PARAKEET_LANGUAGES - QWEN_LANGUAGES, PARAKEET_ONLY)
         self.assertEqual(QWEN_LANGUAGES - PARAKEET_LANGUAGES, QWEN_ONLY)
-
-
-class TestModelsForLanguage(unittest.TestCase):
-    def test_dual_support_lists_parakeet_first_then_qwen(self):
-        for code in DUAL:
-            expected = ["parakeet", "qwen"]
-            if code in COHERE_LANGUAGES:
-                expected.append("cohere")
-            self.assertEqual(
-                models_for_language(code), expected, msg=f"code={code}"
-            )
-
-    def test_parakeet_only(self):
-        for code in PARAKEET_ONLY:
-            self.assertEqual(
-                models_for_language(code), ["parakeet"], msg=f"code={code}"
-            )
-
-    def test_qwen_only(self):
-        for code in QWEN_ONLY:
-            expected = ["qwen"]
-            if code in COHERE_LANGUAGES:
-                expected.append("cohere")
-            self.assertEqual(
-                models_for_language(code), expected, msg=f"code={code}"
-            )
-
-    def test_unknown_and_empty_return_empty(self):
-        for code in ("xx", "", None, "   "):
-            self.assertEqual(models_for_language(code), [], msg=f"code={code!r}")
-
-    def test_case_insensitive(self):
-        self.assertEqual(models_for_language("EN"), ["parakeet", "qwen", "cohere"])
-        self.assertEqual(models_for_language("ZH"), ["qwen", "cohere"])
-        self.assertEqual(models_for_language(" Ja "), ["qwen", "cohere"])
 
 
 class TestLanguageToBackend(unittest.TestCase):

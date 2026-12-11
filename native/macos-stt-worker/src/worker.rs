@@ -577,9 +577,6 @@ impl Runtime {
             "preview" => {
                 Err(ProtocolError::capability("macOS Parakeet preview is unsupported").into())
             }
-            "update_hotwords" => {
-                Err(ProtocolError::capability("macOS FluidAudio hotwords are unsupported").into())
-            }
             "set_language_hint" if cohere => {
                 no_payload()?;
                 if request.body.keys().any(|key| key != "language") {

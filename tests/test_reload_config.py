@@ -111,7 +111,6 @@ def test_dictionary_boost_save_does_not_reload_speech_model(patched_app) -> None
     app, sentinel = patched_app
     app.reload_config(replace(app.config, word_boosts=["TanStack", "PostgreSQL"]))
     assert app.parakeet is sentinel
-    sentinel.update_hotwords.assert_not_called()
     assert app.config.word_boosts == ["TanStack", "PostgreSQL"]
 
 
@@ -191,7 +190,7 @@ def test_startup_loader_constructs_and_installs_exact_configured_artifact(
         "whisperstream.main.make_stt_manager",
         return_value=manager,
     ) as factory:
-        app._load_parakeet_blocking()
+        app._load_stt_engine_blocking()
 
     factory.assert_called_once_with(
         target,
@@ -235,7 +234,7 @@ def test_startup_loader_closes_manager_when_routing_changes_during_construction(
 
     def run_loader() -> None:
         try:
-            app._load_parakeet_blocking()
+            app._load_stt_engine_blocking()
         except BaseException as exc:  # capture the worker-thread assertion target
             errors.append(exc)
 
@@ -278,7 +277,7 @@ def test_startup_loader_preserves_manager_installed_before_it_gets_guard(
 
     def run_loader() -> None:
         loader_started.set()
-        app._load_parakeet_blocking()
+        app._load_stt_engine_blocking()
         loader_finished.set()
 
     app._stt_model_operation_lock.acquire()
@@ -351,7 +350,7 @@ def test_async_startup_blocks_switch_and_relocation_then_installs_exact_model(
     server._model_lifecycle = WindowsModelLifecycleAdapter()
 
     with patch("whisperstream.main.make_stt_manager", side_effect=construct):
-        app.load_parakeet_async()
+        app.load_stt_engine_async()
         assert construction_started.wait(timeout=2.0)
 
         switch = client.post("/api/download/start")

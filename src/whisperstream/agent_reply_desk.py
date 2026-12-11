@@ -363,11 +363,6 @@ class ReplyDesk:
             draft = self._state.drafts.get(target_id)
             return None if draft is None else _view(draft)
 
-    def draft_by_id(self, draft_id: str) -> DraftView | None:
-        with self._lock:
-            draft = self._find_id_locked(draft_id)
-            return None if draft is None else _view(draft)
-
     def drafts(self) -> tuple[DraftView, ...]:
         with self._lock:
             self._prune_locked()

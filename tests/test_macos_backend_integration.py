@@ -105,7 +105,6 @@ def test_darwin_factory_selects_real_native_manager() -> None:
         assert manager.worker_pid is not None
         assert manager.worker_pid != os.getpid()
         assert manager.capabilities.preview is None
-        assert manager.capabilities.hotwords is None
         assert manager.capabilities.language_hint is None
     finally:
         worker_pid = manager.worker_pid

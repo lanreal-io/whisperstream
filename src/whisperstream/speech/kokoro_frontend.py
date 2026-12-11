@@ -339,18 +339,6 @@ class _EnglishLexicon:
             return "ADJ"
         return tag
 
-    @staticmethod
-    def _apply_stress(phonemes: str, stress: float | None) -> str:
-        if stress is None:
-            return phonemes
-        if stress < -1:
-            return phonemes.replace("ˈ", "").replace("ˌ", "")
-        if stress <= 0:
-            return phonemes.replace("ˈ", "ˌ")
-        if stress >= 1 and "ˈ" not in phonemes:
-            return phonemes.replace("ˌ", "ˈ", 1)
-        return phonemes
-
     def _raw_lookup(self, word: str, tag: str) -> str | None:
         entry = self._gold.get(word)
         if entry is None:

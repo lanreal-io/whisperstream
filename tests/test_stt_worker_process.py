@@ -118,7 +118,6 @@ def test_source_worker_negotiates_binary_audio_and_expected_shutdown(
         assert hello["worker_pid"] == client.pid
         assert hello["capabilities"] == {
             "preview": {"metadata": "text", "nonblocking_admission": True},
-            "hotwords": {"update_mode": "reload"},
             "language_hint": {"dynamic_updates": True},
         }
         client.request("load", timeout=3)
@@ -369,18 +368,18 @@ def test_worker_stdout_and_stderr_share_one_bounded_diagnostic(
 def test_worker_diagnostics_redact_request_content_paths_and_secrets(
     tmp_path: Path,
 ) -> None:
-    prohibited = "HOTWORD_SENTINEL_DO_NOT_RETAIN"
+    prohibited = "LANGUAGE_SENTINEL_DO_NOT_RETAIN"
     private_path = r"C:\Users\Private Person\models\secret.onnx"
     secret = "private-token-value"
     email = "private.person@example.test"
     client = _client(
         tmp_path,
         environment={
-            "WHISPERSTREAM_STT_WORKER_TEST_EXCEPTION_OPERATION": "update_hotwords",
+            "WHISPERSTREAM_STT_WORKER_TEST_EXCEPTION_OPERATION": "set_language_hint",
             "WHISPERSTREAM_STT_WORKER_TEST_EXCEPTION_MESSAGE": (
                 f'{prohibited} path="{private_path}" token={secret} email={email}'
             ),
-            "WHISPERSTREAM_STT_WORKER_TEST_DIAGNOSTIC_OPERATION": "update_hotwords",
+            "WHISPERSTREAM_STT_WORKER_TEST_DIAGNOSTIC_OPERATION": "set_language_hint",
             "WHISPERSTREAM_STT_WORKER_TEST_DIAGNOSTIC_VALUE": prohibited,
         },
     )
@@ -388,8 +387,8 @@ def test_worker_diagnostics_redact_request_content_paths_and_secrets(
         client.start()
         with pytest.raises(SttWorkerRemoteError) as captured:
             client.request(
-                "update_hotwords",
-                body={"hotwords": [prohibited]},
+                "set_language_hint",
+                body={"language": prohibited},
                 timeout=3,
             )
 

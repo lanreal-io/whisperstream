@@ -79,8 +79,6 @@ def manager_for(route, monkeypatch):
     else:
         supervisor.capabilities = {'preview': {'metadata': cls.capabilities.preview.metadata.value,
                                                'nonblocking_admission': True}}
-        if cls.capabilities.hotwords:
-            supervisor.capabilities['hotwords'] = {'update_mode': 'reload'}
         if cls.capabilities.language_hint:
             supervisor.capabilities['language_hint'] = {'dynamic_updates': True}
         args = dict(model_name='parakeet-tdt-0.6b-v2' if route == 'sherpa' else 'test',

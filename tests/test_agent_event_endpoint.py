@@ -325,7 +325,7 @@ class TestKindDispatch:
         )
         session_id = activation["session_id"]
 
-        assert server._claude_speech_is_active(session_id) is False
+        assert server._agent_speech_is_active("claude", session_id) is False
 
         assert client.post(
             "/api/claude-event", json=activation

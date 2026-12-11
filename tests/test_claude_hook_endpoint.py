@@ -221,7 +221,7 @@ def test_hotkey_route_owns_exact_compose_lease_and_display_first_draft() -> None
             passive_seconds=6,
             active=False,
         )
-        coordinator = server._get_claude_response_coordinator()
+        coordinator = server._get_agent_response_coordinator()
         coordinator.enqueue(
             completion_id="completion",
             sequence=1,
@@ -295,7 +295,7 @@ def test_enter_while_transcribing_submits_the_draft_when_it_lands() -> None:
             "opaque-session", "stop", raw_session_id="raw-session",
             passive_seconds=6, active=False,
         )
-        coordinator = server._get_claude_response_coordinator()
+        coordinator = server._get_agent_response_coordinator()
         coordinator.enqueue(
             completion_id="completion", sequence=1, grace_seconds=6,
             speech_start=None, interaction=interaction, waiter_loop=waiter_loop,
@@ -333,7 +333,7 @@ def test_enter_while_transcribing_dies_with_a_cancelled_capture() -> None:
             "opaque-session", "stop", raw_session_id="raw-session",
             passive_seconds=6, active=False,
         )
-        coordinator = server._get_claude_response_coordinator()
+        coordinator = server._get_agent_response_coordinator()
         coordinator.enqueue(
             completion_id="completion", sequence=1, grace_seconds=6,
             speech_start=None, interaction=interaction, waiter_loop=waiter_loop,
@@ -553,7 +553,7 @@ def test_real_config_on_command_speaks_only_the_activated_session(monkeypatch):
         ).json() == {}
         controller.speak_spoken_summary.assert_not_called()
 
-        assert server._get_claude_response_coordinator().dismiss_responses()
+        assert server._get_agent_response_coordinator().dismiss_responses()
         assert client.post("/api/claude-hook", json=activation).json() == {}
         active_prompt = client.post(
             "/api/claude-hook",
@@ -1485,7 +1485,7 @@ def test_encoder_failure_still_discards_terminal_interaction() -> None:
                 kind="stop",
             )
         assert broker.get(interaction.request_id) is None
-        assert broker.raw_session_id_for(interaction.request_id) is None
+        assert broker._raw_session_ids.get(interaction.request_id) is None
     finally:
         client.close()
 
@@ -1518,7 +1518,7 @@ def test_cleanup_is_idempotent_and_does_not_recreate_lazy_stores() -> None:
     server._get_agent_compose_leases()
     managed = server._get_managed_sessions()
     managed.register("wrapper-tok", agent="codex")
-    server._get_claude_response_coordinator()
+    server._get_agent_response_coordinator()
     server._get_claude_question_coordinator()
     server._get_claude_activation_registry()
 

@@ -1140,31 +1140,6 @@ class MacosCaptureAdapter:
             )
         )
 
-    def supported_capture_formats(self) -> tuple[MacCaptureFormatSupport, ...]:
-        """Discover native rate ranges and canonical PortAudio conversion."""
-        permission_granted = self._permission_state() is PermissionState.GRANTED
-        results: list[MacCaptureFormatSupport] = []
-        for record in self._native_devices():
-            canonical_supported: bool | None = None
-            if permission_granted:
-                canonical_supported = False
-                for device_index in record.candidate_indices:
-                    try:
-                        self._check_canonical_format(device_index)
-                        canonical_supported = True
-                        break
-                    except Exception:  # noqa: BLE001 - independent candidate
-                        continue
-            results.append(
-                MacCaptureFormatSupport(
-                    logical_id=record.logical_id,
-                    native_sample_rate=record.default_sample_rate,
-                    native_sample_rate_ranges=record.native_sample_rate_ranges,
-                    canonical_format_supported=canonical_supported,
-                )
-            )
-        return tuple(results)
-
     def _resolve_request(
         self, request: CaptureRequest
     ) -> tuple[_NativeInputDevice | None, str, CaptureSelectionResolution]:

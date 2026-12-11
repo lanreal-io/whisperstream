@@ -43,8 +43,6 @@ def _make_config(
     cfg.keystroke_delay_ms = 0
     cfg.parakeet_model = "parakeet-tdt-0.6b-v2"
     cfg.parakeet_quantization = ""
-    cfg.hotword_score = 20.0
-    cfg.beam_width = 4
     cfg.word_boosts = []
     cfg.profile_hotkeys = {}
     cfg.power_mode_map = {}
@@ -54,9 +52,7 @@ def _make_config(
     cfg.enhancement_chunked_cleanup = False
     cfg.language = "en"
     cfg.primary_shortcut = ""
-    cfg.secondary_shortcut = ""
     cfg.toggle_shortcut = ""
-    cfg.extra_shortcut = ""
     cfg.recording_mode = "push_to_talk"
     return cfg
 

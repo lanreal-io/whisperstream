@@ -165,13 +165,6 @@ _MANAGED_SESSION_TOKEN_HEADER = "x-whisperstream-managed-session-token"
 _MISSING_CONFIG_VALUE = object()
 
 
-class ResidentLlamaConflictError(RuntimeError):
-    """A stable, content-free conflict blocks resident model acquisition."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-
 # Inbound messages that can reveal or mutate retained Agent/Claude content.
 # Acknowledgement, defer, shortcut-stop, speech-stop, and other discard/cleanup
 # commands deliberately remain available while acceptance is blocked.
@@ -9534,10 +9527,6 @@ class WhisperstreamServer:
         self._claude_response_coordinator = self._agent_response_coordinator
         return self._agent_response_coordinator
 
-    def _get_claude_response_coordinator(self):
-        """Compatibility alias for the shared response coordinator."""
-        return self._get_agent_response_coordinator()
-
     def _get_agent_question_coordinator(self):
         """Lazily construct the exact-generation question lifecycle owner."""
         if self._agent_question_coordinator is None:
@@ -9728,10 +9717,6 @@ class WhisperstreamServer:
             else None
         )
         return bool(registry is not None and registry.is_active(session_id))
-
-    def _claude_speech_is_active(self, session_id: object) -> bool:
-        """Compatibility wrapper for the shipped Claude call sites."""
-        return self._agent_speech_is_active("claude", session_id)
 
     def _publish_blocking_agent_response(
         self,
@@ -10978,107 +10963,6 @@ class WhisperstreamServer:
 
         return {"ok": True}
 
-    def _warm_speech_supervisor(self) -> None:
-        """Pre-warm the local llama-server supervisor for the speech summarizer.
-
-        Called from the ``/api/agent-event`` handler (Task 2.3, generalized in
-        Phase 2) when a summary-shaped mode is active and speech is about to
-        fire, so the
-        model loads while the user reads the HUD response instead of paying a
-        cold-start penalty inside ``speak_response``'s ``summarize()`` await.
-
-        Response text NEVER goes to a cloud provider -- this only ever touches
-        the LOCAL supervisor (scope.md LOCKED local-only floor), regardless of
-        what ``enhancement_provider`` is configured for dictation cleanup.
-
-        Mirrors ``_refresh_supervisor``'s lazy-construction pattern (the
-        post-LLM-download supervisor prep above): if a supervisor instance
-        already exists (the user's enhancement provider is local), just
-        kick-warm it. If not (e.g. their enhancement provider is cloud, so
-        ``main.py`` never constructed one), attempt to construct a lazy
-        instance from the bundled binary + the configured
-        ``enhancement_local_model`` GGUF on disk. If either is missing, skip
-        silently -- never raises, never blocks. The summarizer's fallback
-        chain (deterministic extraction -> truncated verbatim) is the
-        contract; a missing local floor is never a silent drop of the
-        response, only a slower/degraded spoken result.
-        """
-        try:
-            cfg = self._app.config
-            supervisor = getattr(self._app, "llama_server", None)
-            if supervisor is None:
-                from ..enhancement_models import (
-                    get_local_bundled_model,
-                    get_local_model,
-                    resolve_local_model_path,
-                )
-                from ..llama_server import (
-                    LlamaServerSupervisor,
-                    find_bundled_llama_server,
-                    runtime_acceleration_for_platform,
-                )
-
-                binary_path = find_bundled_llama_server()
-                if binary_path is None:
-                    self._logger.info(
-                        "[Speech] warm kick skipped reason=binary_not_found"
-                    )
-                    return
-
-                # Preserve the production lookup seam used by existing warm
-                # paths/tests, then fall through to the merged catalog for a
-                # development candidate.
-                catalog_entry = get_local_bundled_model(
-                    cfg.enhancement_local_model
-                ) or get_local_model(cfg.enhancement_local_model)
-                if catalog_entry is None:
-                    self._logger.info(
-                        "[Speech] warm kick skipped reason=unknown_model_id"
-                    )
-                    return
-
-                gguf_path = resolve_local_model_path(catalog_entry)
-                if (
-                    gguf_path is None
-                    or not gguf_path.exists()
-                    or gguf_path.stat().st_size == 0
-                ):
-                    self._logger.info(
-                        "[Speech] warm kick skipped reason=gguf_not_installed"
-                    )
-                    return
-
-                from ..gpu_benchmark import ngl_for_verdict
-
-                supervisor = LlamaServerSupervisor(
-                    gguf_path,
-                    binary_path=binary_path,
-                    logger=self._logger,
-                    idle_timeout_seconds=cfg.enhancement_local_idle_timeout,
-                    on_state_change=self.broadcast,
-                    n_gpu_layers_provider=lambda: ngl_for_verdict(
-                        cfg.enhancement_local_gpu_verdict
-                    ),
-                    device_index_provider=lambda: (
-                        cfg.enhancement_local_gpu_device_index
-                    ),
-                    model_id_provider=lambda: (
-                        self._app.config.enhancement_local_model
-                    ),
-                    acceleration=runtime_acceleration_for_platform(),
-                )
-                self._app.llama_server = supervisor
-                self._logger.info("[Speech] local-floor supervisor prepared")
-
-            loop = self._loop
-            if loop is not None:
-                supervisor.kick_warm(loop)
-            supervisor.mark_active()
-        except Exception as exc:  # noqa: BLE001 -- never-raise warm-kick helper
-            self._logger.warning(
-                "[Speech] warm kick error reason=%s", type(exc).__name__
-            )
-
     def run(self) -> None:
         """Start the FastAPI server (blocks). WhisperstreamApp runs in a background thread."""
         import uvicorn
@@ -11450,32 +11334,6 @@ class WhisperstreamServer:
             model_id_provider=lambda: (
                 self._app.config.enhancement_local_model
             ),
-        )
-
-    async def acquire_resident_llama(
-        self,
-        *,
-        model_id: str,
-        model_path: Path,
-        catalog_ram_mb: int | float,
-    ):
-        """Acquire one resident model without colliding with Fixture Test.
-
-        This is the lifecycle seam for later Experimental orchestration. It is
-        intentionally not an HTTP endpoint and does not read or mutate config.
-        """
-
-        from ..llama_server import find_bundled_llama_server
-
-        binary_path = find_bundled_llama_server()
-        if binary_path is None:
-            raise ResidentLlamaConflictError("llama_server_unavailable")
-        pool = self._ensure_resident_llama_pool(binary_path)
-        return await pool.acquire(
-            model_id=model_id,
-            model_path=model_path,
-            catalog_ram_mb=catalog_ram_mb,
-            production_supervisor=getattr(self._app, "llama_server", None),
         )
 
     def _request_local_warm(self, _cfg) -> bool:

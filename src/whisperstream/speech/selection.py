@@ -286,13 +286,6 @@ class EngineManager:
             reason,
         )
 
-    def mark_runtime_unavailable(self, engine_key: str, reason: str) -> None:
-        """Install a stable platform gate without logging a runtime failure."""
-
-        get_engine_spec(engine_key)
-        with self._condition:
-            self._unhealthy.setdefault(engine_key, reason)
-
     def mark_healthy(self, engine_key: str) -> None:
         """Clear an Automatic health gate after a successful direct synthesis."""
 

@@ -302,12 +302,6 @@ class ClaudeInteractionBroker:
             interactions.sort(key=lambda item: item.sequence)
             return tuple(interactions)
 
-    def raw_session_id_for(self, request_id: str) -> str | None:
-        """Return the backend-only raw session association."""
-
-        with self._condition:
-            return self._raw_session_ids.get(request_id)
-
     def versioned_snapshot(
         self, next_revision: Callable[[], int],
     ) -> tuple[int, tuple[ClaudeInteraction, ...]]:
@@ -1707,15 +1701,6 @@ class ClaudeResponseCoordinator:
             if live is None:
                 return None
             return max(0.0, live[1].hard_deadline - float(self._clock()))
-
-    def active_conversation(self) -> str | None:
-        """The conversation the visible response belongs to, if any."""
-
-        with self._lock:
-            item = self._active
-            if item is None or self._phase not in {"active_speaking", "active_grace"}:
-                return None
-            return item.session_handle
 
     def engage(self, conversation_handle: object) -> float | None:
         """Hold the open Stop for a reply the user started (voice or typing).

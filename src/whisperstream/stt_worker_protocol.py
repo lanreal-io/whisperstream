@@ -6,7 +6,7 @@ native-engine objects, or platform paths, so the later macOS worker can
 implement the same boundary without embedding Python-specific transport code.
 
 DO NOT LOG request/reply bodies or binary payloads.  They may contain audio,
-transcripts, hotwords, or language hints.  Request IDs, operation names,
+transcripts, or language hints.  Request IDs, operation names,
 backend IDs, byte/sample counts, timings, and error classifications are the
 only protocol metadata safe for routine diagnostics.
 """

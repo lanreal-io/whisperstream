@@ -66,9 +66,6 @@ class FakeHook:
         self.skipped += 1
         return True
 
-    def active_conversation(self):
-        return next(iter(self.live), None)
-
     def active_session_handles(self):
         return set(self.live)
 

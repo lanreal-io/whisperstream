@@ -106,7 +106,6 @@ export interface AppConfig {
   start_sound_path: string | null;
   stop_sound_path: string | null;
   error_sound_path: string | null;
-  max_recording_duration: number;
   system_volume_mode: string;
   recording_mode: string;
   run_on_startup: boolean;

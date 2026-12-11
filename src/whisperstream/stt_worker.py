@@ -4,8 +4,8 @@ The worker owns its byte-stream protocol, diagnostics, and native adapter
 imports. ``_PrototypeRuntime`` remains only for boundary tests; production
 Parakeet and Qwen dispatch lazily import their sherpa-backed adapters here.
 
-This module must never log request bodies, audio, transcript text, hotwords, or
-language hints.  Diagnostics are limited to content-free operation metadata
+This module must never log request bodies, audio, transcript text, or language
+hints.  Diagnostics are limited to content-free operation metadata
 and ordinary local Python tracebacks.
 """
 
@@ -149,7 +149,6 @@ class _PrototypeRuntime:
                 "metadata": "text",
                 "nonblocking_admission": True,
             },
-            "hotwords": {"update_mode": "reload"},
             "language_hint": {"dynamic_updates": True},
         }
 
@@ -203,16 +202,6 @@ class _PrototypeRuntime:
                 body["busy"] = False
                 body["metadata"] = "text"
             return body, False
-        if operation == "update_hotwords":
-            hotwords = request.body.get("hotwords")
-            score = request.body.get("score")
-            if not isinstance(hotwords, list) or not all(
-                isinstance(item, str) for item in hotwords
-            ):
-                raise SttWorkerValidationError("hotwords must be a string array")
-            if isinstance(score, bool) or not isinstance(score, (int, float)):
-                raise SttWorkerValidationError("hotword score must be numeric")
-            return {"updated_count": len(hotwords)}, False
         if operation == "set_language_hint":
             language = request.body.get("language")
             if language is not None and not isinstance(language, str):
@@ -393,9 +382,6 @@ def _request_prohibited_values(request: ValidatedRequest) -> tuple[str, ...]:
     """Return transcript-class request strings that diagnostics must redact."""
 
     values: list[str] = []
-    hotwords = request.body.get("hotwords")
-    if isinstance(hotwords, list):
-        values.extend(item for item in hotwords if isinstance(item, str) and item)
     for name in ("language", "forced_language", "language_override"):
         value = request.body.get(name)
         if isinstance(value, str) and value:
@@ -548,7 +534,7 @@ def run_worker(
                 )
                 # Required local traceback.  Prototype exceptions are
                 # content-free; production adapters must never raise with
-                # transcript/audio/hotword values embedded in the message.
+                # transcript/audio/language values embedded in the message.
                 diagnostic.write_text(traceback_text)
                 write_frame(
                     protocol_output,

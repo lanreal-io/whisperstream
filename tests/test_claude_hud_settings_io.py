@@ -82,7 +82,7 @@ def tmp_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture()
 def tmp_app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Monkeypatch get_app_dir() (used by install_forwarder_script) to tmp_path."""
+    """Monkeypatch get_app_dir() to tmp_path."""
     import whisperstream.config_manager as cm
     monkeypatch.setattr(cm, "get_app_dir", lambda: tmp_path / "app_data")
     return tmp_path / "app_data"

@@ -12,7 +12,6 @@ import pytest
 
 from whisperstream.stt_worker_protocol import (
     PROTOCOL_VERSION,
-    SttWorkerCapabilityError,
     ValidatedRequest,
     encode_audio_request,
 )
@@ -161,15 +160,6 @@ def test_worker_language_hint_updates_live_without_reconstruction() -> None:
 
     runtime.dispatch(_request("set_language_hint", {"language": None}), b"")
     assert runtime._forced_language is None
-
-
-def test_worker_hotwords_are_explicitly_unsupported() -> None:
-    runtime = QwenWorkerRuntime()
-    with pytest.raises(SttWorkerCapabilityError, match="does not support"):
-        runtime.dispatch(
-            _request("update_hotwords", {"hotwords": [], "score": 2.0}),
-            b"",
-        )
 
 
 def test_worker_hello_unload_and_shutdown_capabilities() -> None:

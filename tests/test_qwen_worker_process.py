@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from whisperstream.stt_worker_process import (
     SttWorkerProcess,
-    SttWorkerRemoteError,
     source_worker_command,
 )
 
@@ -14,7 +11,7 @@ from whisperstream.stt_worker_process import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_source_qwen_worker_negotiates_capabilities_and_rejects_hotwords(
+def test_source_qwen_worker_negotiates_capabilities(
     tmp_path: Path,
 ) -> None:
     process = SttWorkerProcess(
@@ -37,14 +34,6 @@ def test_source_qwen_worker_negotiates_capabilities_and_rejects_hotwords(
             body={"language": "Japanese"},
             timeout=5,
         ) == {"updated": True, "loaded": False}
-        with pytest.raises(SttWorkerRemoteError) as captured:
-            process.request(
-                "update_hotwords",
-                body={"hotwords": [], "score": 2.0},
-                timeout=5,
-            )
-        assert captured.value.error["category"] == "capability"
-        assert captured.value.error["code"] == "capability_unsupported"
     finally:
         report = process.shutdown(timeout=5)
     assert report is not None and report.expected is True

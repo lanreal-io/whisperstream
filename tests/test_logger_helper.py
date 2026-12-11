@@ -318,25 +318,6 @@ class TestAccessLoggerIsolation:
 # ---------------------------------------------------------------------------
 
 
-def test_peek_lockdown_mode_reads_config_flag(tmp_path, monkeypatch):
-    """peek_lockdown_mode() reflects the lockdown_mode flag in config.toml."""
-    monkeypatch.setenv("WHISPERSTREAM_DATA_DIR", str(tmp_path))
-    from whisperstream.config_manager import peek_lockdown_mode
-
-    # No config file yet -> False (fresh install).
-    assert peek_lockdown_mode() is False
-
-    (tmp_path / "config.toml").write_text("lockdown_mode = true\n", encoding="utf-8")
-    assert peek_lockdown_mode() is True
-
-    (tmp_path / "config.toml").write_text("lockdown_mode = false\n", encoding="utf-8")
-    assert peek_lockdown_mode() is False
-
-    # Garbage TOML -> False (fail safe, never crash).
-    (tmp_path / "config.toml").write_text("=not valid toml=", encoding="utf-8")
-    assert peek_lockdown_mode() is False
-
-
 def test_app_init_under_lockdown_keeps_safe_diagnostic_logging(tmp_path, monkeypatch):
     """Voluntary Lockdown keeps the support log and independent access log."""
     from logging.handlers import RotatingFileHandler

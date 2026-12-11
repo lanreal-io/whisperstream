@@ -25,7 +25,6 @@ from .stt_contracts import (
     DetailedTranscriptionResult,
     SttCapabilities,
     SttHealth,
-    SttHotwordCapability,
     SttLanguageHintCapability,
     SttLifecycleState,
     SttPreviewCapability,
@@ -118,10 +117,6 @@ def _capabilities_body(capabilities: SttCapabilities) -> dict[str, Any]:
         body["preview"] = {
             "metadata": capabilities.preview.metadata.value,
             "nonblocking_admission": capabilities.preview.nonblocking_admission,
-        }
-    if capabilities.hotwords is not None:
-        body["hotwords"] = {
-            "update_mode": capabilities.hotwords.update_mode.value,
         }
     if capabilities.language_hint is not None:
         body["language_hint"] = {
@@ -235,10 +230,6 @@ class SupervisedSttManager:
     @property
     def preview_capability(self) -> SttPreviewCapability | None:
         return self if self.capabilities.preview is not None else None
-
-    @property
-    def hotword_capability(self) -> SttHotwordCapability | None:
-        return None
 
     @property
     def language_hint_capability(self) -> SttLanguageHintCapability | None:
@@ -358,17 +349,6 @@ class SupervisedSttManager:
                 self._supervisor.shutdown()
             finally:
                 self._speech_gate.close()
-
-    def update_hotwords(self, hotwords: list[str], score: float) -> None:
-        """Compatibility no-op for engines without hotword capability."""
-
-        self._logger.debug(
-            "%s hotwords ignored count=%d score=%.1f action=noop "
-            "reason=no_hotword_support",
-            self._log_tag,
-            len(hotwords),
-            score,
-        )
 
     def _decode_locked(
         self,

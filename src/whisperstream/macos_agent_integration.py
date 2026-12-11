@@ -379,9 +379,6 @@ class MacOSAgentHookAdapter:
         with self._lock:
             self._active.clear()
 
-    def provider_exited(self) -> None:
-        self.cancel_all()
-
     def close(self) -> None:
         with self._lock:
             self._closed = True

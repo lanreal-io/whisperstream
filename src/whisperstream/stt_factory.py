@@ -224,9 +224,6 @@ def make_stt_manager(
             logger=logger,
             model_dir=model_dir(qwen_id),
             timeout=config.model_timeout,
-            hotwords=list(config.word_boosts),
-            hotwords_score=config.hotword_score,
-            beam_width=config.beam_width,
             forced_language=forced_language,
         )
 
@@ -275,9 +272,6 @@ def make_stt_manager(
                 logger=logger,
                 model_dir=model_dir(cohere_id),
                 timeout=config.model_timeout,
-                hotwords=list(config.word_boosts),
-                hotwords_score=config.hotword_score,
-                beam_width=config.beam_width,
             )
         return CohereManager(
             model_name=COHERE_MODEL_NAME,
@@ -287,9 +281,6 @@ def make_stt_manager(
             logger=logger,
             model_dir=model_dir(cohere_id),
             timeout=config.model_timeout,
-            hotwords=list(config.word_boosts),
-            hotwords_score=config.hotword_score,
-            beam_width=config.beam_width,
         )
 
     # Parakeet: the default-fallback for "parakeet" and any unknown/empty value.
@@ -315,9 +306,6 @@ def make_stt_manager(
         logger=logger,
         model_dir=model_dir(parakeet_id),
         timeout=config.model_timeout,
-        hotwords=list(config.word_boosts),
-        hotwords_score=config.hotword_score,
-        beam_width=config.beam_width,
     )
 
 

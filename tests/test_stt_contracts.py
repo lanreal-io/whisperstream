@@ -15,8 +15,6 @@ from whisperstream.stt_contracts import (
     SttCapabilities,
     SttEngine,
     SttHealth,
-    SttHotwordSupport,
-    SttHotwordUpdateMode,
     SttLanguageHintSupport,
     SttLifecycleState,
     SttPreviewMetadata,
@@ -31,14 +29,6 @@ class _FakePreview:
     ) -> DetailedTranscriptionResult | None:
         waveform = normalize_stt_audio(audio, sample_rate=sample_rate)
         return DetailedTranscriptionResult(text="ready" if waveform.size else "")
-
-
-class _FakeHotwords:
-    def __init__(self) -> None:
-        self.update_count = 0
-
-    def update_hotwords(self, hotwords: list[str], score: float) -> None:
-        self.update_count += 1
 
 
 class _FakeLanguageHint:
@@ -58,9 +48,6 @@ class FakeSttEngine:
         self.capabilities = capabilities
         self.preview_capability = (
             _FakePreview() if capabilities.preview is not None else None
-        )
-        self.hotword_capability = (
-            _FakeHotwords() if capabilities.hotwords is not None else None
         )
         self.language_hint_capability = (
             _FakeLanguageHint() if capabilities.language_hint is not None else None
@@ -165,17 +152,14 @@ def test_optional_capabilities_are_explicitly_present_or_absent() -> None:
             metadata=SttPreviewMetadata.TEXT,
             nonblocking_admission=True,
         ),
-        hotwords=SttHotwordSupport(update_mode=SttHotwordUpdateMode.RELOAD),
         language_hint=SttLanguageHintSupport(dynamic_updates=True),
     )
     supported = FakeSttEngine(capabilities)
     unsupported = FakeSttEngine(SttCapabilities())
 
     assert supported.preview_capability is not None
-    assert supported.hotword_capability is not None
     assert supported.language_hint_capability is not None
     assert unsupported.preview_capability is None
-    assert unsupported.hotword_capability is None
     assert unsupported.language_hint_capability is None
 
 
@@ -190,10 +174,6 @@ def test_windows_manager_capability_matrix_preserves_backend_differences() -> No
     )
     assert parakeet.preview_capability is parakeet
     assert parakeet.capabilities.final_alignment
-    assert parakeet.hotword_capability is parakeet
-    assert parakeet.capabilities.hotwords == SttHotwordSupport(
-        update_mode=SttHotwordUpdateMode.RELOAD
-    )
     assert parakeet.language_hint_capability is None
 
     assert isinstance(qwen, SttEngine)
@@ -203,8 +183,6 @@ def test_windows_manager_capability_matrix_preserves_backend_differences() -> No
     )
     assert qwen.preview_capability is qwen
     assert not qwen.capabilities.final_alignment
-    assert qwen.hotword_capability is None
-    assert qwen.capabilities.hotwords is None
     assert qwen.language_hint_capability is qwen
     assert qwen.capabilities.language_hint == SttLanguageHintSupport(
         dynamic_updates=True

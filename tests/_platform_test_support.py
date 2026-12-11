@@ -25,8 +25,6 @@ def _make_mock_config(**overrides) -> MagicMock:
     cfg.word_boosts = []
     cfg.threads = None
     cfg.model_timeout = 0.0
-    cfg.hotword_score = 1.5
-    cfg.beam_width = 4
     cfg.lockdown_mode = False
     for key, value in overrides.items():
         setattr(cfg, key, value)
@@ -108,14 +106,12 @@ class _FakeSupervisor:
                 "metadata": "timed_tokens",
                 "nonblocking_admission": True,
             },
-            "hotwords": {"update_mode": "reload"},
         }
         self.recovery_count = 0
         self.loaded = False
         self.load_calls: list[dict[str, object]] = []
         self.unload_calls = 0
         self.audio_calls: list[tuple[str, np.ndarray, int]] = []
-        self.hotword_calls: list[tuple[list[str], float]] = []
         self.shutdown_calls = 0
         self.stop_calls = 0
         self.started_pids: list[int] = []
@@ -154,11 +150,6 @@ class _FakeSupervisor:
         if self.audio_side_effect is not None:
             return self.audio_side_effect(operation, audio, sample_rate)
         return dict(self.audio_result)
-
-    def update_hotwords(self, hotwords, score):
-        self.hotword_calls.append((list(hotwords), float(score)))
-        self.loaded = True
-        return {"updated_count": len(hotwords), "loaded": True}
 
     def shutdown(self):
         self.shutdown_calls += 1

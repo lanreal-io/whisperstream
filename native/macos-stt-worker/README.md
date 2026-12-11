@@ -44,9 +44,9 @@ accepts `language_override`. Word timings are absent because the 2.0 exports
 carry no alignment heads.
 
 The model cache is selected only by the child process's isolated `HOME` and
-`CFFIXED_USER_HOME`. For Parakeet, preview, hotwords, and language hints are
-absent from the capability map and return an explicit `capability_unsupported`
-error if sent.
+`CFFIXED_USER_HOME`. For Parakeet, preview and language hints are absent
+from the capability map and return an explicit `capability_unsupported` error if
+sent.
 
 Build and test only with isolated application state:
 

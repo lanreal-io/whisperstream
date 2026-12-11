@@ -358,44 +358,6 @@ def is_major_version_bump(old: str, new: str) -> bool:
 # Re-acknowledgement floor (non-material affirmative re-consent)
 # ---------------------------------------------------------------------------
 
-# The lowest EULA version whose acceptance is still treated as current. When a
-# user's recorded acceptance is BELOW this floor, the Software asks them to
-# affirmatively re-acknowledge the current terms once (EULA Section 20,
-# "Re-acknowledgement"). This is DELIBERATELY decoupled from the material-
-# amendment flow (``is_major_version_bump`` / ``detect_amendment_state``): the
-# doc version mirrors the app version, and re-acknowledgement is armed by
-# RAISING this floor, not by which version digit changed. Raise it only when a
-# change warrants a fresh affirmative acknowledgement; a non-material
-# clarification that does not warrant re-consent leaves the floor untouched.
-REACK_FLOOR_VERSION = "1.7"
-
-
-def _version_tuple(version: str) -> tuple[int, ...]:
-    """Parse a dotted version string into a tuple of ints for ordering.
-
-    Only the leading numeric component of each dot-separated token is used, so
-    a value like ``"1.2.0-dev"`` still orders on its numeric prefix. An empty
-    or unparseable string yields ``(0,)`` so comparisons never raise.
-    """
-    parts: list[int] = []
-    for token in version.split("."):
-        match = re.match(r"\d+", token.strip())
-        if match is None:
-            break
-        parts.append(int(match.group(0)))
-    return tuple(parts) or (0,)
-
-
-def version_lt(a: str, b: str) -> bool:
-    """Return True iff version ``a`` is strictly older than version ``b``.
-
-    Component-wise numeric comparison (so ``1.2`` < ``1.10``), unlike a naive
-    string compare. Used to test an accepted version against
-    ``REACK_FLOOR_VERSION``.
-    """
-    return _version_tuple(a) < _version_tuple(b)
-
-
 def utc_now_iso8601() -> str:
     """Return the current UTC time as an ISO 8601 string with a capital ``Z`` suffix.
 
@@ -613,13 +575,6 @@ def _read_acceptance_ledger_unlocked() -> _LedgerRead:
     if ledger is None:
         return _LedgerRead(None, AcceptanceGrantReason.ACCEPTANCE_INVALID)
     return _LedgerRead(ledger)
-
-
-def read_acceptance_ledger() -> dict[str, Any] | None:
-    """Return a strict normalized schema-2 ledger without changing the file."""
-    with _acceptance_lock:
-        result = _read_acceptance_ledger_unlocked()
-        return json.loads(json.dumps(result.ledger)) if result.ledger is not None else None
 
 
 def read_acceptance() -> dict[str, str] | None:
@@ -1006,53 +961,3 @@ def detect_amendment_state(bundled_version: str, acceptance: dict | None) -> dic
     return {"needs_amendment": True, "pinned_version": pinned}
 
 
-def detect_reacknowledgement_state(bundled_version: str, acceptance: dict | None) -> dict:
-    """Detect whether the user should affirmatively re-acknowledge the terms.
-
-    This is the NON-material re-consent path (EULA Section 20,
-    "Re-acknowledgement"), deliberately separate from the material-amendment
-    flow in ``detect_amendment_state``. It returns ``needs_reacknowledgement =
-    True`` when ALL of the following hold:
-
-    - A prior acceptance record exists (``acceptance is not None``); the
-      first-run flow handles a missing record.
-    - The change is NOT a material major-version bump. A major bump is the
-      stronger material-amendment flow (30-day notice + opt-out) and takes
-      precedence, so this path stands down for it.
-    - The accepted EULA version is below ``REACK_FLOOR_VERSION`` (component-wise
-      numeric comparison).
-
-    Because acceptance records the bundled version on accept, the accepted
-    version rises to at least the floor once the user acknowledges, so this is a
-    one-shot prompt per floor bump. There is no opt-out / pinned-version branch:
-    the prompt is accept-or-exit, because a non-material change already binds on
-    publication.
-
-    Args:
-        bundled_version: EULA version parsed from the bundled ``EULA.txt``.
-        acceptance: Parsed ``acceptance.json`` dict, or ``None``.
-
-    Returns:
-        A dict with one key, ``needs_reacknowledgement`` (``bool``).
-    """
-    if acceptance is None:
-        return {"needs_reacknowledgement": False}
-
-    accepted_version = acceptance.get("eula_version")
-    if not accepted_version:
-        # Malformed record (no version): do not prompt, to avoid a crash loop.
-        return {"needs_reacknowledgement": False}
-
-    # A material major bump is handled by detect_amendment_state; defer to it.
-    if is_major_version_bump(accepted_version, bundled_version):
-        return {"needs_reacknowledgement": False}
-
-    if version_lt(accepted_version, REACK_FLOOR_VERSION):
-        _logger.info(
-            "eula reacknowledgement required accepted=%s floor=%s",
-            accepted_version,
-            REACK_FLOOR_VERSION,
-        )
-        return {"needs_reacknowledgement": True}
-
-    return {"needs_reacknowledgement": False}

@@ -938,39 +938,13 @@ export function Home({
                 />
               </SettingRow>
 
-              <SettingRow
-                index={3}
-                title="Max Recording Duration"
-                description="Auto-stop after this duration (0 for no limit)"
-              >
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={config.max_recording_duration}
-                    onChange={(e) =>
-                      onConfigChange({
-                        max_recording_duration: parseFloat(e.target.value) || 0,
-                      })
-                    }
-                    className="w-16 px-2 py-1.5 rounded-[var(--radius-input)] text-[13px] text-center text-slate outline-none"
-                    style={{
-                      background: "var(--surface-control)",
-                      border: "1px solid var(--border-hairline)",
-                    }}
-                  />
-                  <span className="text-[12px] text-steel">seconds</span>
-                </div>
-              </SettingRow>
-
               {/* Qwen's decode hint, shown ONLY while Qwen is manually
                   selected. Automatic never needs it, and a routing exit clears
                   the stored value, so a disabled-but-present row here would
                   advertise a setting that cannot apply. */}
               {showQwenLanguageHint && (
                 <SettingRow
-                  index={4}
+                  index={3}
                   title="Force selected language"
                   description="Tell Qwen which language to listen for instead of detecting it."
                 >
@@ -987,7 +961,7 @@ export function Home({
 
               {showTranscriptMode && (
                 <SettingRow
-                  index={4}
+                  index={3}
                   title="Keep filler words"
                   description="Keep ums and uhs in your text instead of removing them."
                 >

@@ -407,20 +407,6 @@ def test_recovery_granted_unavailable_and_native_error_edges_are_typed() -> None
     assert "private-native" not in json.dumps(failed.as_dict())
 
 
-def test_real_native_action_symbols_are_packaged_without_invoking_them() -> None:
-    from whisperstream.macos_permission_actions import (
-        _NativeMacosPermissionActionBridge,
-    )
-
-    support = _NativeMacosPermissionActionBridge().probe_support()
-    assert support == {
-        "microphone_request": True,
-        "accessibility_request": True,
-        "input_monitoring_request": True,
-        "system_settings_recovery": True,
-    }
-
-
 def test_import_construction_and_passive_paths_do_not_load_action_frameworks(
     tmp_path: Path,
 ) -> None:

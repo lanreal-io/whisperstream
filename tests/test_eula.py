@@ -555,79 +555,16 @@ class TestWriteAcceptanceRemovesOptOut:
         )
 
 
-# ---------------------------------------------------------------------------
-# Re-acknowledgement floor: version_lt + detect_reacknowledgement_state
-# ---------------------------------------------------------------------------
 
+def _read_ledger():
+    """Strict normalized schema-2 ledger, read without changing the file."""
+    import json
 
-class TestVersionOrdering:
-    """version_lt: component-wise numeric ordering, not string ordering."""
+    import whisperstream.eula as eula_mod
 
-    def test_numeric_not_string_ordering(self):
-        """1.2 < 1.10 numerically (a naive string compare would say the reverse)."""
-        from whisperstream.eula import version_lt
-
-        assert version_lt("1.2", "1.10") is True
-        assert version_lt("1.10", "1.2") is False
-
-    def test_equal_is_not_less_than(self):
-        from whisperstream.eula import version_lt
-
-        assert version_lt("1.2", "1.2") is False
-
-    def test_older_is_less_than(self):
-        from whisperstream.eula import version_lt
-
-        assert version_lt("1.0", "1.2") is True
-        assert version_lt("1.2", "1.0") is False
-
-    def test_malformed_sorts_below_any_real_version(self):
-        """An empty / unparseable version sorts as (0,), below any real version."""
-        from whisperstream.eula import version_lt
-
-        assert version_lt("", "1.2") is True
-        assert version_lt("garbage", "1.2") is True
-
-
-class TestDetectReacknowledgementState:
-    """detect_reacknowledgement_state: the non-material affirmative re-consent path."""
-
-    def test_below_floor_needs_reacknowledgement(self):
-        """Accepted below the floor (and no major bump) requires re-acknowledgement."""
-        from whisperstream.eula import REACK_FLOOR_VERSION, detect_reacknowledgement_state
-
-        result = detect_reacknowledgement_state(REACK_FLOOR_VERSION, {"eula_version": "1.0"})
-        assert result["needs_reacknowledgement"] is True
-
-    def test_at_floor_no_reacknowledgement(self):
-        """Accepting the floor version clears the prompt (one-shot per floor bump)."""
-        from whisperstream.eula import REACK_FLOOR_VERSION, detect_reacknowledgement_state
-
-        result = detect_reacknowledgement_state(
-            REACK_FLOOR_VERSION, {"eula_version": REACK_FLOOR_VERSION}
-        )
-        assert result["needs_reacknowledgement"] is False
-
-    def test_major_bump_defers_to_amendment_flow(self):
-        """A material major bump is owned by detect_amendment_state; re-ack stands down."""
-        from whisperstream.eula import detect_reacknowledgement_state
-
-        result = detect_reacknowledgement_state("2.0", {"eula_version": "1.0"})
-        assert result["needs_reacknowledgement"] is False
-
-    def test_no_acceptance_no_reacknowledgement(self):
-        """First-run (no acceptance record) is handled elsewhere, not here."""
-        from whisperstream.eula import REACK_FLOOR_VERSION, detect_reacknowledgement_state
-
-        result = detect_reacknowledgement_state(REACK_FLOOR_VERSION, None)
-        assert result["needs_reacknowledgement"] is False
-
-    def test_malformed_acceptance_no_reacknowledgement(self):
-        """A record missing eula_version must not crash or prompt (crash-loop guard)."""
-        from whisperstream.eula import REACK_FLOOR_VERSION, detect_reacknowledgement_state
-
-        result = detect_reacknowledgement_state(REACK_FLOOR_VERSION, {"foo": "bar"})
-        assert result["needs_reacknowledgement"] is False
+    with eula_mod._acceptance_lock:
+        result = eula_mod._read_acceptance_ledger_unlocked()
+    return json.loads(json.dumps(result.ledger)) if result.ledger is not None else None
 
 
 class TestSchema2AcceptanceLedger:
@@ -635,7 +572,7 @@ class TestSchema2AcceptanceLedger:
         self, tmp_path, monkeypatch
     ):
         import whisperstream.eula as eula_mod
-        from whisperstream.eula import read_acceptance, read_acceptance_ledger, write_acceptance
+        from whisperstream.eula import read_acceptance, write_acceptance
 
         monkeypatch.setattr(eula_mod, "_eula_dir", lambda: tmp_path)
         version, sha256 = _active_identity()
@@ -651,13 +588,13 @@ class TestSchema2AcceptanceLedger:
             "software_version",
             "eula_sha256",
         }
-        assert read_acceptance_ledger() == on_disk
+        assert _read_ledger() == on_disk
 
     def test_legacy_normalization_is_non_inventive_idempotent_and_read_only(
         self, tmp_path, monkeypatch
     ):
         import whisperstream.eula as eula_mod
-        from whisperstream.eula import read_acceptance_ledger, write_acceptance
+        from whisperstream.eula import write_acceptance
 
         monkeypatch.setattr(eula_mod, "_eula_dir", lambda: tmp_path)
         version, sha256 = _active_identity()
@@ -671,14 +608,14 @@ class TestSchema2AcceptanceLedger:
         original = json.dumps(legacy, indent=2) + "\n"
         path.write_text(original, encoding="utf-8")
 
-        first = read_acceptance_ledger()
-        second = read_acceptance_ledger()
+        first = _read_ledger()
+        second = _read_ledger()
         assert path.read_text(encoding="utf-8") == original
         assert first == second
         assert first["records"] == [{**legacy, "event_type": "legacy_migrated"}]
 
         current = write_acceptance(version, sha256, "1.3.0")
-        ledger = read_acceptance_ledger()
+        ledger = _read_ledger()
         assert current == legacy
         assert path.read_text(encoding="utf-8") == original
         assert ledger["records"] == [{**legacy, "event_type": "legacy_migrated"}]
@@ -721,7 +658,6 @@ class TestExactAcceptanceAuthority:
         from whisperstream.eula import (
             compute_eula_sha256,
             get_acceptance_grant,
-            read_acceptance_ledger,
             write_acceptance,
         )
 
@@ -749,7 +685,7 @@ class TestExactAcceptanceAuthority:
 
         version, sha256 = _active_identity()
         current = write_acceptance(version, sha256, "1.7.0")
-        records = read_acceptance_ledger()["records"]
+        records = _read_ledger()["records"]
         assert records == [prior, {**current, "event_type": "updated_terms_acceptance"}]
 
     def test_exact_grant_is_fixed_until_restart_then_revalidated(
@@ -844,7 +780,7 @@ class TestExactAcceptanceAuthority:
 
     def test_concurrent_accepts_admit_once(self, tmp_path, monkeypatch):
         import whisperstream.eula as eula_mod
-        from whisperstream.eula import read_acceptance_ledger, write_acceptance
+        from whisperstream.eula import write_acceptance
 
         monkeypatch.setattr(eula_mod, "_eula_dir", lambda: tmp_path)
         version, sha256 = _active_identity()
@@ -852,7 +788,7 @@ class TestExactAcceptanceAuthority:
         with ThreadPoolExecutor(max_workers=6) as pool:
             results = list(pool.map(lambda app_version: write_acceptance(version, sha256, app_version), software_versions))
 
-        ledger = read_acceptance_ledger()
+        ledger = _read_ledger()
         assert len(ledger["records"]) == 1
         assert all(record == results[0] for record in results)
         assert ledger["records"][0]["software_version"] in software_versions
