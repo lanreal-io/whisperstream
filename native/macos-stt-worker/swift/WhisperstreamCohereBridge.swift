@@ -59,17 +59,19 @@ private final class CohereHandle {
                     audio: samples, models: models, language: hint,
                     transcriptMode: transcriptMode,
                     maxNewTokens: Self.tokenBudget(sampleCount: samples.count))
-                // A decode that ran out of budget without the end token has
-                // looped. Decoding is greedy, so decoding again with the
-                // budget cut to one copy of the repeated tail yields exactly
-                // the kept prefix, with FluidAudio's own text and word times.
-                // If that second decode fails, the first result still stands.
-                if result.cappedWindows > 0, samples.count <= Self.singleWindowSamples,
-                   let keep = Self.collapseLoop(result.tokenIds),
-                   let collapsed = try? await pipeline.transcribeLong(
+                // The repetition guard (Windows parity, ported from
+                // transcribe.cpp, MIT): FluidAudio decodes the whole window without
+                // a per-token hook, so the guard replays over its tokens and
+                // finds where it would have stopped. Decoding is greedy, so
+                // decoding again with the budget cut there yields exactly that
+                // prefix, with FluidAudio's own text and word times. If that
+                // second decode fails, the first result still stands.
+                if samples.count <= Self.singleWindowSamples,
+                   let keep = Self.loopCut(result.tokenIds, capped: result.cappedWindows > 0),
+                   let cut = try? await pipeline.transcribeLong(
                        audio: samples, models: models, language: hint,
                        transcriptMode: transcriptMode, maxNewTokens: keep) {
-                    result = collapsed
+                    result = cut
                 }
                 var body: [String: Any] = ["text": result.text]
                 if let timed = Self.wordTokens(text: result.text, timings: result.wordTimings,
@@ -88,16 +90,25 @@ private final class CohereHandle {
 }
 
 extension CohereHandle {
-    // Windows parity: the same token cap and loop rule as `cohere2_onnx.py`
-    // (`token_budget`, `collapse_loop`). FluidAudio clamps the budget to its
-    // decoder cache (251 outputs for the 2.0 prompt).
+    // Windows parity: the same token cap and repetition guard as
+    // `cohere2_onnx.py` (`token_budget`, `loop_cut`). FluidAudio clamps the
+    // budget to its decoder cache (251 outputs for the 2.0 prompt).
     static let maxNewTokensCeiling = 448
     static let tokensPerSecond = 12
     static let tokenFloor = 32
-    static let repeatMaxPattern = 12
-    static let loopMinRepeats = 20
     /// Audio FluidAudio decodes as one window; the app sends at most 20 s.
     static let singleWindowSamples = 35 * 16_000
+
+    /// When a block repeating at the tail counts as a loop (transcribe.cpp
+    /// `RepeatBar`): `copies` copies spanning at least `minTokens`, or at most
+    /// `maxTokens` in no fewer than `minCopies` copies.
+    struct RepeatBar {
+        let maxBlock: Int, copies: Int, minTokens: Int, maxTokens: Int, minCopies: Int
+    }
+    /// Checked after every token; a one-token block needs 64 copies.
+    static let stopBar = RepeatBar(maxBlock: 128, copies: 8, minTokens: 64, maxTokens: 192, minCopies: 4)
+    /// Applied once to a decode that hit its budget without the end token.
+    static let budgetTrimBar = RepeatBar(maxBlock: 256, copies: 3, minTokens: 32, maxTokens: 256 * 3, minCopies: 3)
 
     /// The decode cap for `sampleCount` samples of 16 kHz audio.
     static func tokenBudget(sampleCount: Int) -> Int {
@@ -105,20 +116,50 @@ extension CohereHandle {
         return min(maxNewTokensCeiling, tokenFloor + Int((seconds * Double(tokensPerSecond)).rounded(.up)))
     }
 
-    /// The length to keep when `tokens` ends in a 1 to 12 token pattern
-    /// repeated at least 20 times in a row (one copy stays); nil otherwise.
-    /// Only applied to decodes that hit the budget without the end token.
-    /// The budget can stop the last copy partway, so the run is measured back
-    /// from the end one token at a time and the kept copy starts where it starts.
-    static func collapseLoop(_ tokens: [Int]) -> Int? {
-        let n = tokens.count
-        for size in 1...repeatMaxPattern {
-            if n < size * loopMinRepeats { break }
-            var start = n - size
-            while start > 0, tokens[start - 1] == tokens[start - 1 + size] { start -= 1 }
-            if (n - start) / size >= loopMinRepeats { return start + size }
+    static func copiesNeeded(_ bar: RepeatBar, _ block: Int) -> Int {
+        let span = min(max(bar.copies * block, bar.minTokens), bar.maxTokens)
+        return max(bar.minCopies, (span + block - 1) / block)
+    }
+
+    /// Length of the block repeating at the end of `tokens[0..<n]`, or 0.
+    static func repeatingTailBlock(_ tokens: [Int], _ n: Int, _ bar: RepeatBar) -> Int {
+        for block in 1...bar.maxBlock {
+            let span = block * copiesNeeded(bar, block)
+            if span > n { continue }
+            var periodic = true
+            var i = n - 1
+            while i >= n - span + block {
+                if tokens[i] != tokens[i - block] { periodic = false; break }
+                i -= 1
+            }
+            if periodic { return block }
         }
-        return nil
+        return 0
+    }
+
+    /// Length of `tokens[0..<n]` keeping exactly one copy of the repeating
+    /// tail block, measured back one token at a time so a copy the budget cut
+    /// partway goes too (upstream keeps that fragment). Matches
+    /// `trim_repeating_tail` in `cohere2_onnx.py`.
+    static func trimRepeatingTail(_ tokens: [Int], _ n: Int, _ block: Int) -> Int {
+        var start = n - block
+        while start > 0, tokens[start - 1] == tokens[start - 1 + block] { start -= 1 }
+        return start + block
+    }
+
+    /// Where the guard cuts a finished decode, or nil to keep it all: the
+    /// first prefix at which the stop rule fires, else the budget trim when
+    /// the decode was `capped`. Matches `loop_cut` in `cohere2_onnx.py`.
+    static func loopCut(_ tokens: [Int], capped: Bool) -> Int? {
+        if !tokens.isEmpty {
+            for n in 1...tokens.count {
+                let block = repeatingTailBlock(tokens, n, stopBar)
+                if block > 0 { return trimRepeatingTail(tokens, n, block) }
+            }
+        }
+        guard capped else { return nil }
+        let block = repeatingTailBlock(tokens, tokens.count, budgetTrimBar)
+        return block > 0 ? trimRepeatingTail(tokens, tokens.count, block) : nil
     }
 
     /// One `▁word` token per whitespace word of `text`, timed by FluidAudio's

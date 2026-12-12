@@ -15,8 +15,10 @@ The graph contract is owned by ``scripts/export_cohere_transcribe_onnx.py``:
 
 Decoding is greedy, as in the reference, with a duration-scaled token cap. Nano
 loops on some fast repeated words (a spoken card number) in the FP32 reference
-too; when a decode runs out of budget without the end token, its repeated tail
-is collapsed to one copy. Decodes that end normally are never changed.
+too. A repetition guard ported from transcribe.cpp stops a decode as soon as a
+block repeats enough times at the tail and keeps one copy, whether or not the
+model would have ended it later; a decode that reaches the cap has its
+repeating tail trimmed to one copy at a lower bar (see ``loop_cut``).
 """
 
 from __future__ import annotations
@@ -39,12 +41,21 @@ MAX_NEW_TOKENS = 448
 # Generous speech-rate allowance: normal dictation is about 5 tokens/second.
 _TOKENS_PER_SECOND = 12
 _TOKEN_FLOOR = 32
-# A decode that exhausts its budget without the end token has looped. Its tail
-# run of one short pattern repeated at least this many times is collapsed to
-# one copy, as Qwen3-ASR's detect_and_fix_repetitions does (threshold 20).
-# Decodes that end normally are never touched.
-_REPEAT_MAX_PATTERN = 12
-_LOOP_MIN_REPEATS = 20
+# Repetition guard, ported from transcribe.cpp (MIT, handy-computer/transcribe.cpp
+# src/transcribe-repetition-guard.h, release 0.6.0). Greedy decoding cannot
+# leave a phrase whose likeliest continuation is itself. A block of tokens
+# repeating at the tail is a loop once it has enough copies: a block needs
+# ``copies`` copies spanning at least ``min_tokens`` tokens, but once that span
+# passes ``max_tokens`` it only has to cover ``max_tokens`` in at least
+# ``min_copies`` copies. Short blocks need many copies (a one-token block
+# needs 64), so emphatic and dictated repeats survive.
+# Fields: (max_block, copies, min_tokens, max_tokens, min_copies).
+# Checked after every token: stopping early drops whatever the audio said after
+# the loop, so it needs strong evidence.
+_STOP_BAR = (128, 8, 64, 192, 4)
+# Applied once when a decode exhausts its budget without the end token: the
+# decode has failed anyway, so dropping a repeating tail needs less evidence.
+_BUDGET_TRIM_BAR = (256, 3, 32, 256 * 3, 3)
 
 REQUIRED_FILES = (
     "preprocessor.onnx",
@@ -62,25 +73,62 @@ def token_budget(samples: int, sample_rate: int = SAMPLE_RATE) -> int:
     return min(MAX_NEW_TOKENS, _TOKEN_FLOOR + math.ceil(seconds * _TOKENS_PER_SECOND))
 
 
-def collapse_loop(tokens: list[int]) -> int | None:
-    """Return the length to keep when ``tokens`` ends in a repeated run.
+def _copies_needed(bar: tuple[int, int, int, int, int], block: int) -> int:
+    _, copies, min_tokens, max_tokens, min_copies = bar
+    span = min(max(copies * block, min_tokens), max_tokens)
+    return max(min_copies, -(-span // block))
 
-    Looks for a 1 to 12 token pattern repeated at least 20 times in a row at
-    the end and keeps one copy of it; ``None`` means no such run. Only applied
-    to decodes that hit the token budget without the end token. The budget can
-    stop the last copy partway, so the run is measured back from the end one
-    token at a time and the kept copy starts where the run starts.
+
+def repeating_tail_block(tokens: list[int], n: int, bar: tuple[int, int, int, int, int] = _STOP_BAR) -> int:
+    """Length of the block repeating at the end of ``tokens[:n]`` under ``bar``, or 0."""
+    for block in range(1, bar[0] + 1):
+        span = block * _copies_needed(bar, block)
+        if span > n:
+            continue
+        if all(tokens[i] == tokens[i - block] for i in range(n - 1, n - span + block - 1, -1)):
+            return block
+    return 0
+
+
+def trim_repeating_tail(tokens: list[int], n: int, block: int) -> int:
+    """Length of ``tokens[:n]`` keeping exactly one copy of the repeating tail block.
+
+    The run is measured back one token at a time, so when the budget cut the
+    last copy partway the fragment goes too. Upstream steps back in whole
+    blocks and keeps that fragment; at a stop-bar cut (a whole number of
+    copies) both give the same length.
     """
-    n = len(tokens)
-    for size in range(1, _REPEAT_MAX_PATTERN + 1):
-        if n < size * _LOOP_MIN_REPEATS:
-            break
-        start = n - size
-        while start > 0 and tokens[start - 1] == tokens[start - 1 + size]:
-            start -= 1
-        if (n - start) // size >= _LOOP_MIN_REPEATS:
-            return start + size
-    return None
+    start = n - block
+    while start > 0 and tokens[start - 1] == tokens[start - 1 + block]:
+        start -= 1
+    return start + block
+
+
+def repetition_stop(tokens: list[int]) -> int | None:
+    """After a token is appended: the length to keep if the decode is looping, else ``None``."""
+    block = repeating_tail_block(tokens, len(tokens))
+    return trim_repeating_tail(tokens, len(tokens), block) if block else None
+
+
+def budget_trim(tokens: list[int]) -> int | None:
+    """At a budget stop: the length to keep if the tail repeats, else ``None``."""
+    block = repeating_tail_block(tokens, len(tokens), _BUDGET_TRIM_BAR)
+    return trim_repeating_tail(tokens, len(tokens), block) if block else None
+
+
+def loop_cut(tokens: list[int], capped: bool) -> int | None:
+    """Where the guard cuts a finished token sequence, or ``None`` to keep it all.
+
+    Replays the guard over a decode that has already run: the first prefix at
+    which the stop rule fires, else the budget trim when ``capped``. Equals
+    what ``_decode_tokens`` keeps for the same greedy output; the Mac bridge
+    applies the same function to FluidAudio's tokens.
+    """
+    for n in range(1, len(tokens) + 1):
+        block = repeating_tail_block(tokens, n)
+        if block:
+            return trim_repeating_tail(tokens, n, block)
+    return budget_trim(tokens) if capped else None
 
 
 class Vocabulary:
@@ -238,9 +286,13 @@ class Cohere2Recognizer:
             if token == self._eot:
                 break
             out.append(token)
+            cut = repetition_stop(out)
+            if cut is not None:
+                del out[cut:]
+                break
             step = [token]
         else:
-            cut = collapse_loop(out)
+            cut = budget_trim(out)
             if cut is not None:
                 del out[cut:]
         return out
@@ -284,6 +336,6 @@ __all__ = [
     "REQUIRED_FILES",
     "TRANSCRIPT_MODES",
     "Vocabulary",
-    "collapse_loop",
+    "loop_cut",
     "token_budget",
 ]

@@ -15,6 +15,12 @@ The common-password list in src/whisperstream/common_passwords.py is derived fro
 SecLists, Copyright (c) 2018 Daniel Miessler, under the MIT License preserved in
 LICENSES/SecLists-MIT.txt.
 
+The Cohere Transcribe repetition guard in src/whisperstream/cohere2_onnx.py and
+native/macos-stt-worker/swift/WhisperstreamCohereBridge.swift is adapted from
+transcribe.cpp (src/transcribe-repetition-guard.h, release 0.6.0), Copyright (c)
+2026 The transcribe.cpp authors, under the MIT License preserved in
+LICENSES/transcribe-cpp-MIT.txt.
+
 Third-party notices and license texts are in THIRD_PARTY_LICENSES.txt and
 component-specific vendor and asset directories. Their terms remain in effect.
 The downstream sherpa patch retains its existing Apache-2.0 grant.
