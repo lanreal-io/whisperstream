@@ -855,6 +855,7 @@ class WhisperstreamServer:
             broadcast=lambda *args, **kwargs: self.broadcast(*args, **kwargs),
             logger=self._logger,
             history_disabled=self._history_disabled,
+            current_stt_model=lambda: self._app.history_model_label(),
         )
         self.fastapi = self._build_fastapi()
 

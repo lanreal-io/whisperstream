@@ -160,6 +160,20 @@ def test_single_path_persists_with_audio(store):
     assert full["peaks"] is not None  # peaks saved only when audio saved
 
 
+def test_history_records_the_loaded_engine_not_the_parakeet_setting(store):
+    """T039: a Cohere dictation was saved under the Parakeet setting."""
+    from whisperstream.model_downloader import ModelId
+
+    app = _make_app(store, save_audio=False)
+    app.config.parakeet_model = "nemo-parakeet-tdt-0.6b-v2"
+    app._loaded_stt_artifact_id = ModelId.COHERE_TRANSCRIBE_2_NANO_INT8
+
+    app._enhance_then_inject("hello world", 1.0)
+
+    item = store.list()["items"][0]
+    assert store.get(item["id"])["model"] == "cohere-transcribe-2-nano-int8"
+
+
 def test_single_path_save_audio_false_text_only(store):
     app = _make_app(store, save_audio=False)
     app._last_waveform = np.ones(16_000, dtype=np.float32)
