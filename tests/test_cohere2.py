@@ -295,6 +295,18 @@ def test_collapse_loop_keeps_one_copy_of_the_tail_run():
     assert collapse_loop([9] + [1, 2, 3] * 25) == 4
 
 
+@pytest.mark.parametrize("tail", [[1], [1, 2]])
+def test_collapse_loop_drops_a_copy_the_budget_cut_short(tail):
+    # The budget stopped the last copy partway; one whole copy stays, not a
+    # copy plus the fragment.
+    assert collapse_loop([9] + [1, 2, 3] * 24 + tail) == 4
+
+
+def test_collapse_loop_keeps_one_copy_of_a_long_pattern_cut_short():
+    pattern = list(range(10, 20))
+    assert collapse_loop([7, 8] + pattern * 21 + pattern[:9]) == 12
+
+
 def _scripted_recognizer(tmp_path, script):
     """A recognizer whose decoder emits ``script`` (piece names), one per step."""
     pieces = ["<unk>", "<|endoftext|>", "▁yes", ",", "▁no", "▁four", "▁done",
@@ -337,6 +349,15 @@ def test_decode_never_changes_a_finished_transcript(tmp_path):
 def test_decode_collapses_a_loop_that_exhausts_the_budget(tmp_path):
     recognizer, ids, calls = _scripted_recognizer(tmp_path, ["▁yes", "▁four"])  # "four" forever
     assert _decode(recognizer, 16_000 * 2) == ids  # the prefix plus one occurrence
+    assert len(calls) == token_budget(16_000 * 2)
+
+
+def test_decode_collapses_a_two_token_loop_cut_mid_copy(tmp_path):
+    # 56 tokens for 2 s: "yes" then "no ," 27 times and one more "no".
+    script = ["▁yes"] + ["▁no", ","] * 40
+    recognizer, ids, calls = _scripted_recognizer(tmp_path, script)
+    assert token_budget(16_000 * 2) % 2 == 0  # the cap lands mid-copy
+    assert _decode(recognizer, 16_000 * 2) == ids[:3]  # "yes no ,"
     assert len(calls) == token_budget(16_000 * 2)
 
 

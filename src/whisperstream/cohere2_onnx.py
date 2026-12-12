@@ -67,18 +67,19 @@ def collapse_loop(tokens: list[int]) -> int | None:
 
     Looks for a 1 to 12 token pattern repeated at least 20 times in a row at
     the end and keeps one copy of it; ``None`` means no such run. Only applied
-    to decodes that hit the token budget without the end token.
+    to decodes that hit the token budget without the end token. The budget can
+    stop the last copy partway, so the run is measured back from the end one
+    token at a time and the kept copy starts where the run starts.
     """
     n = len(tokens)
     for size in range(1, _REPEAT_MAX_PATTERN + 1):
         if n < size * _LOOP_MIN_REPEATS:
             break
-        pattern = tokens[n - size:]
-        count = 1
-        while n - size * (count + 1) >= 0 and tokens[n - size * (count + 1): n - size * count] == pattern:
-            count += 1
-        if count >= _LOOP_MIN_REPEATS:
-            return n - size * (count - 1)
+        start = n - size
+        while start > 0 and tokens[start - 1] == tokens[start - 1 + size]:
+            start -= 1
+        if (n - start) // size >= _LOOP_MIN_REPEATS:
+            return start + size
     return None
 
 
