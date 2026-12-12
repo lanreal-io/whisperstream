@@ -13,12 +13,13 @@ import time
 import numpy as np
 import pytest
 
-from whisperstream.meetings.model import MeetingPayload
+from whisperstream.meetings.model import MeetingPayload, TimedWord
 from whisperstream.meetings.transcription import (
     MEETING_TRANSCRIPT_EVENT,
     MeetingTranscriber,
     MeetingWindowConsumer,
     SharedMeetingEngine,
+    longest_repeat_run,
 )
 from whisperstream.stt_contracts import DetailedTranscriptionResult
 
@@ -255,6 +256,38 @@ def test_misaligned_decode_falls_back_to_even_spacing():
         ("one", 10.0, 12.0),
         ("two", 12.0, 14.0),
     ]
+
+
+def _words(*texts: str) -> list[TimedWord]:
+    return [TimedWord(text, 0.1 * i, 0.1 * i + 0.05, "mic") for i, text in enumerate(texts)]
+
+
+def test_longest_repeat_run_counts_consecutive_copies_of_short_patterns():
+    assert longest_repeat_run([]) == 0
+    assert longest_repeat_run(_words("one")) == 1
+    assert longest_repeat_run(_words("no,", "No", "no.", "maybe")) == 3
+    assert longest_repeat_run(_words("ok", *["let", "me,"] * 7, "so")) == 7
+    # An interior run counts even when other words follow it.
+    assert longest_repeat_run(_words("hi", *["Section."] * 50, "and", "then")) == 50
+    # Copies that are not consecutive do not add up.
+    assert longest_repeat_run(_words("a", "b", "a", "c", "a", "d")) == 1
+
+
+def test_repeated_window_logs_channel_and_count_only_and_keeps_words(caplog):
+    loop = [("Section.", 1.0 + 0.2 * i, 0.15) for i in range(50)]
+    normal = [("yes", 0.5, 0.2), ("yes", 0.8, 0.2), ("yes", 1.1, 0.2), ("done", 1.5, 0.3)]
+    t = _transcriber(FakeEngine([_result(*normal), _result(*loop)]))
+    with caplog.at_level(logging.DEBUG, logger="test.meeting"):
+        t.transcribe_window(_audio(20), channel="computer", start=0.0)
+        t.transcribe_window(_audio(20), channel="mic", start=0.0)
+        t.flush()
+
+    repeat_logs = [r.getMessage() for r in caplog.records if "repeated words" in r.getMessage()]
+    assert repeat_logs == ["meeting window repeated words channel=mic repeats=50"]
+    assert t.repeat_windows == 1
+    assert "Section" not in caplog.text and "yes" not in caplog.text
+    mic = [w.text for w in t.words() if w.channel == "mic"]
+    assert mic == ["Section."] * 50
 
 
 def test_rejects_bad_input():

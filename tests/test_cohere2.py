@@ -13,7 +13,7 @@ import pytest
 from tests._final_stt_support import _FakeSupervisor
 from whisperstream import language_routing as lr
 from whisperstream.cohere2_manager import Cohere2Manager
-from whisperstream.cohere2_onnx import Cohere2Recognizer, Vocabulary, collapse_loop, token_budget
+from whisperstream.cohere2_onnx import Cohere2Recognizer, Vocabulary, loop_cut, token_budget
 from whisperstream.config_manager import WhisperstreamConfig, _new_install_config
 from whisperstream.model_downloader import (
     COHERE_TRANSCRIBE_2_FILES,
@@ -284,27 +284,42 @@ def test_token_budget_scales_with_audio_and_caps():
 FOUR_SECONDS = 16_000 * 4
 
 
-@pytest.mark.parametrize("tokens", [[5] * 19, [1, 2] * 19, [3] + [4] * 16 + [6, 7], [1, 2, 3]])
-def test_collapse_loop_ignores_short_runs(tokens):
-    assert collapse_loop(tokens) is None
+PATTERN_16 = list(range(100, 116))
 
 
-def test_collapse_loop_keeps_one_copy_of_the_tail_run():
-    assert collapse_loop([9, 1] + [4] * 20) == 3
-    assert collapse_loop([9, 1] + [4] * 300) == 3
-    assert collapse_loop([9] + [1, 2, 3] * 25) == 4
+@pytest.mark.parametrize(
+    "tokens",
+    [
+        [5] * 63,  # a one-token block needs 64 copies
+        [1, 2] * 31,  # a two-token block needs 32
+        [3] + list(range(10, 18)) * 7,  # an 8-token block needs 8
+        [1, 2, 3] * 3,
+        [],
+    ],
+)
+def test_loop_cut_keeps_repeats_short_of_the_stop_bar(tokens):
+    assert loop_cut(tokens, capped=False) is None
 
 
-@pytest.mark.parametrize("tail", [[1], [1, 2]])
-def test_collapse_loop_drops_a_copy_the_budget_cut_short(tail):
-    # The budget stopped the last copy partway; one whole copy stays, not a
-    # copy plus the fragment.
-    assert collapse_loop([9] + [1, 2, 3] * 24 + tail) == 4
+def test_loop_cut_stops_at_the_first_prefix_that_loops_and_keeps_one_copy():
+    assert loop_cut([9] + [4] * 64, capped=False) == 2
+    assert loop_cut([9] + [4] * 300 + [7, 8], capped=False) == 2  # later tokens never decoded
+    assert loop_cut([9] + [1, 2] * 32, capped=False) == 3
+    assert loop_cut([9] + PATTERN_16 * 8, capped=False) == 17
+    assert loop_cut([9] + list(range(200, 248)) * 4, capped=False) == 49  # long blocks need 4
 
 
-def test_collapse_loop_keeps_one_copy_of_a_long_pattern_cut_short():
-    pattern = list(range(10, 20))
-    assert collapse_loop([7, 8] + pattern * 21 + pattern[:9]) == 12
+def test_loop_cut_needs_less_at_a_budget_stop():
+    tokens = [9] + PATTERN_16 * 3  # three copies spanning 48 tokens
+    assert loop_cut(tokens, capped=False) is None
+    assert loop_cut(tokens, capped=True) == 17
+    assert loop_cut([9] + [1, 2, 3, 4] * 7, capped=True) is None  # spans under 32 tokens
+
+
+@pytest.mark.parametrize("cut", [1, 9, 15])
+def test_loop_cut_drops_a_copy_the_budget_cut_short(cut):
+    # One whole copy stays at a budget stop, not a copy plus the fragment.
+    assert loop_cut([9] + PATTERN_16 * 3 + PATTERN_16[:cut], capped=True) == 17
 
 
 def _scripted_recognizer(tmp_path, script):
@@ -338,22 +353,23 @@ def _decode(recognizer, samples):
     return recognizer._decode_tokens(encoded, recognizer.vocab.prompt("clean", "en"), samples)
 
 
-def test_decode_never_changes_a_finished_transcript(tmp_path):
-    # 30 repeats is more than the loop threshold, but the model ended the
-    # transcript itself, so every token stays.
+def test_decode_keeps_a_finished_transcript_short_of_the_stop_bar(tmp_path):
     script = ["▁yes"] + ["▁four"] * 30 + ["▁no", ","] * 6 + ["▁done", "<|endoftext|>"]
     recognizer, ids, _ = _scripted_recognizer(tmp_path, script)
     assert _decode(recognizer, FOUR_SECONDS) == ids[:-1]
 
 
-def test_decode_collapses_a_loop_that_exhausts_the_budget(tmp_path):
+def test_decode_stops_a_loop_before_the_budget(tmp_path):
     recognizer, ids, calls = _scripted_recognizer(tmp_path, ["▁yes", "▁four"])  # "four" forever
-    assert _decode(recognizer, 16_000 * 2) == ids  # the prefix plus one occurrence
-    assert len(calls) == token_budget(16_000 * 2)
+    assert _decode(recognizer, 16_000 * 20) == ids  # the prefix plus one occurrence
+    assert len(calls) == 1 + 64  # stopped at the 64th copy, far under the budget
+    assert token_budget(16_000 * 20) > 200
 
 
-def test_decode_collapses_a_two_token_loop_cut_mid_copy(tmp_path):
-    # 56 tokens for 2 s: "yes" then "no ," 27 times and one more "no".
+def test_decode_trims_a_repeating_tail_at_the_budget(tmp_path):
+    # 56 tokens for 2 s: "yes" then "no ," 27 times and one more "no". Too few
+    # copies to stop early; at the budget the repeating tail is trimmed to
+    # one whole copy.
     script = ["▁yes"] + ["▁no", ","] * 40
     recognizer, ids, calls = _scripted_recognizer(tmp_path, script)
     assert token_budget(16_000 * 2) % 2 == 0  # the cap lands mid-copy

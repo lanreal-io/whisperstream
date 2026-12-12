@@ -37,4 +37,4 @@ implementation = "Original Whisperstream cached-only Nemotron 3 diarization FFI 
 
 [owned_cohere_bridge]
 path = "swift/WhisperstreamCohereBridge.swift"
-implementation = "Original Whisperstream cached-only Cohere Transcribe 2 FFI; loads exact downloaded CoreML files through CoherePipeline.loadModels, never FluidAudio download helpers."
+implementation = "Original Whisperstream cached-only Cohere Transcribe 2 FFI; loads exact downloaded CoreML files through CoherePipeline.loadModels, never FluidAudio download helpers. Includes a port of transcribe.cpp's repetition guard (MIT, see NOTICE and LICENSES/transcribe-cpp-MIT.txt)."

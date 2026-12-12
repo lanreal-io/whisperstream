@@ -67,6 +67,15 @@ _FRAME_S = 0.02
 _VOICED_FLOOR_RMS = 0.005
 _VOICED_SHARE_OF_LOUD = 0.1
 
+# Repeat signal. A window whose words hold one short pattern repeated this many
+# times in a row leaves a content-free log line (channel and count only); the
+# words are kept unchanged. Real meeting and dictation windows repeat a pattern
+# at most 3 times; echo-masked mic windows have looped to 50 and 82. Counting
+# these windows shows how often loops get past the decoder's repetition guard
+# (cohere2_onnx.loop_cut).
+REPEAT_SIGNAL_MIN = 10
+_REPEAT_MAX_PATTERN_WORDS = 12
+
 
 @runtime_checkable
 class MeetingWindowConsumer(Protocol):
@@ -233,6 +242,33 @@ def _drop_seam_repeats(words: list[TimedWord], earlier: DecodedWindow) -> list[T
     return kept
 
 
+def longest_repeat_run(words: tuple[TimedWord, ...] | list[TimedWord]) -> int:
+    """Most consecutive copies of any 1-12 word pattern, anywhere in ``words``.
+
+    Words compare case- and punctuation-insensitively; a single word counts as
+    one copy of itself, and an empty window as 0.
+    """
+    # ============================================================================
+    # TRANSCRIPT DATA - DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # ============================================================================
+    keys = [_norm(word.text) for word in words]
+    n = len(keys)
+    best = 1 if n else 0
+    for size in range(1, min(_REPEAT_MAX_PATTERN_WORDS, n // 2) + 1):
+        # Matching positions i where keys[i] == keys[i + size]; a run of m of
+        # them in a row holds m // size + 1 consecutive copies.
+        streak = 0
+        for i in range(n - size):
+            if keys[i] == keys[i + size]:
+                streak += 1
+                best = max(best, streak // size + 1)
+            else:
+                streak = 0
+    return best
+
+
 def _wordless_spans(
     words: tuple[TimedWord, ...], start: float, end: float
 ) -> list[tuple[float, float]]:
@@ -299,6 +335,7 @@ class MeetingTranscriber:
         self._closed = False
         self.failed_windows = 0
         self.store_failures = 0
+        self.repeat_windows = 0
 
     # ------------------------------------------------------------ public API
 
@@ -333,6 +370,13 @@ class MeetingTranscriber:
             result, window_start=float(start), window_duration=duration, channel=channel
         )
         words = self._recover_gaps(waveform, words, start=float(start), channel=channel)
+        repeats = longest_repeat_run(words)
+        if repeats >= REPEAT_SIGNAL_MIN:
+            with self._commit_lock:
+                self.repeat_windows += 1
+            self._logger.warning(
+                "meeting window repeated words channel=%s repeats=%d", channel, repeats
+            )
         window = DecodedWindow(float(start), float(start) + duration, channel, words)
 
         with self._commit_lock:
