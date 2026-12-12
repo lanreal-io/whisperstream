@@ -1712,6 +1712,19 @@ class WhisperstreamApp:
         artifact = self._loaded_stt_artifact_id
         return artifact.value if artifact is not None else None
 
+    def history_model_label(self) -> str:
+        """Return the speech model to record on a history entry.
+
+        The loaded artifact transcribed the audio; the configured one is only
+        a fallback before any engine has loaded. ``config.parakeet_model``
+        is never the answer on its own: it stays set while Cohere or Qwen runs.
+        """
+        artifact = (
+            getattr(self, "_loaded_stt_artifact_id", None)
+            or _stt_artifact_id(self.config)
+        )
+        return artifact.value
+
     def _record_loaded_stt_config(self, config: WhisperstreamConfig) -> None:
         """Record exact runtime ownership after successful construction."""
         self._loaded_stt_artifact_id = _stt_artifact_id(config)
@@ -5367,7 +5380,7 @@ class WhisperstreamApp:
         if executor is None:
             return
 
-        model_name = self.config.parakeet_model
+        model_name = self.history_model_label()
         persistence_epoch = self._persistence_submission_token()
         if persistence_epoch is None:
             return

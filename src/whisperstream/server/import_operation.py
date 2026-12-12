@@ -85,8 +85,10 @@ class ImportOperation:
         broadcast: EventBroadcaster,
         logger: logging.Logger,
         history_disabled: Callable[[], bool] = lambda: False,
+        current_stt_model: Callable[[], str] | None = None,
     ) -> None:
         self._history_disabled = history_disabled
+        self._current_stt_model = current_stt_model
         self._current_config = current_config
         self._current_engine = current_engine
         self._current_store = current_store
@@ -105,6 +107,13 @@ class ImportOperation:
         self._import_state_lock = threading.Lock()
         self._import_active = False
         self._import_cancel_event: threading.Event | None = None
+
+    def _stt_model_label(self) -> str:
+        if self._current_stt_model is not None:
+            return self._current_stt_model()
+        from ..stt_factory import selected_model_id
+
+        return selected_model_id(self._current_config()).value
 
     @property
     def active(self) -> bool:
@@ -291,6 +300,9 @@ class ImportOperation:
                 engine = self._current_engine()
                 if engine is None:
                     raise RuntimeError("Model not loaded")
+                # Label history with the engine that transcribes this file,
+                # captured with it so a later swap cannot relabel the entry.
+                model_label = self._stt_model_label()
                 from ..stt_factory import stt_decode_language
 
                 # The loaded engine's artifact, not the configured one: a
@@ -455,7 +467,7 @@ class ImportOperation:
                         raw_text=raw_text,
                         enhanced_text=final_text if enhanced_text is not None else None,
                         duration_ms=duration_ms,
-                        model=self._current_config().parakeet_model,
+                        model=model_label,
                         source="import",
                         audio_bytes=audio_bytes,
                         peaks=peaks,
