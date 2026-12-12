@@ -63,11 +63,13 @@ private final class CohereHandle {
                 // looped. Decoding is greedy, so decoding again with the
                 // budget cut to one copy of the repeated tail yields exactly
                 // the kept prefix, with FluidAudio's own text and word times.
+                // If that second decode fails, the first result still stands.
                 if result.cappedWindows > 0, samples.count <= Self.singleWindowSamples,
-                   let keep = Self.collapseLoop(result.tokenIds) {
-                    result = try await pipeline.transcribeLong(
-                        audio: samples, models: models, language: hint,
-                        transcriptMode: transcriptMode, maxNewTokens: keep)
+                   let keep = Self.collapseLoop(result.tokenIds),
+                   let collapsed = try? await pipeline.transcribeLong(
+                       audio: samples, models: models, language: hint,
+                       transcriptMode: transcriptMode, maxNewTokens: keep) {
+                    result = collapsed
                 }
                 var body: [String: Any] = ["text": result.text]
                 if let timed = Self.wordTokens(text: result.text, timings: result.wordTimings,
@@ -106,17 +108,15 @@ extension CohereHandle {
     /// The length to keep when `tokens` ends in a 1 to 12 token pattern
     /// repeated at least 20 times in a row (one copy stays); nil otherwise.
     /// Only applied to decodes that hit the budget without the end token.
+    /// The budget can stop the last copy partway, so the run is measured back
+    /// from the end one token at a time and the kept copy starts where it starts.
     static func collapseLoop(_ tokens: [Int]) -> Int? {
         let n = tokens.count
         for size in 1...repeatMaxPattern {
             if n < size * loopMinRepeats { break }
-            let pattern = tokens[(n - size)...]
-            var count = 1
-            while n - size * (count + 1) >= 0,
-                  tokens[(n - size * (count + 1))..<(n - size * count)].elementsEqual(pattern) {
-                count += 1
-            }
-            if count >= loopMinRepeats { return n - size * (count - 1) }
+            var start = n - size
+            while start > 0, tokens[start - 1] == tokens[start - 1 + size] { start -= 1 }
+            if (n - start) / size >= loopMinRepeats { return start + size }
         }
         return nil
     }
