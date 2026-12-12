@@ -47,6 +47,7 @@ from .capture_session import (
     AudioSource,
     EventCallback,
     MeetingCaptureUnavailableError,
+    MicArrivalTimeline,
     SourceEvent,
     SourceEventKind,
     meeting_capture_capability,
@@ -152,9 +153,6 @@ def _resolve_mac_mic(selection: Any) -> tuple[int, ...]:
 # 20 ms blocks keep the callback at 50 Hz (CoreAudio otherwise delivers about
 # 15 frames, roughly 1000 Python callbacks a second).
 MIC_BLOCK_SAMPLES = 320
-# Re-anchor a block on its capture time only past this much drift, so normal
-# callback jitter never churns the timeline.
-MIC_REANCHOR_TOLERANCE_SAMPLES = 320
 
 
 def _capture_ns(time_info: Any, now_ns: int) -> int | None:
@@ -192,7 +190,7 @@ class MacMicSource:
         self._stream: Any = None
         self._stopping = False
         self._overflows = 0
-        self._reanchors = 0
+        self._timeline: MicArrivalTimeline | None = None
 
     def start(self, *, origin_ns: int, on_audio: AudioCallback, on_event: EventCallback) -> None:
         state = self._permission()
@@ -203,26 +201,24 @@ class MacMicSource:
         if sd is None:
             import sounddevice as sd  # noqa: PLC0415 - native import only when recording
 
-        next_sample: list[int | None] = [None]
+        # Placed like the Windows microphone, but from PortAudio's capture
+        # time: that time is derived from the callback's arrival, so a
+        # callback delayed by the GIL reads as captured late. The timeline
+        # ignores lateness that does not last a second and re-anchors early
+        # blocks at once, so only real drift or lost samples move the mic.
+        timeline = self._timeline = MicArrivalTimeline()
 
         def callback(indata, frames, time_info, status) -> None:
             block = np.asarray(indata, dtype=np.float32).reshape(-1).copy()
             now_ns = self._clock()
             if status is not None and getattr(status, "input_overflow", False):
                 self._overflows += 1
+                timeline.reset_window()
             captured = _capture_ns(time_info, now_ns)
             if captured is None:  # no timing info: the block ended about now
                 captured = now_ns - block.size * _NS // SAMPLE_RATE
             measured = max(0, int((captured - origin_ns) * SAMPLE_RATE // _NS))
-            expected = next_sample[0]
-            at_sample = None
-            if expected is None or abs(measured - expected) > MIC_REANCHOR_TOLERANCE_SAMPLES:
-                at_sample = measured
-                if expected is not None:
-                    self._reanchors += 1
-                expected = measured
-            next_sample[0] = expected + block.size
-            on_audio(block, at_sample)
+            on_audio(block, timeline.place(block.size, measured + block.size))
 
         def finished() -> None:
             if not self._stopping:
@@ -275,9 +271,10 @@ class MacMicSource:
                 stream.stop()
             finally:
                 stream.close(ignore_errors=True)
-                if self._overflows or self._reanchors:
+                reanchors = self._timeline.reanchors if self._timeline is not None else 0
+                if self._overflows or reanchors:
                     logger.info("meeting microphone timing overflows=%d reanchors=%d",
-                                self._overflows, self._reanchors)
+                                self._overflows, reanchors)
 
 
 class MacSystemAudioSource:
@@ -322,9 +319,15 @@ class MacSystemAudioSource:
             factory = self._reader_factory
         else:
             from ..macos_audio_route import MacDefaultOutputWatch
-            from ..macos_system_audio import MacProcessTapClient
+            from ..macos_system_audio import TAP_STALL_TIMEOUT_S, MacProcessTapClient
 
             def factory(**kwargs: Any) -> Any:
+                # The tap never goes quiet the way WASAPI loopback does, so
+                # idle zero fill only has to cover a stall. With the default
+                # 200 ms margin a late backlog (helper, pipe and reader
+                # thread) was filled over and then appended late, moving the
+                # reference behind the echo for the rest of the epoch.
+                kwargs.setdefault("idle_margin_s", TAP_STALL_TIMEOUT_S + 0.5)
                 return LoopbackReader(
                     client_factory=MacProcessTapClient,
                     device_watch_factory=MacDefaultOutputWatch,

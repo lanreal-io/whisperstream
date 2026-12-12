@@ -230,6 +230,21 @@ def test_tap_client_translates_a_different_clock_base():
     client.close()
 
 
+def test_tap_client_does_not_shift_the_reference_by_a_late_header_read():
+    # The reader thread got the header 300 ms after the helper wrote it (a
+    # stalled thread or the GIL): same clock, so nothing is translated.
+    clock = Clock()
+    process = FakeProcess()
+    helper_now = clock.ns - 300 * 1_000_000
+    process.stdout.feed(msa.encode_header(48_000.0, helper_now))
+    client = _client(process, clock)
+    client.start()
+    process.stdout.feed(msa.encode_packet(_samples(10), helper_now + 100))
+    client.wait(1000)
+    assert list(client.read())[0].qpc_ns == helper_now + 100
+    client.close()
+
+
 def test_tap_client_reports_a_stall():
     clock = Clock()
     process = FakeProcess()
@@ -358,8 +373,10 @@ def test_reader_reopens_when_the_default_output_changes():
     ("transport", "data_source", "terminals", "route"),
     [
         (TRANSPORT_BUILT_IN, DATA_SOURCE_INTERNAL_SPEAKER, (), OutputRoute.SPEAKERS),
-        (TRANSPORT_BUILT_IN, DATA_SOURCE_HEADPHONES, (), OutputRoute.HEADPHONES),
-        (TRANSPORT_BUILT_IN, None, (TERMINAL_HEADPHONES,), OutputRoute.HEADPHONES),
+        # A jack or USB-C adapter reports headphones whatever is plugged in.
+        (TRANSPORT_BUILT_IN, DATA_SOURCE_HEADPHONES, (), OutputRoute.UNKNOWN),
+        (TRANSPORT_BUILT_IN, None, (TERMINAL_HEADPHONES,), OutputRoute.UNKNOWN),
+        (TRANSPORT_USB, None, (TERMINAL_HEADPHONES,), OutputRoute.UNKNOWN),
         (TRANSPORT_BUILT_IN, None, (), OutputRoute.SPEAKERS),
         (TRANSPORT_USB, None, (TERMINAL_HEADSET,), OutputRoute.HEADPHONES),
         (TRANSPORT_USB, None, (TERMINAL_SPEAKER,), OutputRoute.EXTERNAL),
@@ -405,8 +422,10 @@ class FakeRouteBridge:
 
 
 def test_mac_output_route_reads_the_default_device():
-    assert mac_output_route(FakeRouteBridge()) is OutputRoute.HEADPHONES
-    assert mac_output_is_headphones(FakeRouteBridge()) is True
+    headset = FakeRouteBridge(transport=TRANSPORT_USB, source=None, terminals=(TERMINAL_HEADSET,))
+    assert mac_output_route(headset) is OutputRoute.HEADPHONES
+    assert mac_output_is_headphones(headset) is True
+    assert mac_output_is_headphones(FakeRouteBridge()) is False  # the jack: unknown
     speakers = FakeRouteBridge(source=DATA_SOURCE_INTERNAL_SPEAKER)
     assert mac_output_is_headphones(speakers) is False
     assert mac_output_route(FakeRouteBridge(device=None)) is OutputRoute.UNKNOWN
@@ -687,11 +706,27 @@ def test_mac_mic_reanchors_after_lost_samples_and_logs_counts(caplog):
     clock = Clock(ns=0)
     source, live, audio = _timed_mic(clock)
     _call(live, clock, adc_s=1.0, now_s=1.01)
-    # An overflow lost 100 ms: the next block is captured at 1.12 s, not 1.02 s.
-    _call(live, clock, adc_s=1.12, now_s=1.13, overflow=True)
-    assert audio[1] == (320, int(1.12 * 16_000))
+    # An overflow lost 100 ms: from 1.12 s every block is captured 100 ms
+    # later than the count says. Once that has lasted the jitter window, the
+    # timeline moves to it.
+    for k in range(60):
+        _call(live, clock, adc_s=1.12 + 0.02 * k, now_s=1.13 + 0.02 * k, overflow=k == 0)
+    placed = [(i, at) for i, (_, at) in enumerate(audio) if at is not None]
+    assert len(placed) == 2 and abs(placed[1][1] - (placed[1][0] * 320 + 16_000) - 1_600) <= 2
     source.stop()
     assert "meeting microphone timing overflows=1 reanchors=1" in caplog.text
+
+
+def test_mac_mic_ignores_a_single_late_callback():
+    # A callback held up 60 ms (the GIL) reads as captured late; the next
+    # one is on time again. Neither moves the microphone on the timeline.
+    clock = Clock(ns=0)
+    source, live, audio = _timed_mic(clock)
+    for k in range(80):
+        late = 0.06 if k == 10 else 0.0
+        _call(live, clock, adc_s=1.0 + 0.02 * k + late, now_s=1.01 + 0.02 * k + late)
+    assert audio[0] == (320, 16_000) and all(at is None for _, at in audio[1:])
+    source.stop()
 
 
 def test_mac_mic_without_timing_info_falls_back_to_arrival():
@@ -748,6 +783,19 @@ def test_mac_system_audio_maps_reader_events():
     ]
     source.stop()
     assert reader.stopped
+
+
+def test_mac_system_audio_idle_fill_waits_out_a_tap_stall(monkeypatch):
+    # The tap delivers every IO cycle, so idle zero fill must not overtake a
+    # late backlog (it would be appended late, moving the reference behind
+    # the echo); it only covers a stall the client reports.
+    import whisperstream.windows_loopback_capture as wlc
+
+    monkeypatch.setattr(wlc, "LoopbackReader", FakeReader)
+    source = MacSystemAudioSource(permission=lambda: PermissionState.GRANTED)
+    source.start(origin_ns=0, on_audio=lambda *a: None, on_event=lambda e: None)
+    assert source._reader.kwargs["idle_margin_s"] > msa.TAP_STALL_TIMEOUT_S
+    source.stop()
 
 
 def test_mac_system_audio_route_hook():
@@ -978,26 +1026,30 @@ class MultiRouteBridge:
 
 
 _JACK = (TRANSPORT_BUILT_IN, DATA_SOURCE_HEADPHONES, ())
+_BT_HEADPHONES = (TRANSPORT_BLUETOOTH, None, (TERMINAL_HEADPHONES,))
 _SPEAKER = (TRANSPORT_BUILT_IN, DATA_SOURCE_INTERNAL_SPEAKER, ())
 _AIRPODS = (TRANSPORT_BLUETOOTH, None, ())
 _USB_HEADSET = (TRANSPORT_USB, None, (TERMINAL_HEADSET,))
 
 
 def test_route_is_headphones_only_when_every_running_output_is():
-    both_headphones = MultiRouteBridge(1, {1: _JACK, 2: _USB_HEADSET}, running=(1, 2))
+    both_headphones = MultiRouteBridge(1, {1: _BT_HEADPHONES, 2: _USB_HEADSET}, running=(1, 2))
     assert mac_output_route(both_headphones) is OutputRoute.HEADPHONES
     # Headphones are the default, but a call plays on the built-in speakers.
-    speakers_too = MultiRouteBridge(1, {1: _JACK, 2: _SPEAKER}, running=(1, 2))
+    speakers_too = MultiRouteBridge(1, {1: _USB_HEADSET, 2: _SPEAKER}, running=(1, 2))
     assert mac_output_route(speakers_too) is OutputRoute.SPEAKERS
     assert aec_route_value(mac_output_route(speakers_too)) == "speakers"
     # AirPods plus another running output: not headphones.
-    airpods = MultiRouteBridge(3, {3: _AIRPODS, 1: _JACK}, running=(3, 1))
+    airpods = MultiRouteBridge(3, {3: _AIRPODS, 1: _USB_HEADSET}, running=(3, 1))
     assert aec_route_value(mac_output_route(airpods)) == "unknown"
     # Idle devices do not count.
-    idle = MultiRouteBridge(1, {1: _JACK, 2: _SPEAKER}, running=(1,))
+    idle = MultiRouteBridge(1, {1: _USB_HEADSET, 2: _SPEAKER}, running=(1,))
     assert mac_output_route(idle) is OutputRoute.HEADPHONES
+    # The jack may drive speakers, so it never skips cancellation.
+    jack = MultiRouteBridge(1, {1: _JACK}, running=(1,))
+    assert aec_route_value(mac_output_route(jack)) == "unknown"
     # A failed read of the running devices falls back to the default output.
-    failed = MultiRouteBridge(1, {1: _JACK, 2: _SPEAKER}, running=OSError("native"))
+    failed = MultiRouteBridge(1, {1: _USB_HEADSET, 2: _SPEAKER}, running=OSError("native"))
     assert mac_output_route(failed) is OutputRoute.HEADPHONES
 
 

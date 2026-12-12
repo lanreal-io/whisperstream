@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from tests._speech_fixture import requires_speech_fixture, speech_audio
 from tests.test_meeting_capture_session import SR, Harness, _q, store  # noqa: F401 - fixture
 from whisperstream.meetings import echo_cancel as ec
 from whisperstream.meetings.capture_session import EchoCancelState, SourceEvent, SourceEventKind
@@ -29,13 +30,25 @@ from whisperstream.windows_loopback_capture import (
 )
 
 F = FRAME_SAMPLES
+# Frames the engine output trails its input: AEC3 latency plus the mic lead.
+ENGINE_LAG_FRAMES = -(-(ec.AEC3_LATENCY_SAMPLES + ec.DEFAULT_PARAMS.engine_mic_delay_samples) // F)
 
 
 class FakeCanceller:
-    """Removes the reference exactly; output lags input by ``latency`` samples."""
+    """Removes the reference exactly; output lags input by ``latency`` samples.
 
-    def __init__(self, latency: int = ec.AEC3_LATENCY_SAMPLES, fail_after: int | None = None) -> None:
+    The gate feeds the mic ``engine_mic_delay_samples`` late, so the fake
+    delays the reference by the same amount, as AEC3's delay estimator would.
+    """
+
+    def __init__(
+        self,
+        latency: int = ec.AEC3_LATENCY_SAMPLES,
+        fail_after: int | None = None,
+        ref_delay: int = ec.DEFAULT_PARAMS.engine_mic_delay_samples,
+    ) -> None:
         self._delay = np.zeros(latency, dtype=np.int32)
+        self._ref = np.zeros(ref_delay, dtype=np.int32)
         self.frames = 0
         self.fail_after = fail_after
 
@@ -43,18 +56,21 @@ class FakeCanceller:
         if self.fail_after is not None and self.frames >= self.fail_after:
             raise RuntimeError("engine failed")
         self.frames += 1
-        stream = np.concatenate([self._delay, mic.astype(np.int32) - reference.astype(np.int32)])
+        refs = np.concatenate([self._ref, reference.astype(np.int32)])
+        reference, self._ref = refs[:F], refs[F:]
+        stream = np.concatenate([self._delay, mic.astype(np.int32) - reference])
         out, self._delay = stream[:F], stream[F:]
         return np.clip(out, -32768, 32767).astype(np.int16)
 
 
 class Factory:
-    def __init__(self, **kw) -> None:
+    def __init__(self, cls: type[FakeCanceller] | None = None, **kw) -> None:
+        self.cls = cls or FakeCanceller
         self.kw = kw
         self.engines: list[FakeCanceller] = []
 
     def __call__(self) -> FakeCanceller:
-        engine = FakeCanceller(**self.kw)
+        engine = self.cls(**self.kw)
         self.engines.append(engine)
         return engine
 
@@ -138,6 +154,54 @@ def test_narrowband_residual_alone_is_masked_like_echo():
     assert not old[100:150].any()  # the previous rule kept it, with its protection
 
 
+def test_short_broadband_burst_is_residual_echo_not_speech():
+    # Leftover echo on monitor speakers came back in broadband bursts of
+    # 20-50 ms; each used to protect 300+ ms of echo around it.
+    mic, ref = _scene(near_frames=(120, 123))
+    flags = _run(mic, ref).mask.flags()
+    assert flags[100:145].all()
+    old = _run(mic, ref, params=EchoParams(confirm_min_run=1)).mask.flags()
+    assert not old[120 - ec.DEFAULT_PARAMS.protect_frames : 123].any()
+
+
+def test_a_syllable_long_broadband_survival_is_kept():
+    run = ec.DEFAULT_PARAMS.confirm_min_run
+    mic, ref = _scene(near_frames=(120, 120 + run))
+    flags = _run(mic, ref).mask.flags()
+    assert not flags[120 : 120 + run].any()
+
+
+def _decide_streaming(features, have_steps, params=ec.DEFAULT_PARAMS):
+    """Run the gate's incremental decision over precomputed features."""
+    gate = EchoGate(Factory(), params=params, active=False)
+    pos, n = 0, features.mic_db.size
+    for have in [*have_steps, n]:
+        gate._mic_db += list(features.mic_db[pos:have])
+        gate._can_db += list(features.cancelled_db[pos:have])
+        gate._ref_db += list(features.ref_db[pos:have])
+        gate._act += list(features.active[pos:have])
+        gate._bands += list(features.bands[pos:have])
+        pos = have
+        gate._decide(final=have == n)
+    return gate.mask.flags()
+
+
+def test_decisions_wait_for_the_whole_surviving_run():
+    # A narrowband survivor confirmed only by a speech onset 30 frames later:
+    # deciding before that onset's run is long enough must not differ from
+    # deciding with the whole meeting at hand.
+    n, k = 200, 100
+    mic, can = np.full(n, -30.0), np.full(n, -60.0)
+    can[k + 8] = -40.0
+    can[k + 38 : k + 46] = -32.0
+    bands = np.zeros(n, dtype=np.int16)
+    bands[k + 38 : k + 46] = 5
+    features = ec.FrameFeatures(mic, can, np.full(n, -30.0), np.ones(n, dtype=bool), bands)
+    batch = ec.decide_echo(features)
+    for have in range(k + 30, k + 60):
+        np.testing.assert_array_equal(_decide_streaming(features, [have]), batch)
+
+
 def test_narrowband_survival_next_to_local_speech_stays_protected():
     # A local word (broadband) followed by a voiced tail that survives in few
     # bands: the tail is within the confirmation window, so it is kept.
@@ -161,7 +225,7 @@ def test_decisions_wait_for_lookahead_and_finish_decides_all():
     gate = EchoGate(Factory())
     gate.push(mic[: 2 * SR + 37], ref[: 2 * SR + 37])
     pushed_frames = (2 * SR + 37) // F
-    lag = ec.DEFAULT_PARAMS.lookahead_frames + 1  # plus one frame of engine latency
+    lag = ec.DEFAULT_PARAMS.lookahead_frames + ENGINE_LAG_FRAMES
     assert gate.decided == (pushed_frames - lag) * F
     assert gate.mask.frames * F == gate.decided
     gate.finish()
@@ -256,6 +320,53 @@ def test_real_aec3_engine_cancels_when_installed():
     gate.finish()
     assert gate.ran and not gate.failed
     assert gate.mask.flags()[3 * SR // F :].mean() > 0.9  # converged: echo masked
+
+
+@requires_speech_fixture
+@pytest.mark.parametrize("early_ms", [0, 20, 80])
+def test_real_aec3_cancels_echo_that_does_not_trail_its_reference(early_ms):
+    """A capture re-anchor can leave the stored echo level with or ahead of
+    its reference. AEC3 cancels only echo that trails the reference, so the
+    gate feeds the mic late; without the lead all of this echo leaks."""
+    if not ec.aec_available():
+        pytest.skip("livekit AEC3 not installed")
+    speech, sample_rate = speech_audio()
+    assert sample_rate == SR
+    ref = 0.5 * np.tile(speech, -(-10 * SR // speech.size))[: 10 * SR]
+    lead = early_ms * SR // 1000
+    echo = 0.3 * np.concatenate([ref[lead:], np.zeros(lead, np.float32)])
+    echo += (0.0005 * np.random.default_rng(0).uniform(-1, 1, echo.size)).astype(np.float32)
+    gate = EchoGate()
+    gate.push(_q(echo), _q(ref))
+    gate.finish()
+    flags = gate.mask.flags()[4 * SR // F :]
+    loud = ec._frame_db(echo[4 * SR : 4 * SR + flags.size * F]) > -45
+    assert flags[loud].mean() > 0.95
+
+
+def _gappy_scene(gap_at: int | None):
+    """Far end in 200 ms bursts, room noise throughout, no local talker; an
+    optional 20 ms zero-filled mic gap (a capture re-anchor) at frame ``gap_at``."""
+    rng = np.random.default_rng(3)
+    n = 6 * SR
+    ref = (0.1 * rng.uniform(-1, 1, n)).astype(np.float32)
+    ref[(np.arange(n) // (20 * F)) % 2 == 1] = 0.0  # 200 ms on, 200 ms off
+    mic = ref + (0.001 * rng.uniform(-1, 1, n)).astype(np.float32)
+    if gap_at is not None:
+        mic[gap_at * F : (gap_at + 2) * F] = 0.0
+    return _q(mic), _q(ref)
+
+
+def test_digital_silence_never_sets_the_cancelled_floor():
+    # Without the exclusion, the gap drops the floor ~50 dB under the room
+    # noise; for the next 3 s every far-end pause looks like surviving local
+    # speech and protects the echo around it.
+    gap = 230  # inside a far-end pause
+    clean = _run(*_gappy_scene(None)).mask.flags()
+    gapped = _run(*_gappy_scene(gap)).mask.flags()
+    window = slice(gap + 10, gap + 300)
+    assert clean[window].sum() > 50
+    np.testing.assert_array_equal(gapped[window], clean[window])
 
 
 # --------------------------------------------------------------------------- #
@@ -373,8 +484,8 @@ def test_mic_windows_wait_for_final_echo_decisions(store):  # noqa: F811
     h.feed(mic[: 20 * SR], comp[: 20 * SR])
     assert [w.channel for w in h.windows] == ["computer"]
     # The window is formed once its last frame clears the decision lookahead
-    # (plus one frame of engine latency), in pump-sized blocks.
-    wait = (ec.DEFAULT_PARAMS.lookahead_frames + 1) * F
+    # (plus the engine lag), in pump-sized blocks.
+    wait = (ec.DEFAULT_PARAMS.lookahead_frames + ENGINE_LAG_FRAMES) * F
     end = 20 * SR + -(-wait // 4000) * 4000
     h.feed(mic[20 * SR : end - 4000], comp[20 * SR : end - 4000])
     assert [w.channel for w in h.windows] == ["computer"]
@@ -567,9 +678,19 @@ def test_reprocessing_replays_recorded_spans_and_masks_the_mic(store, monkeypatc
         h.controller.shutdown()
 
 
+class ConvergingCanceller(FakeCanceller):
+    """Stateful: passes the mic through until it has converged, like AEC3 after a reset."""
+
+    CONVERGE_FRAMES = 40
+
+    def process(self, mic: np.ndarray, reference: np.ndarray) -> np.ndarray:
+        out = super().process(mic, reference)
+        return out if self.frames > self.CONVERGE_FRAMES else mic.astype(np.int16)
+
+
 def test_gate_restart_starts_a_fresh_span_that_replays_the_same():
-    mic, ref = _scene(3.0)
-    factory = Factory()
+    mic, ref = _scene(3.0, near_frames=(250, 260))
+    factory = Factory(cls=ConvergingCanceller)
     gate = EchoGate(factory)
     gate.push(mic[: SR], ref[: SR])
     gate.restart_at(SR + 100)
@@ -580,8 +701,10 @@ def test_gate_restart_starts_a_fresh_span_that_replays_the_same():
     assert len(factory.engines) == 2
     channels = {"mic": mic, "computer": ref}
     replayed = replay_mask(
-        lambda ch, lo, hi: channels[ch][lo:hi], mic.size, gate.spans, engine_factory=Factory()
+        lambda ch, lo, hi: channels[ch][lo:hi], mic.size, gate.spans, engine_factory=ConvergingCanceller
     )
+    # The fresh engine re-converges after the restart, live and in replay alike.
+    assert not gate.mask.flags()[restart // F : restart // F + 20].any()
     np.testing.assert_array_equal(replayed.flags(), gate.mask.flags())
 
 

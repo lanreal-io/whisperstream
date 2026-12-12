@@ -5,10 +5,12 @@ Meetings use this for two things:
 * **Echo-cancellation skip.** ``mac_output_is_headphones()`` is True only when
   every output device currently playing audio (the default output plus any
   other device running somewhere, since a call app can play on a device that
-  is not the default) is clearly headphones: the built-in headphone jack, or a
-  device whose output stream reports a headphone or headset terminal. Then the
-  microphone cannot hear the call and echo cancellation is skipped. Everything
-  else, including Bluetooth and unknown devices, keeps echo cancellation on:
+  is not the default) is clearly headphones: a headset terminal, or a
+  Bluetooth device whose output stream reports a headphone terminal. Then the
+  microphone cannot hear the call and echo cancellation is skipped. A wired
+  jack or a USB-C to 3.5 mm adapter reports headphones whatever is plugged in,
+  speakers included (as on Windows), so those stay unknown. Everything else,
+  including other Bluetooth and unknown devices, keeps echo cancellation on:
   running it without echo costs little, while skipping it on speakers lets the
   call bleed into the microphone channel.
 * **Other playback.** ``mac_output_running_elsewhere()`` says whether another
@@ -97,7 +99,6 @@ DATA_SOURCE_INTERNAL_SPEAKER = _fourcc("ispk")
 TERMINAL_SPEAKER = 0x0301
 TERMINAL_HEADPHONES = 0x0302
 TERMINAL_HEADSET = 0x0402
-_HEADPHONE_TERMINALS = frozenset({TERMINAL_HEADPHONES, TERMINAL_HEADSET})
 
 
 class OutputRoute(str, Enum):
@@ -115,9 +116,13 @@ def classify_output_route(
     terminals: tuple[int, ...] = (),
 ) -> OutputRoute:
     """Classify the default output from passive CoreAudio properties."""
-    if data_source == DATA_SOURCE_HEADPHONES or any(t in _HEADPHONE_TERMINALS for t in terminals):
+    bluetooth = transport in (TRANSPORT_BLUETOOTH, TRANSPORT_BLUETOOTH_LE)
+    if TERMINAL_HEADSET in terminals or (bluetooth and TERMINAL_HEADPHONES in terminals):
         return OutputRoute.HEADPHONES
-    if transport in (TRANSPORT_BLUETOOTH, TRANSPORT_BLUETOOTH_LE):
+    if data_source == DATA_SOURCE_HEADPHONES or TERMINAL_HEADPHONES in terminals:
+        # A jack or adapter: headphones or speakers, it cannot tell.
+        return OutputRoute.UNKNOWN
+    if bluetooth:
         return OutputRoute.BLUETOOTH
     if data_source == DATA_SOURCE_INTERNAL_SPEAKER or TERMINAL_SPEAKER in terminals:
         return OutputRoute.SPEAKERS if transport in (None, TRANSPORT_BUILT_IN) else OutputRoute.EXTERNAL
