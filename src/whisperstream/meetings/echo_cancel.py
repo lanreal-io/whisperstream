@@ -219,10 +219,30 @@ class EchoParams:
     band_audible_dbfs: float = -90.0
     broad_bands: int = 3
     confirm_frames: int = 30
+    # A broad frame confirms speech only inside a run of at least this many
+    # surviving frames. Leftover echo on monitor speakers (Windows HDMI) came
+    # back in broadband bursts of 20-50 ms about once a second, each of which
+    # protected 300+ ms of echo; a spoken syllable survives longer than 60 ms.
+    confirm_min_run: int = 6
+    # Frames this quiet (mic or cancelled; below one int16 step) are digital
+    # silence: a zero-filled capture gap, not the room. They never set the
+    # cancelled floor, or the floor would sit ~30 dB under the room noise for
+    # ``floor_frames`` and every noise frame would look like surviving speech.
+    silence_dbfs: float = -96.0
+    # The microphone reaches the canceller this much later than the
+    # reference. AEC3 only cancels echo that trails its reference (by about
+    # 5-500 ms); on Mac both channels are placed by capture time, so the echo
+    # trails by only the output latency (10-20 ms measured) and a small
+    # placement step makes it lead the reference, after which nothing is
+    # cancelled. The lead keeps the path causal; decisions are unaffected
+    # otherwise, since the delay is compensated like the engine latency.
+    engine_mic_delay_samples: int = 1600
 
     @property
     def lookahead_frames(self) -> int:
-        return self.protect_frames + self.confirm_frames
+        # A frame's decision can depend on a broad frame ``protect + confirm``
+        # ahead, whose run must be known for ``confirm_min_run - 1`` more.
+        return self.protect_frames + self.confirm_frames + max(0, self.confirm_min_run - 1)
 
     @property
     def lookback_frames(self) -> int:
@@ -312,6 +332,16 @@ def _dilate(flags: np.ndarray, radius: int) -> np.ndarray:
     return out
 
 
+def _run_length(flags: np.ndarray) -> np.ndarray:
+    """Length of the run of set flags each frame belongs to (0 where unset)."""
+    edges = np.diff(np.concatenate([[0], flags.astype(np.int8), [0]]))
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    out = np.zeros(flags.size, dtype=np.int64)
+    for start, end in zip(starts, ends):
+        out[start:end] = end - start
+    return out
+
+
 def _near(flags: np.ndarray, radius: int) -> np.ndarray:
     """``out[k]``: some flag within ``radius`` frames of ``k`` (clipped at the ends)."""
     counts = np.concatenate([[0], np.cumsum(flags, dtype=np.int64)])
@@ -323,7 +353,8 @@ def candidate_frames(features: FrameFeatures, params: EchoParams = DEFAULT_PARAM
     """Per-frame ``(echo_candidate, surviving_speech)`` for active frames."""
     active = features.active
     ref_recent = _trailing(features.ref_db, params.ref_hold_frames, np.max, -np.inf) >= params.ref_active_dbfs
-    cancelled = np.where(active, features.cancelled_db, np.inf)
+    audible = (features.mic_db > params.silence_dbfs) & (features.cancelled_db > params.silence_dbfs)
+    cancelled = np.where(active & audible, features.cancelled_db, np.inf)
     floor = _trailing(cancelled, params.floor_frames, np.min, np.inf)
     removed = features.mic_db - features.cancelled_db
     survived = (
@@ -332,7 +363,7 @@ def candidate_frames(features: FrameFeatures, params: EchoParams = DEFAULT_PARAM
         & (removed < params.survive_max_removed_db)
     )
     # Survival with no speech-like (broadband) survival nearby is residual echo.
-    broad = survived & (features.bands >= params.broad_bands)
+    broad = survived & (features.bands >= params.broad_bands) & (_run_length(survived) >= params.confirm_min_run)
     surviving = survived & _near(broad, params.confirm_frames)
     residual = survived & ~surviving
     candidate = active & ref_recent & (((removed >= params.suppression_db) & ~survived) | residual)
@@ -424,7 +455,9 @@ class EchoGate:
     ) -> None:
         self._engine_factory = engine_factory
         self._params = params
-        self._latency = int(latency_samples)
+        self._mic_delay = max(0, int(params.engine_mic_delay_samples))
+        self._latency = int(latency_samples) + self._mic_delay
+        self._engine_mic = np.zeros(0, dtype=np.int16)  # delayed mic awaiting the engine
         self._latency_frames = -(-self._latency // FRAME_SAMPLES)
         self.mask = EchoMask()
         self._want_active = active
@@ -531,6 +564,7 @@ class EchoGate:
         self._span_start = self._frame * FRAME_SAMPLES
         self.spans.append([self._span_start, -1])
         self._out_pending = np.zeros(0, dtype=np.int16)
+        self._engine_mic = np.zeros(self._mic_delay, dtype=np.int16)
 
     def _close_span(self) -> None:
         if self._engine is None:
@@ -575,6 +609,9 @@ class EchoGate:
     def _run_engine(self, mic: np.ndarray, ref: np.ndarray) -> None:
         engine = self._engine
         assert engine is not None
+        if self._mic_delay:
+            delayed = np.concatenate([self._engine_mic, mic])
+            mic, self._engine_mic = delayed[:FRAME_SAMPLES], delayed[FRAME_SAMPLES:]
         try:
             out = np.asarray(engine.process(mic, ref), dtype=np.int16).reshape(-1)
             if out.size != FRAME_SAMPLES:
@@ -665,6 +702,10 @@ def replay_mask(
         for seg_start, seg_end, on in ((pos, start, False), (start, end, True)):
             if seg_end <= seg_start:
                 continue
+            if on and gate.active:
+                # Adjacent spans: live, ``restart_at`` closed the engine here
+                # and opened a fresh one, so replay does the same.
+                gate.restart_at(seg_start)
             gate.set_active(on)
             for lo in range(seg_start, seg_end, block_samples):
                 hi = min(seg_end, lo + block_samples)

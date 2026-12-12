@@ -651,6 +651,64 @@ def test_switch_mic_overlap_keeps_the_old_audio_and_takes_early_blocks(store):
     np.testing.assert_array_equal(stored[2 * SR : 2 * SR + SR - SR // 10], _q(early[SR // 10 :]))
 
 
+class StartingBlocksSource(FakeSource):
+    """Delivers several blocks while ``start`` runs; only the first is placed."""
+
+    def __init__(self, block: np.ndarray, at_sample: int, size: int) -> None:
+        super().__init__()
+        self.block, self.at, self.size = block, at_sample, size
+
+    def start(self, *, origin_ns, on_audio, on_event):
+        super().start(origin_ns=origin_ns, on_audio=on_audio, on_event=on_event)
+        for i in range(0, self.block.size, self.size):
+            on_audio(self.block[i : i + self.size], self.at if i == 0 else None)
+
+
+def test_switch_mic_overlap_longer_than_a_block_still_lands_on_time(store):
+    h = Harness(store, computer=False)
+    mid = h.session.start()
+    first = _signal(2 * SR, 1)
+    h.mic.push(first, at_sample=0)
+    # 20 ms blocks whose first starts 300 ms before the old stream's end: the
+    # whole overlap is trimmed, not just the first block, so the new mic is
+    # not left 280 ms late.
+    early = _signal(SR, 4)
+    overlap = 3 * SR // 10
+    h.session.switch_mic(StartingBlocksSource(early, 2 * SR - overlap, SR // 50))
+    h.session.pump()
+    h.session.stop()
+    audio = MeetingAudio(store, mid)
+    stored = audio.read("mic", 0, audio.frames)
+    np.testing.assert_array_equal(stored[: 2 * SR], _q(first))
+    np.testing.assert_array_equal(stored[2 * SR : 3 * SR - overlap], _q(early[overlap:]))
+
+
+def _track_follows(placements: list[tuple[int, int | None]]) -> tuple[int, int]:
+    """Feed ``(size, at_sample)`` blocks; return (track position, source position)."""
+    track = cs._ChannelTrack()
+    source = 0
+    for size, at in placements:
+        track.ingest(np.ones(size, np.float32), at)
+        source = (source if at is None else at) + size
+    return track.received, source
+
+
+def test_track_follows_a_late_first_block_pulled_back_by_the_arrival_timeline():
+    tl = cs.MicArrivalTimeline()
+    arrivals = [BLOCK + 800] + [(k + 1) * BLOCK for k in range(1, 10)]
+    track, source = _track_follows([(BLOCK, tl.place(BLOCK, a)) for a in arrivals])
+    assert tl.reanchors == 1 and track == source == 10 * BLOCK
+
+
+@pytest.mark.parametrize("step", [400, 960, 4800])
+def test_track_follows_a_forward_then_back_reanchor(step):
+    # A single late block re-anchors forward, the next on-time one back.
+    track, source = _track_follows(
+        [(320, 0), (320, 320 + step), (320, 640)] + [(320, None)] * (step // 320 + 3)
+    )
+    assert track == source
+
+
 def test_failed_switch_keeps_the_old_microphone(store):
     h = Harness(store, computer=False)
     mid = h.session.start()

@@ -220,6 +220,31 @@ def test_timeline_packet_entirely_before_frontier_is_dropped():
     assert tl.packet(np.ones(480, dtype=np.float32), position=0) == []
 
 
+def _stream(tl, *, delivered_rate, declared_rate, seconds, block=512):
+    """Packets delivered at ``delivered_rate``, placed by a clock at ``declared_rate``."""
+    for index in range(int(seconds * delivered_rate) // block):
+        host_s = index * block / delivered_rate
+        tl.packet(np.ones(block, dtype=np.float32), position=int(host_s * declared_rate))
+
+
+def test_timeline_counts_fills_from_a_stream_slower_than_its_declared_rate():
+    # A Mac tap that declared 48 kHz on a 44.1 kHz output: every 0.63 s the
+    # stream falls 50 ms behind and gets a zero fill.
+    tl = LoopbackTimeline(tolerance_frames=2400, idle_margin_frames=4800)
+    _stream(tl, delivered_rate=44_100, declared_rate=48_000, seconds=5)
+    assert tl.fills == 7 and tl.trims == 0
+    honest = LoopbackTimeline(tolerance_frames=2205, idle_margin_frames=4410)
+    _stream(honest, delivered_rate=44_100, declared_rate=44_100, seconds=5)
+    assert honest.fills == 0 and honest.trims == 0
+
+
+def test_timeline_counts_trims_but_not_idle_fills():
+    tl = LoopbackTimeline(tolerance_frames=480, idle_margin_frames=4800)
+    tl.idle(now_position=48_000)
+    tl.packet(np.ones(4800, dtype=np.float32), position=40_000)
+    assert tl.fills == 0 and tl.trims == 1
+
+
 def test_timeline_silent_flag_zeroes_data():
     tl = LoopbackTimeline(tolerance_frames=480, idle_margin_frames=4800)
     out = _flat(tl.packet(np.ones(480, dtype=np.float32), position=0, silent=True))

@@ -377,10 +377,15 @@ class LoopbackTimeline:
     within ``tolerance_frames`` are jitter and left alone; a later packet gets
     a zero gap before it and an earlier one is trimmed where it overlaps audio
     already emitted. ``idle`` fills silence up to ``now - idle_margin``.
+    ``fills`` and ``trims`` count those corrections: a steady stream of fills
+    means the stream delivers fewer frames than its declared rate (a Mac tap
+    declaring 48 kHz on a 44.1 kHz output did this), trims the reverse.
     """
 
     def __init__(self, *, tolerance_frames: int, idle_margin_frames: int) -> None:
         self.written = 0
+        self.fills = 0
+        self.trims = 0
         self._tolerance = max(0, int(tolerance_frames))
         self._margin = max(0, int(idle_margin_frames))
 
@@ -396,8 +401,10 @@ class LoopbackTimeline:
             if delta > self._tolerance:
                 pieces.append(np.zeros(delta, dtype=np.float32))
                 self.written += delta
+                self.fills += 1
             elif delta < -self._tolerance:
                 data = data[-delta:]
+                self.trims += 1
         if data.size:
             pieces.append(data)
             self.written += data.size
@@ -572,6 +579,9 @@ class LoopbackReader:
                 pass
         self._feed(epoch, epoch.timeline.idle(now_position=epoch.in_position(now_ns), margin=False))
         self._emit(epoch.resampler.flush())
+        logger.info(
+            "meeting loopback timing fills=%d trims=%d", epoch.timeline.fills, epoch.timeline.trims
+        )
         try:
             epoch.client.close()
         except Exception as exc:

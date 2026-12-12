@@ -267,16 +267,26 @@ class _ChannelTrack:
         self.received = 0  # timeline position after the last received sample
         self.taken = 0     # timeline position already handed to the writer
         self.live = True
+        # Overlap still to drop: a block placed further back than its own
+        # length (a backward re-anchor or a mic switch) leaves the source
+        # behind ``received``; the following unplaced blocks are trimmed until
+        # the track is back where the source says it is.
+        self._overlap = 0
 
     def ingest(self, block: np.ndarray, at_sample: int | None) -> None:
         block = np.asarray(block, dtype=np.float32).reshape(-1)
         with self._lock:
             if at_sample is not None:
                 gap = int(at_sample) - self.received
+                self._overlap = max(0, -gap - block.size)
                 if gap > 0:
                     self._push(np.zeros(gap, dtype=np.float32))
                 elif gap < 0:
                     block = block[-gap:]
+            elif self._overlap:
+                cut = min(self._overlap, block.size)
+                self._overlap -= cut
+                block = block[cut:]
             if block.size:
                 self._push(block)
 

@@ -4,7 +4,8 @@ The native ``whisperstream-macos-stt-worker`` executable has a
 ``--system-audio-capture`` mode (``native/macos-stt-worker/swift/
 WhisperstreamSystemAudioTap.swift``). It creates a private, listen-only mono
 process tap of every process's output (macOS 14.2+) and streams float32 samples
-at the tap's native rate with their host time. ``MacProcessTapClient`` adapts
+with their host time at the rate its header declares: the aggregate device's
+nominal rate, which is the output device's rate rather than the tap format's. ``MacProcessTapClient`` adapts
 that stream to the ``LoopbackClient`` contract, so the platform-neutral
 ``LoopbackReader`` does the rest exactly as on Windows: resampling to 16 kHz,
 placing packets on the meeting clock, zero-filling gaps, and reopening on a
@@ -53,7 +54,14 @@ _HEADER = struct.Struct("<4sIdIQ")   # magic, version, sample rate, channels, no
 _PACKET = struct.Struct("<IIQ")      # frames, flags, host time ns
 FLAG_HOST_TIME_MISSING = 0x1
 MAX_PACKET_FRAMES = 1 << 16          # far above any IO cycle; guards a corrupt stream
-CLOCK_OFFSET_THRESHOLD_NS = 50_000_000
+# Host time and perf_counter both read mach_absolute_time, so the header's
+# ``now`` differs from receipt only by pipe and thread-scheduling latency,
+# which must never shift the reference on the timeline. Only an offset no
+# scheduling delay reaches is treated as a different clock base.
+CLOCK_OFFSET_THRESHOLD_NS = 1_000_000_000
+# The tap delivers every IO cycle, silence included, so a gap this long means
+# the helper stalled.
+TAP_STALL_TIMEOUT_S = 2.0
 
 # Privacy & Security, "Screen & System Audio Recording". Its "System Audio
 # Recording Only" list holds apps that use process taps.
@@ -217,7 +225,7 @@ class MacProcessTapClient:
         popen: PopenFactory = subprocess.Popen,
         clock_ns: Callable[[], int] = time.perf_counter_ns,
         start_timeout_s: float = 5.0,
-        stall_timeout_s: float = 2.0,
+        stall_timeout_s: float = TAP_STALL_TIMEOUT_S,
         route: Callable[[], Any] | None = None,
     ) -> None:
         self._route = route
@@ -296,8 +304,7 @@ class MacProcessTapClient:
             header = read_header(stdout)
             received_ns = self._clock()
             offset = received_ns - header.now_ns
-            # Host time and perf_counter share mach_absolute_time on macOS; an
-            # offset beyond pipe latency means they do not, so translate.
+            # Beyond any scheduling delay the clocks differ: translate.
             self._offset_ns = offset if abs(offset) > CLOCK_OFFSET_THRESHOLD_NS else 0
             if self._offset_ns:
                 logger.info("meeting system audio clock offset applied")
