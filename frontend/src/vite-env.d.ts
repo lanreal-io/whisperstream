@@ -8,4 +8,7 @@ interface ImportMetaEnv {
    * statically false in a release build.
    */
   readonly VITE_EXPERIMENTAL?: string;
+  /** "1" keeps launch tours and spotlights closed in a dev build, for
+   *  screenshots and QA. Ignored in production. See launchOverlaysDisabled.ts. */
+  readonly VITE_DISABLE_SPOTLIGHTS?: string;
 }
