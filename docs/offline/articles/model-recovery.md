@@ -2,29 +2,31 @@ Whisperstream can use model files that you download yourself or copy from anothe
 
 You need **one speech-recognition model** to dictate. **Local enhancement is optional** and can use Stream-1 Mini, Stream-1 or Customizable. Customizable has two supported Gemma artifacts; you only need one of them.
 
-This guide covers the exact model files supported by Whisperstream. Paths use Windows examples; see [Restore models on a Mac](#restore-models-on-a-mac) for Mac folders and the one model that differs. The PDF and Markdown documentation do not include the model weights. Keep a separate backup of the model files and your installer or source revision and build instructions.
+This guide covers the exact model files supported by Whisperstream. Paths use Windows examples; see [Restore models on a Mac](#restore-models-on-a-mac) for Mac folders and the models that differ. The PDF and Markdown documentation do not include the model weights. Keep a separate backup of the model files and your installer or source revision and build instructions.
 
 ## Model download sources
 
-In-app model downloads use pinned files from Hugging Face. Supported
-speech-recognition models also have the GitHub backups described below. Existing
+In-app model downloads use pinned files from Hugging Face. Parakeet, Qwen and
+Cohere Transcribe 1 also have the GitHub backups described below. Existing
 compatible cached files stay usable. The upstream links in this guide identify
 the exact supported artifacts for manual recovery.
 
 ## Automatic download backups
 
-For Parakeet v2/v3, Qwen and Cohere, Whisperstream first tries the pinned Hugging Face files. If that source remains unavailable after retries, it tries the matching upstream sherpa-onnx GitHub release archive linked below. The app verifies the archive against a checksum shipped with the app before unpacking it, then verifies the required model files before installation. It preserves existing nonempty files. Cancellation, disk errors, checksum mismatches and download-policy failures stop the operation instead of switching sources.
+For Parakeet v2/v3, Qwen and Cohere Transcribe 1, Whisperstream first tries the pinned Hugging Face files. If that source remains unavailable after retries, it tries the matching upstream sherpa-onnx GitHub release archive linked below. The app verifies the archive against a checksum shipped with the app before unpacking it, then verifies the required model files before installation. It preserves existing nonempty files. Cancellation, disk errors, checksum mismatches and download-policy failures stop the operation instead of switching sources.
 
-Customizable first downloads Unsloth's pinned Gemma 4 E2B Q4_K_M file. If that source remains unavailable, it automatically tries Google's official pinned QAT Q4_0 file through Hugging Face. These are different artifacts with different checksums and may produce different results. The app verifies the downloaded file and checks the artifact it will actually use. Cancellation, disk errors, checksum or size mismatches and download-policy failures stop the operation instead of switching sources. Stream-1 Mini and Stream-1 have no automatic backup. If the automatic sources fail, use the manual recovery steps below. Only the exact supported artifacts listed here are recognized; a similar name does not make another file compatible.
+Customizable first downloads Unsloth's pinned Gemma 4 E2B Q4_K_M file. If that source remains unavailable, it automatically tries Google's official pinned QAT Q4_0 file through Hugging Face. These are different artifacts with different checksums and may produce different results. The app verifies the downloaded file and checks the artifact it will actually use. Cancellation, disk errors, checksum or size mismatches and download-policy failures stop the operation instead of switching sources. Cohere Transcribe 2 Nano, Cohere Transcribe 2, Stream-1 Mini and Stream-1 have no automatic backup. If the automatic sources fail, use the manual recovery steps below. Only the exact supported artifacts listed here are recognized; a similar name does not make another file compatible.
 
 ## Choose what to restore
 
 | What you need | Model | Required format | Approximate space for model files |
 | --- | --- | --- | --- |
-| English dictation | NVIDIA Parakeet TDT 0.6B v2 | sherpa-onnx INT8 ONNX bundle | 661 MB |
+| Default dictation in Cohere's 14 languages (new installations) | Cohere Transcribe 2 Nano | Whisperstream INT8 ONNX export | 698 MB |
+| Best-quality dictation in Cohere's 14 languages | Cohere Transcribe 2 | Whisperstream INT8 ONNX export | 3.00 GB |
+| English dictation (installations from before Cohere Transcribe 2) | NVIDIA Parakeet TDT 0.6B v2 | sherpa-onnx INT8 ONNX bundle | 661 MB |
 | Dictation in Parakeet's supported non-English languages | NVIDIA Parakeet TDT 0.6B v3 | sherpa-onnx INT8 ONNX bundle | 670 MB |
 | Dictation in Qwen's supported languages | Qwen3-ASR 0.6B | sherpa-onnx INT8 ONNX bundle | 987 MB |
-| Optional recognition in Cohere's supported languages | Cohere Transcribe, 14-language export | sherpa-onnx INT8 ONNX bundle | 2.9 GB |
+| Earlier Cohere model, kept for existing users | Cohere Transcribe 1, 14-language export | sherpa-onnx INT8 ONNX bundle | 2.9 GB |
 | Customizable local cleanup | Google Gemma 4 E2B Instruct | GGUF, Q4_K_M | 3.1 GB |
 | Automatic backup for Customizable | Google Gemma 4 E2B Instruct QAT | GGUF, Q4_0 | 3.35 GB |
 | English dictation cleanup (default) | Stream-1 Mini | GGUF, Q4_K_M | 484 MB |
@@ -53,6 +55,8 @@ Whisperstream\
     nemo-parakeet-tdt-0.6b-v3-int8\
     qwen3-asr-0.6b-int8\
     cohere-transcribe-03-2026-int8\
+    cohere-transcribe-2-nano-int8\
+    cohere-transcribe-2-int8\
   local-llm\
     gemma-4-E2B-it-Q4_K_M.gguf
     gemma-4-E2B_q4_0-it.gguf
@@ -83,15 +87,25 @@ On a Mac, the default base folder is `~/Library/Application Support/Whisperstrea
     stream-1-vocabulary-q4_k_m.gguf
 ```
 
-Parakeet v2, Qwen3-ASR, Cohere Transcribe, Gemma 4 E2B, Stream-1 Mini and Stream-1 use the same files and checksums as Windows.
+Parakeet v2, Qwen3-ASR, Cohere Transcribe 1, Gemma 4 E2B, Stream-1 Mini and Stream-1 use the same files and checksums as Windows.
 
-Parakeet v3 is different on a Mac. It runs on an Apple silicon engine and uses a Core ML version of the model, not the ONNX bundle in this guide. The ONNX files cannot replace it. Whisperstream downloads it from [FluidInference/parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/aed02740059203c4a87495924f685de3722ae9ce) at revision `aed02740059203c4a87495924f685de3722ae9ce` and checks every file before use. It is stored in:
+Parakeet v3, Cohere Transcribe 2 Nano and Cohere Transcribe 2 are different on a Mac. They run on an Apple silicon engine and use Core ML versions of the models, not the ONNX files in this guide. The ONNX files cannot replace them. Whisperstream downloads each one from a pinned Hugging Face revision, checks every file before use, and has no automatic backup source for them:
+
+| Model | Pinned source | Revision | Approximate size | Folder |
+| --- | --- | --- | --- | --- |
+| Parakeet v3 | [FluidInference/parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/aed02740059203c4a87495924f685de3722ae9ce) | `aed02740059203c4a87495924f685de3722ae9ce` | 483 MB | `parakeet-tdt-0.6b-v3` |
+| Cohere Transcribe 2 Nano | [FluidInference/cohere-transcribe-2.0-nano-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/tree/98f452ae43451bd13c66d9a9ef697f439c5e8a61), `q8` folder | `98f452ae43451bd13c66d9a9ef697f439c5e8a61` | 585 MB | `cohere-transcribe-2.0-nano-coreml` |
+| Cohere Transcribe 2 | [FluidInference/cohere-transcribe-2.0-coreml](https://huggingface.co/FluidInference/cohere-transcribe-2.0-coreml/tree/ac0591f6573091690500983ac4645e098f51cecc), `f16` folder | `ac0591f6573091690500983ac4645e098f51cecc` | 4.34 GB | `cohere-transcribe-2.0-coreml` |
+
+Each folder is stored in:
 
 ```text
-~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3/
+~/Library/Application Support/FluidAudio/Models/
 ```
 
-If you moved it with **Model storage location**, it is under the folder you chose. To restore it without downloading, copy the complete `parakeet-tdt-0.6b-v3` folder from a working Mac's backup into that location. Otherwise, let Whisperstream download it again.
+For the two Cohere models, the folder holds these files from the repository's `q8` or `f16` folder, without that folder name: `vocab.json` and `alignment_tokenizer.json`, plus the `cohere_encoder_v3.mlmodelc`, `cohere_decoder_cache_external_v4.mlmodelc` and `cohere_alignment_head.mlmodelc` folders. The repository holds other files that Whisperstream does not use; leave them out. Keep the `.mlmodelc` folders intact. The [Mac Core ML checksums](#checksums-cohere-transcribe-2-nano-on-a-mac) list every file.
+
+If you moved models with **Model storage location**, these folders are under the folder you chose. To restore one without downloading, copy its complete folder from a working Mac's backup into that location. Otherwise, let Whisperstream download it again.
 
 To check a file's SHA256 on a Mac, run `shasum -a 256` followed by the file path in Terminal.
 
@@ -103,11 +117,72 @@ To check a file's SHA256 on a Mac, run `shasum -a 256` followed by the file path
 4. **Check the files.** Compare their sizes and SHA256 checksums with the reference at the end of this guide. Verify every manual copy, including files recovered from an interrupted download.
 5. **Start Whisperstream.** Choose the corresponding language and speech model, or complete Local enhancement setup for the cleanup model you restored.
 
-For a new offline installation, install the app, leave it closed, and place the files before first launch. During onboarding, choose a language supported by the speech model you copied. Automatic selection expects Parakeet v2 for English, Parakeet v3 for its other supported languages, or Qwen for languages outside Parakeet's range. If you intend to use Cohere, finish language setup with the recommended model available, then choose Cohere on Home.
+For a new offline installation, install the app, leave it closed, and place the files before first launch. During onboarding, choose a language supported by the speech model you copied. On a new installation, Automatic selection expects Cohere Transcribe 2 Nano for its 14 languages, including English, Parakeet v3 for Parakeet's other supported languages, or Qwen for languages outside both. On a Mac, Nano and Parakeet v3 are the Core ML folders described in [Restore models on a Mac](#restore-models-on-a-mac). If you intend to use another model, such as Cohere Transcribe 2 or Parakeet for English, finish language setup with the recommended model available, then choose your model in the picker on Home.
 
 Whisperstream checks the expected filenames in its model folders. It reuses existing nonempty files and downloads missing or empty files when you request a model. It does not search Downloads, scan arbitrary folders, or import an archive you select. Its automatic GitHub backup unpacks only the approved archive through the verified downloader.
 
 **A file being detected does not prove it is complete.** Existing files are not fully rehashed during ordinary detection. An interrupted file can be nonempty and still fail to load. If that happens, quit the app and replace the affected file with a verified copy. Do not replace a working model merely to fix an unrelated failed download.
+
+## Cohere Transcribe 2 Nano: default dictation in its languages
+
+Cohere Transcribe 2 Nano, using Whisperstream's own INT8 ONNX export of Cohere's official model. It supports 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. On a Mac it uses the Core ML version described in [Restore models on a Mac](#restore-models-on-a-mac) instead.
+
+**Destination folder**
+
+```text
+%LOCALAPPDATA%\Whisperstream\models\cohere-transcribe-2-nano-int8\
+```
+
+**Required files**
+
+```text
+preprocessor.onnx
+encoder.int8.onnx
+decoder.int8.onnx
+tokens.txt
+alignment_head.onnx
+alignment_tokenizer.json
+```
+
+**Pinned source:** [whisperstream/cohere-transcribe-2-nano-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8/tree/80666d48ba9bcc6820656e0c54502b41625a97d1)
+
+**Revision:** `80666d48ba9bcc6820656e0c54502b41625a97d1`
+
+The repository also holds LICENSE, NOTICE, README.md and build-receipt.json. The app downloads only the required files, but keep the others with a manual backup. There is no GitHub archive or other compatible export, so restore from a backup of a working installation if the pinned source is unavailable.
+
+**Use it:** On a new installation, choose one of its 14 languages and Automatic selection uses Nano. Otherwise, choose Cohere Transcribe 2 Nano in the model picker on Home.
+
+## Cohere Transcribe 2: best-quality dictation
+
+Cohere Transcribe 2, using Whisperstream's own INT8 ONNX export of Cohere's official model. It supports the same 14 languages as Nano. On a Mac it uses the Core ML version described in [Restore models on a Mac](#restore-models-on-a-mac) instead.
+
+**Destination folder**
+
+```text
+%LOCALAPPDATA%\Whisperstream\models\cohere-transcribe-2-int8\
+```
+
+**Required files**
+
+```text
+preprocessor.onnx
+encoder.int8.onnx
+encoder.int8.onnx.data
+decoder.int8.onnx
+tokens.txt
+alignment_head.onnx
+alignment_tokenizer.json
+```
+
+Keep `encoder.int8.onnx.data` beside `encoder.int8.onnx`. The `.data` file contains most of the encoder weights and is required. Nano's files cannot replace these, even where the names match.
+
+**Pinned source:** [whisperstream/cohere-transcribe-2-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-int8/tree/aa113664fbaacb8cd1f6e8441e1de5886d9882f2)
+
+**Revision:** `aa113664fbaacb8cd1f6e8441e1de5886d9882f2`
+
+The repository holds the same accompanying files as Nano's. There is no GitHub archive or other compatible export.
+
+**Use it:** On Home, choose a supported Dictation Language, then select Cohere Transcribe 2 in the model picker. This enters Manual selection.
 
 ## NVIDIA Parakeet v2: English dictation
 
@@ -134,7 +209,7 @@ tokens.txt
 
 **Automatic backup and manual recovery source:** [sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2) on the sherpa-onnx GitHub release. Check the extracted required files against the checksums below before using them.
 
-**Use it:** On Home, choose English. Automatic selection uses this exact v2 model.
+**Use it:** On Home, choose English. Installations from before Cohere Transcribe 2 use this exact v2 model in Automatic selection. On newer installations, choose NVIDIA Parakeet in the model picker.
 
 ## NVIDIA Parakeet v3: multilingual dictation
 
@@ -161,7 +236,7 @@ tokens.txt
 
 **Automatic backup and manual recovery source:** [sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2) on the sherpa-onnx GitHub release. Check the extracted required files against the checksums below before using them.
 
-**Use it:** On Home, choose a supported non-English language. Automatic selection uses v3 for those languages. A new English setup expects v2; copying v3 alone does not satisfy that v2 download check.
+**Use it:** On Home, choose a supported non-English language. Automatic selection uses v3 for Parakeet's non-English languages, except that new installations use Cohere Transcribe 2 Nano where it supports the language. Parakeet for English uses v2; copying v3 alone does not satisfy that v2 download check.
 
 ## Qwen3-ASR: multilingual dictation
 
@@ -192,11 +267,11 @@ Keep the three tokenizer files inside `tokenizer`. Do not flatten that subfolder
 
 **Automatic backup and manual recovery source:** [sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2) on the sherpa-onnx GitHub release. Check the extracted required files against the checksums below before using them.
 
-**Use it:** On Home, choose a supported language. Automatic selection uses Qwen when Parakeet does not support that language. To use Qwen for another compatible language, open Advanced, turn on Choose speech model manually, and choose Qwen3 ASR.
+**Use it:** On Home, choose a supported language. Automatic selection uses Qwen when Parakeet does not support that language and, on a new installation, neither does Cohere Transcribe 2 Nano. To use Qwen for another compatible language, open Advanced, turn on Choose speech model manually, and choose Qwen3 ASR.
 
-## Cohere Transcribe: optional dictation model
+## Cohere Transcribe 1: earlier Cohere model
 
-Cohere Transcribe, using the sherpa-onnx 14-language INT8 ONNX export dated 2026-04-01.
+Cohere Transcribe 1, using the sherpa-onnx 14-language INT8 ONNX export dated 2026-04-01. It appears in the model picker only while it is downloaded or selected. It uses the same files on Windows and Mac.
 
 **Destination folder**
 
@@ -221,7 +296,7 @@ Keep `encoder.int8.onnx.data` beside `encoder.int8.onnx`. The `.data` file conta
 
 **Automatic backup and manual recovery source:** [sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01.tar.bz2) on the sherpa-onnx GitHub release. Check the extracted required files against the checksums below before using them.
 
-**Use it:** On Home, choose a supported Dictation Language, then select Cohere Transcribe in the model picker. This enters Manual selection. Cohere uses the selected language for recognition. Automatic selection does not choose Cohere.
+**Use it:** Restore the files, restart Whisperstream, choose a supported Dictation Language, then select Cohere Transcribe 1 in the model picker. This enters Manual selection. It uses the selected language for recognition. Automatic selection does not choose it.
 
 ## Gemma 4 E2B: Customizable local enhancement
 
@@ -324,7 +399,7 @@ Keep the exact filename, including lowercase `q4_k_m`. Do not rename a Stream-1 
 Try these options in order:
 
 1. **Restore your own backup.** A verified copy from a working installation is sufficient. You do not need to register its download with Whisperstream.
-2. **Look for the exact export or filename.** The repository names, revisions and file lists above identify the expected artifacts even if the original page moves. For speech models, the linked sherpa-onnx release archives provide another place to look.
+2. **Look for the exact export or filename.** The repository names, revisions and file lists above identify the expected artifacts even if the original page moves. For Parakeet, Qwen and Cohere Transcribe 1, the linked sherpa-onnx release archives provide another place to look. Cohere Transcribe 2 and Nano have no other source, so keep your own backup.
 3. **Verify a mirror against this guide.** Matching SHA256 values establish that the required files are the same bytes as the supported payload. Keep accompanying model licenses and notices with your backup.
 
 A similar model name is not enough. A PyTorch or Safetensors download cannot replace an ONNX bundle or GGUF file. FP16, another quantization, a different model size, a different ONNX conversion, or a newer revision may require app changes. Renaming those files does not make them compatible.
@@ -351,11 +426,11 @@ The app supplies the local `llama-server` engine. If the engine itself is missin
 | --- | --- |
 | Whisperstream still offers a download | Confirm the selected model and version, the model-storage base, exact folder name, and every required file. A v3 folder does not satisfy a v2 selection. Restart after copying files. |
 | A model is detected but will not load | Check the SHA256 values. The files may be incomplete, from different exports, or the wrong format. |
-| Cohere will not load | Check that the large `encoder.int8.onnx.data` file is present beside its ONNX file. |
+| A Cohere model will not load | For Cohere Transcribe 1 or 2, check that the large `encoder.int8.onnx.data` file is present beside its ONNX file. For Transcribe 2 and Nano, check `preprocessor.onnx` and that the files came from the matching folder. On a Mac, check the Core ML folder against its checksums. |
 | Qwen will not load | Check `conv_frontend.onnx` and all three files under `tokenizer`. |
 | Files are unexpectedly tiny | Check that you downloaded the actual weights, not a Git LFS pointer, web page, or shortcut. |
 | Local cleanup tries to download an unwanted model | Cancel and start a speed check for only the model you have installed. |
-| Recognition uses the wrong language | Check Dictation Language. Cohere requires the chosen language; keep each recording to one language. |
+| Recognition uses the wrong language | Check Dictation Language. Cohere models require the chosen language; keep each recording to one language. |
 | Dictation works but cleanup does not | Speech recognition and enhancement use different models. Verify the GGUF location and complete that cleanup model's speed check. |
 
 ## Verify downloaded files
@@ -460,7 +535,89 @@ ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910
 4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c
 ```
 
-### Checksums: Cohere Transcribe
+### Checksums: Cohere Transcribe 2 Nano
+
+**`preprocessor.onnx`** (1,192,392 bytes)
+
+```text
+f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362
+```
+
+**`encoder.int8.onnx`** (498,042,376 bytes)
+
+```text
+ba5cc589edaa651884a5ebfd20434bfbea590d6bfb690717fb9e132b9cffefec
+```
+
+**`decoder.int8.onnx`** (142,881,678 bytes)
+
+```text
+cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181
+```
+
+**`tokens.txt`** (223,816 bytes)
+
+```text
+bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b
+```
+
+**`alignment_head.onnx`** (53,811,311 bytes)
+
+```text
+7fa78acacceb734596b73bc552d3a251e81235e5eea2005caebb29fc14a7fe22
+```
+
+**`alignment_tokenizer.json`** (1,639,617 bytes)
+
+```text
+f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587
+```
+
+### Checksums: Cohere Transcribe 2
+
+**`preprocessor.onnx`** (1,192,392 bytes)
+
+```text
+f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362
+```
+
+**`encoder.int8.onnx`** (8,856,587 bytes)
+
+```text
+a697be530dc5ecf6d08863788169f2385aaa723ced6c6126571e3dcb99371888
+```
+
+**`encoder.int8.onnx.data`** (2,705,631,232 bytes)
+
+```text
+3b26529bb15f0bb94c6e039bdaf8238c0e93b8d736ba2c200888292397e5bcc0
+```
+
+**`decoder.int8.onnx`** (202,440,629 bytes)
+
+```text
+30560c89fa6b082ec13d0766f338673f2e98d9cc6cbfccd565f4e7ff6f619812
+```
+
+**`tokens.txt`** (223,816 bytes)
+
+```text
+bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b
+```
+
+**`alignment_head.onnx`** (84,983,919 bytes)
+
+```text
+f03aa68205981629e865ee80a17d09b956e3646ba117bea25721906e1c9715a1
+```
+
+**`alignment_tokenizer.json`** (1,639,617 bytes)
+
+```text
+f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587
+```
+
+### Checksums: Cohere Transcribe 1
 
 **`encoder.int8.onnx`** (3,090,822 bytes)
 
@@ -518,6 +675,54 @@ fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634
 b05e4f27b1cd0b274503866387c35eee8328795f1e3ba0c94bd6bda4d3f671e3
 ```
 
+### Checksums: Cohere Transcribe 2 Nano on a Mac
+
+Paths are relative to `cohere-transcribe-2.0-nano-coreml`.
+
+| File | Bytes | SHA256 |
+| --- | --- | --- |
+| `alignment_tokenizer.json` | 1,639,617 | `f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587` |
+| `cohere_alignment_head.mlmodelc/analytics/coremldata.bin` | 243 | `80194757ad5bf93ade57a102ee9c1dd9af4537eb0d7090d47fcd88b0c2100f4f` |
+| `cohere_alignment_head.mlmodelc/coremldata.bin` | 738 | `3477c0b78200a83872070a506e9dd0ab75118866750d23a3dccd5e35e4960abe` |
+| `cohere_alignment_head.mlmodelc/metadata.json` | 3,485 | `55194e468d8359eb432a81b07a4cabe459aeaac8b75d777457e10eb862c206b3` |
+| `cohere_alignment_head.mlmodelc/model.mil` | 55,308 | `7574ddbac4741b9bcd635998a5f2f1111e0d191db3e5e971de5c6fc900e54561` |
+| `cohere_alignment_head.mlmodelc/weights/weight.bin` | 53,796,416 | `f7d7d7f7b0554a406c1955d85b8a018df8e9460b08c18aae1d60f19a93540f2e` |
+| `cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin` | 243 | `a41164899ccfa5303fe62d87796f4bf5df43bb415d72abc46f7b88c8b9d0cb08` |
+| `cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin` | 1,127 | `00c43be36ed504cc3a3b32c1e7b16e8ed41c9d8e55fdcf4a16f7def5a191cbba` |
+| `cohere_decoder_cache_external_v4.mlmodelc/metadata.json` | 8,703 | `75d4b5b4eaa8b5f590ec34092cb14fbf9b48de09f726930c09ddceb14c357008` |
+| `cohere_decoder_cache_external_v4.mlmodelc/model.mil` | 193,766 | `e01bc229146924fb5a8f5aa72f104dfd263ebe360189cc4a99815296ce29d386` |
+| `cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin` | 167,981,120 | `466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f` |
+| `cohere_encoder_v3.mlmodelc/analytics/coremldata.bin` | 243 | `c467108ec9242bedfdc18019cd433fd7af1aeaeee579b1ca7282f7cb78cc0287` |
+| `cohere_encoder_v3.mlmodelc/coremldata.bin` | 758 | `a8a91233101c67e7cf5b20651960075b78cb84ddfefe5ddcbf2ff364c1505192` |
+| `cohere_encoder_v3.mlmodelc/metadata.json` | 3,600 | `35483b73da322692e7900ed793e8aa8430a89da6bc436f021fee4d32a2e4a5ab` |
+| `cohere_encoder_v3.mlmodelc/model.mil` | 1,276,775 | `f3e39a468d1056b3aaab655dc1d4a56fc51052c50f5ca75c647e4e72e7b1461a` |
+| `cohere_encoder_v3.mlmodelc/weights/weight.bin` | 359,977,728 | `6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475` |
+| `vocab.json` | 322,131 | `43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076` |
+
+### Checksums: Cohere Transcribe 2 on a Mac
+
+Paths are relative to `cohere-transcribe-2.0-coreml`.
+
+| File | Bytes | SHA256 |
+| --- | --- | --- |
+| `alignment_tokenizer.json` | 1,639,617 | `f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587` |
+| `cohere_alignment_head.mlmodelc/analytics/coremldata.bin` | 243 | `3dca19976f6a69fa514335ab7f7d331e4764de30a667963d1951167eca972fab` |
+| `cohere_alignment_head.mlmodelc/coremldata.bin` | 738 | `318109c67e3d342972041797efc749e355e759c0638537a92fdd82f5d8572e9d` |
+| `cohere_alignment_head.mlmodelc/metadata.json` | 3,489 | `2329a33037e1c8becdfae15239b66eccc614d0e842d8d6cb77e2f7cab386acbe` |
+| `cohere_alignment_head.mlmodelc/model.mil` | 55,317 | `8e8d58c43a7e0bbab28ab546fe5cf4f53386091d395e6c496b44c0595844f839` |
+| `cohere_alignment_head.mlmodelc/weights/weight.bin` | 84,969,024 | `c2b334e9ea35e62542153ff8e3408cf215150f1257641a3cc64979ec2b91617f` |
+| `cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin` | 243 | `7814dded2fa1a5524e30dd2e87934ec579a8c0b5fb3341d291a5f90503e48330` |
+| `cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin` | 1,623 | `2461fb31228666b2549d11e941bee7ce44c573ea67d35d9edf1d27d129b615ba` |
+| `cohere_decoder_cache_external_v4.mlmodelc/metadata.json` | 13,796 | `a198213d7a1073798dc459314c8e88659749b090f3caff2efee2b46baefefc1e` |
+| `cohere_decoder_cache_external_v4.mlmodelc/model.mil` | 375,594 | `bd8c92dc04b7ec56b48af6f34590939ac11b424853c1db406d408357d7703394` |
+| `cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin` | 302,232,128 | `d71006f19f7e9cd97f866df295583a691e7613a2de032f30d108628291e433b0` |
+| `cohere_encoder_v3.mlmodelc/analytics/coremldata.bin` | 243 | `699b1f2afbe09908a18ef8687ef5a1eeb1cee9904fe6cb2a8a703e8e82168c0c` |
+| `cohere_encoder_v3.mlmodelc/coremldata.bin` | 758 | `cf06615b0fd4142d70ad106540b98c46118774275a802baa4276d3ee1e16df14` |
+| `cohere_encoder_v3.mlmodelc/metadata.json` | 3,548 | `14acc0ede98484a08d9a41ebae8251a156cf6ed187ab6ce73167db42152c5a53` |
+| `cohere_encoder_v3.mlmodelc/model.mil` | 2,272,105 | `fa911ab22e2bd70f261a1ed79114acce9f7dea8184dcde4b22316ecec6dcd6c1` |
+| `cohere_encoder_v3.mlmodelc/weights/weight.bin` | 3,949,896,320 | `60d281eac35b82692881902d0bdb6cb2eeadd0ccd9d56268f69a350f764fac25` |
+| `vocab.json` | 322,131 | `43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076` |
+
 ## Keep a recovery backup
 
-After a successful setup, quit Whisperstream and copy the model folders you use to an external drive. Keep them with your installer or source revision, build instructions and this documentation. Back up both `models` and `local-llm` if you use local cleanup. On a new computer, restore the files to that computer's model-storage location and complete its own setup and enhancement speed check.
+After a successful setup, quit Whisperstream and copy the model folders you use to an external drive. Keep them with your installer or source revision, build instructions and this documentation. Back up both `models` and `local-llm` if you use local cleanup. On a Mac, also back up the folders you use under `FluidAudio/Models`. On a new computer, restore the files to that computer's model-storage location and complete its own setup and enhancement speed check.
