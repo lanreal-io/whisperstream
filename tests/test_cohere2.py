@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from tests._final_stt_support import _FakeSupervisor
+from whisperstream import cohere2_onnx
 from whisperstream import language_routing as lr
 from whisperstream.cohere2_manager import Cohere2Manager
 from whisperstream.cohere2_onnx import Cohere2Recognizer, Vocabulary, loop_cut, token_budget
@@ -320,6 +321,35 @@ def test_loop_cut_needs_less_at_a_budget_stop():
 def test_loop_cut_drops_a_copy_the_budget_cut_short(cut):
     # One whole copy stays at a budget stop, not a copy plus the fragment.
     assert loop_cut([9] + PATTERN_16 * 3 + PATTERN_16[:cut], capped=True) == 17
+
+
+def test_every_session_avoids_int8_overflow_on_cpus_without_vnni(tmp_path, monkeypatch):
+    """Without this option Transcribe 2 returns a word or two on those CPUs."""
+    import onnxruntime as ort
+
+    for name in cohere2_onnx.REQUIRED_FILES:
+        (tmp_path / name).write_bytes(b"")
+    (tmp_path / "tokens.txt").write_text("<|endoftext|> 0\n", encoding="utf-8")
+    seen = {}
+
+    def session(path, options, providers):
+        seen[Path(path).name] = options.get_session_config_entry("session.x64quantprecision")
+        fake = MagicMock()
+        fake.get_inputs.return_value = [MagicMock(shape=[1, 1, 1, 0, 1]) for _ in range(6)]
+        return fake
+
+    monkeypatch.setattr(ort, "InferenceSession", session)
+    Cohere2Recognizer(tmp_path, threads=1)
+
+    for name in ("preprocessor.onnx", "encoder.int8.onnx", "decoder.int8.onnx"):
+        assert seen[name] == "1"
+
+
+def test_onnxruntime_stays_below_the_version_that_slows_vnni_cpus():
+    """From 1.25 the option above also slows CPUs with VNNI. See pyproject.toml."""
+    import onnxruntime as ort
+
+    assert tuple(int(part) for part in ort.__version__.split(".")[:2]) < (1, 25)
 
 
 def _scripted_recognizer(tmp_path, script):
