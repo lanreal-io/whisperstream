@@ -2793,18 +2793,26 @@ class WhisperstreamServer:
                 })
             existing = self._download_thread
             busy = JSONResponse(status_code=409, content={"status": "busy", "reason": "operation_busy"})
-            if (existing is not None and existing.is_alive()) or not self._model_operation_lock.acquire(blocking=False):
+            if existing is not None and existing.is_alive():
+                return busy
+            lock_held = self._model_operation_lock.acquire(blocking=False)
+            # The notice opens at launch, while the old model is still loading.
+            if not lock_held and getattr(self._app, "stt_startup_loading", False) is not True:
                 return busy
             try:
                 self._download_cancel_event = threading.Event()
                 thread = threading.Thread(
-                    target=self._run_stt_quality_update, args=(models, self._download_cancel_event), daemon=True,
+                    target=self._run_stt_quality_update,
+                    args=(models, self._download_cancel_event),
+                    kwargs={"operation_lock_held": lock_held},
+                    daemon=True,
                 )
                 self._download_thread = thread
                 thread.start()
             except Exception:
                 self._set_model_download_activity(None, None)
-                self._model_operation_lock.release()
+                if lock_held:
+                    self._model_operation_lock.release()
                 raise
             return {"status": "started"}
 
@@ -7939,8 +7947,14 @@ class WhisperstreamServer:
             self._download_cancel_event = None
             self._download_thread = None
 
-    def _run_stt_quality_update(self, models: list[ModelId], cancel_event: threading.Event) -> None:
-        """Update each model in turn. The caller has acquired the model-operation lock."""
+    def _run_stt_quality_update(
+        self, models: list[ModelId], cancel_event: threading.Event, *, operation_lock_held: bool = True,
+    ) -> None:
+        """Update each model in turn.
+
+        During the startup load the download begins without the model-operation
+        lock and takes it once the load ends. Installing always holds it.
+        """
         kind = "stt_quality_update"
         total = sum(download_bytes(model) for model in models)
         finished = 0
@@ -7951,6 +7965,9 @@ class WhisperstreamServer:
                 size = download_bytes(model)
 
                 def report(done: int, _total: int | None, base: int = finished, size: int = size) -> None:
+                    nonlocal operation_lock_held
+                    if not operation_lock_held:
+                        operation_lock_held = self._model_operation_lock.acquire(blocking=False)
                     self.broadcast({
                         "type": "download.progress", "kind": kind, "speed_bps": 0,
                         "downloaded": base + min(done, size), "total": total,
@@ -7960,6 +7977,10 @@ class WhisperstreamServer:
                 finished += size
                 stage_name = "install"
                 try:
+                    while not operation_lock_held:
+                        if cancel_event.is_set():
+                            raise DownloadCancelled("download cancelled")
+                        operation_lock_held = self._model_operation_lock.acquire(timeout=0.25)
                     self._install_stt_quality_update(model, stage, cancel_event)
                 finally:
                     discard_stage(model)
@@ -7980,7 +8001,8 @@ class WhisperstreamServer:
             })
         finally:
             self._set_model_download_activity(None, None)
-            self._model_operation_lock.release()
+            if operation_lock_held:
+                self._model_operation_lock.release()
 
     def _install_stt_quality_update(self, model: ModelId, stage, cancel_event: threading.Event) -> None:
         """Swap one prepared bundle in, waiting for any dictation to finish first."""

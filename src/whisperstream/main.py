@@ -549,6 +549,9 @@ class WhisperstreamApp:
         # activation, deletion, and model-storage relocation. The server reuses
         # this exact lock instead of creating a second lifecycle domain.
         self._stt_model_operation_lock = threading.Lock()
+        # True while the startup load holds that guard. It only reads model files,
+        # so a quality update may download alongside it.
+        self.stt_startup_loading = False
         # Install the runtime ownership lock before a non-deferred startup load
         # so the blocking and background startup paths use the same atomic
         # installer as later model switches.
@@ -1674,6 +1677,8 @@ class WhisperstreamApp:
         try:
             with self._stt_model_operation_lock:
                 recover_interrupted_updates()
+                # Set after recovery, which clears partial update downloads.
+                self.stt_startup_loading = True
                 # A model-switch worker may have won the guard after the
                 # background loader was spawned. Never replace or close the
                 # manager it just installed.
@@ -1702,6 +1707,8 @@ class WhisperstreamApp:
             else:
                 self.logger.error("stt model not found mode=standalone action=exit hint=run --serve for UI download")
                 raise SystemExit(1)
+        finally:
+            self.stt_startup_loading = False
 
     @property
     def configured_stt_artifact_id(self) -> str:
