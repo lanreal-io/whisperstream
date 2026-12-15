@@ -85,7 +85,7 @@ const foldSoftBreaks = markup => markup.split(/(<pre[\s\S]*?<\/pre>)/).map((part
 const chapters = articles.map((a, i) => {
   const headings = a.headings.map(h => ({...h, id:`${a.id}--${h.id}`}));
   const prose = foldSoftBreaks(renderToStaticMarkup(React.createElement(DocsMarkdown, {source:rewrite(a.markdown,a,"pdf"),headings})));
-  return `<article class="chapter" id="${a.id}"><header class="docs-article-header"><p class="eyebrow">Whisperstream / ${String(i+1).padStart(2,"0")}</p><h1>${escape(a.title)}</h1><p class="docs-article-description">${escape(a.description)}</p><dl class="docs-article-metadata"><div><dt>Edition</dt><dd>2.0.0</dd></div></dl></header>${prose}</article>`;
+  return `<article class="chapter" id="${a.id}"><header class="docs-article-header"><p class="eyebrow">Whisperstream / ${String(i+1).padStart(2,"0")}</p><h1>${escape(a.title)}</h1><p class="docs-article-description">${escape(a.description)}</p><dl class="docs-article-metadata"><div><dt>Edition</dt><dd>2.2.0</dd></div></dl></header>${prose}</article>`;
 }).join("\n");
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Whisperstream documentation</title><style>${fontCss}\n:root {${tokens}\n--font-outfit:Outfit;--font-inter:Inter;}\n${docCss}\n${printCss}</style></head><body><section class="cover"><p class="wordmark">whisperstream</p><p class="eyebrow">Whisperstream / 2.0.0</p><h1>Your complete<br>offline guide.</h1><p>Set up dictation, make it your own,<br>and keep your models available.</p><div class="cover-note">Everything in this guide is saved with the app.<br>No website connection is needed to read it.</div></section><nav class="contents"><p class="eyebrow">Whisperstream / Documentation</p><h1>Contents</h1>${articles.map((a,i) => `<a href="#${a.id}"><span>${String(i+1).padStart(2,"0")}</span>${escape(a.title)}</a>`).join("")}</nav>${chapters}</body></html>`;
 
@@ -174,5 +174,5 @@ const files = {};
 for (const [name,body] of markdownFiles) files[`markdown/${name}`] = "sha256:" + digest(body);
 for (const [name,{bytes}] of assets) files[`markdown/${name}`] = "sha256:" + digest(bytes);
 files["Whisperstream-Documentation.pdf"] = "sha256:" + digest(fs.readFileSync(path.join(output,"Whisperstream-Documentation.pdf")));
-fs.writeFileSync(receiptPath, JSON.stringify({edition:"2.0.0",articles:articles.map(({id,title,source})=>({id,title,source})),inputs,files},null,2)+"\n");
+fs.writeFileSync(receiptPath, JSON.stringify({edition:"2.2.0",articles:articles.map(({id,title,source})=>({id,title,source})),inputs,files},null,2)+"\n");
 console.log(`Saved ${articles.length} chapters, searchable PDF and Markdown to ${output}`);
