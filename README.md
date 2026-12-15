@@ -67,7 +67,7 @@ Models download once from Hugging Face. Sizes are approximate.
   - [NVIDIA Parakeet TDT 0.6B](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), v3 multilingual or [v2 English](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (about 670 MB). On macOS, Parakeet runs through [FluidAudio](https://github.com/FluidInference/FluidAudio).
   - [Qwen3 ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) (about 990 MB).
   - [Cohere Transcribe 1](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) (about 2.9 GB), kept for existing users.
-  - Cohere Transcribe 2 runs as our own int8 ONNX exports with ONNX Runtime: [2 Nano](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8) (about 640 MB) and [2](https://huggingface.co/whisperstream/cohere-transcribe-2-int8) (about 2.9 GB). On macOS they run through FluidAudio.
+  - Cohere Transcribe 2 runs as our own int8 ONNX exports with ONNX Runtime: [2 Nano](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8) (about 750 MB) and [2](https://huggingface.co/whisperstream/cohere-transcribe-2-int8) (about 3.2 GB). On macOS they run through FluidAudio.
 - **Enhancement:** [llama.cpp](https://github.com/ggml-org/llama.cpp) runs GGUF models:
   - [Stream-1 Mini](https://huggingface.co/whisperstream/stream-1-mini), fine-tuned from [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B-Base) (about 480 MB).
   - [Stream-1](https://huggingface.co/whisperstream/stream-1), fine-tuned from Qwen3.5 2B (about 1.3 GB).

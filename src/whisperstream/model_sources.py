@@ -202,6 +202,56 @@ MODEL_SOURCES["nemotron-3-diarization-coreml-offline"] = {
 }
 
 
+# Cohere Transcribe 2 files quantized with a fault that lowers accuracy in some
+# languages and dictations. Never edit these: `model_quality_update` uses them to
+# recognize an install that needs the corrected files.
+SUPERSEDED_STT_FILES = {
+    "cohere-transcribe-2-nano-int8": {
+        "alignment_head.onnx": {
+            "size": 53811311,
+            "sha256": "7fa78acacceb734596b73bc552d3a251e81235e5eea2005caebb29fc14a7fe22"},
+        "alignment_tokenizer.json": {
+            "size": 1639617,
+            "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"},
+        "decoder.int8.onnx": {
+            "size": 142881678,
+            "sha256": "cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181"},
+        "encoder.int8.onnx": {
+            "size": 498042376,
+            "sha256": "ba5cc589edaa651884a5ebfd20434bfbea590d6bfb690717fb9e132b9cffefec"},
+        "preprocessor.onnx": {
+            "size": 1192392,
+            "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
+        "tokens.txt": {
+            "size": 223816,
+            "sha256": "bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b"},
+    },
+    "cohere-transcribe-2-int8": {
+        "alignment_head.onnx": {
+            "size": 84983919,
+            "sha256": "f03aa68205981629e865ee80a17d09b956e3646ba117bea25721906e1c9715a1"},
+        "alignment_tokenizer.json": {
+            "size": 1639617,
+            "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"},
+        "decoder.int8.onnx": {
+            "size": 202440629,
+            "sha256": "30560c89fa6b082ec13d0766f338673f2e98d9cc6cbfccd565f4e7ff6f619812"},
+        "encoder.int8.onnx": {
+            "size": 8856587,
+            "sha256": "a697be530dc5ecf6d08863788169f2385aaa723ced6c6126571e3dcb99371888"},
+        "encoder.int8.onnx.data": {
+            "size": 2705631232,
+            "sha256": "3b26529bb15f0bb94c6e039bdaf8238c0e93b8d736ba2c200888292397e5bcc0"},
+        "preprocessor.onnx": {
+            "size": 1192392,
+            "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
+        "tokens.txt": {
+            "size": 223816,
+            "sha256": "bedf00e8209e227e3567f11b6cf86be3c555676abf96434f2f3113e6a1238b9b"},
+    },
+}
+
+
 # Cohere Transcribe 2 and 2 Nano: Lanreal's ONNX INT8 export of the official
 # Apache-2.0 CohereLabs weights (scripts/export_cohere_transcribe_onnx.py).
 # File pins come from each upload folder's build-receipt.json. An artifact
@@ -210,7 +260,7 @@ MODEL_SOURCES["nemotron-3-diarization-coreml-offline"] = {
 COHERE_TRANSCRIBE_2_SOURCES = {
     "cohere-transcribe-2-nano-int8": {
         "repo": "whisperstream/cohere-transcribe-2-nano-int8",
-        "revision": "80666d48ba9bcc6820656e0c54502b41625a97d1",
+        "revision": "7f020ff42551775b1d74c4eb1b621177fde52790",
         "files": {
             "alignment_head.onnx": {
                 "size": 53811311,
@@ -219,11 +269,14 @@ COHERE_TRANSCRIBE_2_SOURCES = {
                 "size": 1639617,
                 "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"},
             "decoder.int8.onnx": {
-                "size": 142881678,
-                "sha256": "cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181"},
+                "size": 152231047,
+                "sha256": "d84eac911e7b8dfca722ad380c5518503394430de207decec11849077bab82c5"},
             "encoder.int8.onnx": {
-                "size": 498042376,
-                "sha256": "ba5cc589edaa651884a5ebfd20434bfbea590d6bfb690717fb9e132b9cffefec"},
+                "size": 956241,
+                "sha256": "f0deef47fc29e9a4d898e3d160b91c4ba20b636e527fd107d106e1a2a09a7f5b"},
+            "encoder.int8.onnx.data": {
+                "size": 537008128,
+                "sha256": "326e22aea5242255844481cb01387d113edd91e9ea34702b5dbbf8a44e8e8e0c"},
             "preprocessor.onnx": {
                 "size": 1192392,
                 "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},
@@ -234,7 +287,7 @@ COHERE_TRANSCRIBE_2_SOURCES = {
     },
     "cohere-transcribe-2-int8": {
         "repo": "whisperstream/cohere-transcribe-2-int8",
-        "revision": "aa113664fbaacb8cd1f6e8441e1de5886d9882f2",
+        "revision": "10604d257fa2731826759a8365f5acc8b0ff51bf",
         "files": {
             "alignment_head.onnx": {
                 "size": 84983919,
@@ -243,14 +296,14 @@ COHERE_TRANSCRIBE_2_SOURCES = {
                 "size": 1639617,
                 "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"},
             "decoder.int8.onnx": {
-                "size": 202440629,
-                "sha256": "30560c89fa6b082ec13d0766f338673f2e98d9cc6cbfccd565f4e7ff6f619812"},
+                "size": 218470177,
+                "sha256": "abe9dbfbca87540175bc45c1bbac4dc5ad59c913a8186c225869cb24913492e5"},
             "encoder.int8.onnx": {
-                "size": 8856587,
-                "sha256": "a697be530dc5ecf6d08863788169f2385aaa723ced6c6126571e3dcb99371888"},
+                "size": 2049716,
+                "sha256": "dee8565df1f8e472e301b199d491f3ec432e99a5b3daa9a3845fddb1184e5032"},
             "encoder.int8.onnx.data": {
-                "size": 2705631232,
-                "sha256": "3b26529bb15f0bb94c6e039bdaf8238c0e93b8d736ba2c200888292397e5bcc0"},
+                "size": 2924816384,
+                "sha256": "1fc37a41ffcc8066db2286dcc037ddea1898e24fff991e7218e037dcd2c32b3d"},
             "preprocessor.onnx": {
                 "size": 1192392,
                 "sha256": "f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362"},

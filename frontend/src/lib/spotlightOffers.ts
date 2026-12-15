@@ -194,15 +194,16 @@ export function offerForPlatform(
 // measurements; on Mac Transcribe 2 and Nano run on the Neural Engine through
 // FluidAudio, where Parakeet is faster than Nano and Transcribe 1 (CPU) is
 // faster than Transcribe 2, so the Mac copy claims only what holds there.
+// Windows figures were remeasured for the block-quantized files (2026-12-15).
 // Accuracy figures are properties of the models and hold on both.
 const COHERE2_FROM_T1_WINDOWS: SpotlightParagraph[] = [
   {
     lead: "Transcribe 2",
-    text: "makes about 30% fewer mistakes than your current model and runs about 1.7 times as fast.",
+    text: "makes about 30% fewer mistakes than your current model, but takes slightly longer.",
   },
   {
     lead: "Cohere Transcribe 2 Nano",
-    text: "is about 5 times as fast as your current model and still more accurate.",
+    text: "is about 3 times as fast as your current model and still more accurate.",
   },
 ];
 const COHERE2_FROM_T1_MAC: SpotlightParagraph[] = [

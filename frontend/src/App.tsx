@@ -41,6 +41,8 @@ import {
 } from "./lib/whatsNew";
 import { Stream1UpdateTourHost } from "./components/Stream1UpdateTourHost";
 import { WhatsNew22TourHost } from "./components/WhatsNew22TourHost";
+import { ModelQualityUpdateHost } from "./components/ModelQualityUpdateHost";
+import { MODEL_QUALITY_UPDATE_ID, useModelQualityUpdates } from "./lib/modelQualityUpdate";
 import { stream1Available as catalogHasStream1 } from "./lib/stream1Trial";
 import type { SpotlightNav } from "./lib/spotlightOffers";
 import { OnboardingOverlay } from "./components/onboarding/OnboardingOverlay";
@@ -1118,6 +1120,12 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   // is meant to fix). The model name is read from configRef so config need not
   // be a dependency.
   const setupComplete = config?.setup_completed === true;
+  // Installed models that have corrected files (see ModelQualityUpdateHost).
+  const { state: qualityUpdates } = useModelQualityUpdates(setupComplete, sttInventoryRevision);
+  const [qualityUpdateRequest, setQualityUpdateRequest] = useState(0);
+  const [qualityUpdateShown, setQualityUpdateShown] = useState(false);
+  const markQualityUpdateShown = useCallback(() => setQualityUpdateShown(true), []);
+  const handleQualityUpdateSettled = useCallback(() => setSttInventoryRevision((n) => n + 1), []);
   useEffect(() => {
     if (!setupComplete) return;
     let cancelled = false;
@@ -2067,6 +2075,7 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             downloadInFlight={languageDownloadInFlight || sttActivation !== null}
             switchingToModel={sttSwitchTargetName}
             sttInventoryRevision={sttInventoryRevision}
+            onOpenQualityUpdate={() => setQualityUpdateRequest((n) => n + 1)}
             onSelectionModeChange={handleSelectionModeChange}
             onSttModelChange={handleSttModelChange}
             onShowStatus={showStatus}
@@ -2236,11 +2245,16 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   const handleResolveOffer = (offerId: string) => handleResolveOffers([offerId]);
   // Dev-only `?disableSpotlights` / VITE_DISABLE_SPOTLIGHTS keeps every launch tour and
   // spotlight closed; `?forceSpotlight` previews bypass this gate.
-  const overlaysClear = !launchOverlaysDisabled()
+  const launchMomentClear = !launchOverlaysDisabled()
     && (config.setup_completed as boolean) === true && spotlightGateOpen && connected
     && !dictationActivity.arming && !dictationActivity.recording && !dictationActivity.transcribing
     && !amendmentInlinePayload && !reacknowledgeInlinePayload && !downloadModel
     && !enhancementRecoveryOpen && !switchDialogGuidance && !pendingDownload && !pendingLanguageGuidance && !languagePopupOpen;
+  // A model quality fix goes first. Tours and offers wait for the next launch.
+  const qualityUpdateDue = (qualityUpdates?.updates.length ?? 0) > 0
+    && !(config.dismissed_offer_ids ?? []).includes(MODEL_QUALITY_UPDATE_ID);
+  const overlaysClear = launchMomentClear
+    && qualityUpdates !== null && !qualityUpdateDue && !qualityUpdateShown;
   const launchGates = launchOverlayGates({
     overlaysClear,
     dismissedOfferIds: config.dismissed_offer_ids ?? [],
@@ -2453,6 +2467,17 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
         blocked={!!downloadModel}
         subscribe={subscribe}
         onOpenChange={setEnhancementRecoveryOpen}
+      />
+
+      <ModelQualityUpdateHost
+        state={qualityUpdates}
+        due={qualityUpdateDue && !qualityUpdateShown}
+        gatesClear={launchMomentClear}
+        openRequest={qualityUpdateRequest}
+        subscribe={subscribe}
+        onShow={markQualityUpdateShown}
+        onResolveOffer={handleResolveOffer}
+        onSettled={handleQualityUpdateSettled}
       />
 
       {/* What's new in 2.0 tour, then feature-spotlight / upgrade-offer

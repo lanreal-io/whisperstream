@@ -1446,11 +1446,11 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
     # ---- 7c2: Cohere Transcribe 2 and 2 Nano INT8 ONNX (Apache-2.0) ----
     # Lanreal's own exports of the official weights. The receipts written by
     # scripts/export_cohere_transcribe_onnx.py record the revisions below.
-    for name, repo, revision, scales in (
+    for name, repo, revision in (
         ("Cohere Transcribe 2", "CohereLabs/cohere-transcribe-2.0",
-         "48365bd792a8542f8a833ee468c261106a9dc80d", "per-channel"),
+         "48365bd792a8542f8a833ee468c261106a9dc80d"),
         ("Cohere Transcribe 2 Nano", "CohereLabs/cohere-transcribe-2.0-nano",
-         "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8", "per-tensor"),
+         "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"),
     ):
         txt.line(SUB_SEP)
         txt.line(f"Component : {name} (INT8 ONNX, user-downloaded)")
@@ -1470,8 +1470,8 @@ def _section7_bundled(txt: TxtBuilder, rows: Rows) -> None:
         txt.line("returns the states of the two blocks the word timing heads read, a")
         txt.line("stacked self-attention cache, the word timestamp and word boundary")
         txt.line("heads as a separate FP32 graph with their log-softmax and log-sigmoid")
-        txt.line(f"folded in, and dynamic INT8 quantization of MatMul weights ({scales}")
-        txt.line("scales). The alignment tokenizer is copied unchanged. The conversion")
+        txt.line("folded in, and 8-bit block quantization of MatMul weights (one scale")
+        txt.line("per 32 weights). The alignment tokenizer is copied unchanged. The conversion")
         txt.line("method follows an Apache-2.0 exporter; no files from that repository")
         txt.line("are included. The download carries the Apache License 2.0 text and a")
         txt.line("NOTICE listing these changes.")

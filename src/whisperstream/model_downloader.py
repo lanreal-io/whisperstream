@@ -25,7 +25,7 @@ import httpx
 
 DOWNLOAD_CHUNK_SIZE = 65536
 
-from .model_sources import MODEL_SOURCES
+from .model_sources import MODEL_SOURCES, SUPERSEDED_STT_FILES
 
 # Files required by sherpa-onnx for a Parakeet transducer bundle. Shared by
 # both Parakeet specs and re-exported from setup.py (stt_factory + tests still
@@ -572,15 +572,6 @@ COHERE_TRANSCRIBE_FILES = (
 COHERE_TRANSCRIBE_2_FILES = (
     "preprocessor.onnx",
     "encoder.int8.onnx",
-    "decoder.int8.onnx",
-    "tokens.txt",
-    "alignment_head.onnx",
-    "alignment_tokenizer.json",
-)
-# The 2B encoder exceeds protobuf's 2 GB limit and keeps external weights.
-COHERE_TRANSCRIBE_2_LARGE_FILES = (
-    "preprocessor.onnx",
-    "encoder.int8.onnx",
     "encoder.int8.onnx.data",
     "decoder.int8.onnx",
     "tokens.txt",
@@ -622,7 +613,7 @@ DOWNLOAD_REGISTRY: dict[ModelId, ModelSpec] = {
     ),
     ModelId.COHERE_TRANSCRIBE_2_INT8: ModelSpec(
         id=ModelId.COHERE_TRANSCRIBE_2_INT8.value,
-        files=COHERE_TRANSCRIBE_2_LARGE_FILES,
+        files=COHERE_TRANSCRIBE_2_FILES,
         dir_name="cohere-transcribe-2-int8",
         backend="cohere",
     ),
@@ -790,7 +781,29 @@ def is_present(model: ModelId) -> bool:
     could call a zero-byte file "ready".
     """
     spec = DOWNLOAD_REGISTRY[model]
-    return not _compute_pending(model_dir(model), spec.files)
+    directory = model_dir(model)
+    # A corrected version can add files, and the faulty one still works without them.
+    return not _compute_pending(directory, spec.files) or has_superseded_files(model, directory)
+
+
+def superseded_files(model: ModelId) -> dict[str, dict[str, object]]:
+    """Return the faulty version's pins once the current pins have replaced it."""
+    old = SUPERSEDED_STT_FILES.get(model.value)
+    source = MODEL_SOURCES.get(model.value)
+    return old if old and source and source["files"] != old else {}
+
+
+def has_superseded_files(model: ModelId, directory: Path) -> bool:
+    """Return whether *directory* holds a complete faulty version, by file size."""
+    old = superseded_files(model)
+    return bool(old) and all(_file_size(directory / name) == pin["size"] for name, pin in old.items())
+
+
+def _file_size(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
 
 
 def model_size_bytes(model: ModelId, *, root: Path | None = None) -> int:
@@ -1196,7 +1209,16 @@ def download(
         if parent != dest_dir:
             parent.mkdir(parents=True, exist_ok=True)
 
-    pending = _compute_pending(dest_dir, spec.files)
+    # A complete faulty version is replaced by model_quality_update. A damaged one
+    # must not keep old files beside new ones.
+    if has_superseded_files(model, dest_dir):
+        pending = []
+    else:
+        for name, pin in superseded_files(model).items():
+            current = MODEL_SOURCES[spec.id]["files"].get(name)
+            if current is not None and current != pin and _file_size(dest_dir / name) == pin["size"] != current["size"]:
+                (dest_dir / name).unlink()
+        pending = _compute_pending(dest_dir, spec.files)
     if not pending:
         logger.debug("model download skip reason=all_present model=%s", spec.id)
         return

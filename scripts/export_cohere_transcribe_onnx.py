@@ -42,9 +42,12 @@ Requirements (not part of the app environment): torch, transformers with `cohere
 
 Usage:
   python export_cohere_transcribe_onnx.py nano  <out_dir> [--revision SHA] [--stage all|pre|enc|dec|align|quant|package|validate]
-  python export_cohere_transcribe_onnx.py large <out_dir> --per-channel ...
-The shipped 2B export uses per-channel weight scales; Nano uses per-tensor.
-`package` also writes LICENSE (Apache 2.0), NOTICE and a model-card README.
+  python export_cohere_transcribe_onnx.py large <out_dir> ...
+`quant` writes 8-bit MatMulNBits graphs with one scale per 32 weights. Do not go back to
+`quantize_dynamic`: its single activation scale loses accuracy outside English and around
+silence, and its weights can overflow on CPUs without VNNI.
+`package` also writes LICENSE (Apache 2.0), NOTICE and a model-card README. `--card-notes`
+adds a Markdown file with the evaluation results and version history to the README.
 Peak memory: FP32 export of the 2B encoder needs ~17 GB (RAM + page file).
 """
 from __future__ import annotations
@@ -368,24 +371,34 @@ def copy_alignment_tokenizer(repo: str, revision: str, out: Path) -> None:
                     out / "alignment_tokenizer.json")
 
 
-def stage_quant(out: Path, per_channel: bool = False) -> None:
-    from onnxruntime.quantization import QuantType, quantize_dynamic
+BLOCK_SIZE = 32
+
+
+def stage_quant(out: Path) -> None:
+    import onnx
+    from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
     for name in ("encoder", "decoder"):
-        src, dst = out / f"{name}.fp32.onnx", out / f"{name}.int8.onnx"
+        dst = out / f"{name}.int8.onnx"
         for stale in out.glob(f"{name}.int8.onnx*"):
             stale.unlink()
-        quantize_dynamic(str(src), str(dst), op_types_to_quantize=["MatMul"], weight_type=QuantType.QInt8,
-                         per_channel=per_channel, use_external_data_format=True,
-                         extra_options={"MatMulConstBOnly": True})
+        # accuracy_level 4 keeps activations in INT8 too, scaled per block.
+        quantizer = MatMulNBitsQuantizer(str(out / f"{name}.fp32.onnx"), bits=8, block_size=BLOCK_SIZE,
+                                         is_symmetric=True, accuracy_level=4, op_types_to_quantize=("MatMul",))
+        quantizer.process()
+        onnx.save(quantizer.model.model, str(dst), save_as_external_data=name == "encoder",
+                  all_tensors_to_one_file=True, location=f"{dst.name}.data", convert_attribute=False)
         size = sum(p.stat().st_size for p in out.glob(f"{name}.int8.onnx*"))
-        resave(dst, external=size > 1_800_000_000)
         print(f"quantized {name}: {size / 1e6:.0f} MB", flush=True)
+        del quantizer
+        gc.collect()
     # Read back by the package stage so the receipt names the scheme.
-    (out / "quant.json").write_text(json.dumps({"per_channel": per_channel}) + "\n", encoding="utf-8")
+    quant = {"op": "MatMulNBits", "bits": 8, "block_size": BLOCK_SIZE, "symmetric": True, "accuracy_level": 4}
+    (out / "quant.json").write_text(json.dumps(quant) + "\n", encoding="utf-8")
 
 
-def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path) -> None:
+def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path,
+                  card_notes: Path | None = None) -> None:
     import onnx
     import onnxruntime
     import transformers
@@ -400,7 +413,6 @@ def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path) 
     files = {p.name: {"size": p.stat().st_size, "sha256": sha256(p)}
              for p in sorted(upload.iterdir()) if p.name in keep}
     quant = json.loads((out / "quant.json").read_text(encoding="utf-8"))
-    scales = "per-channel" if quant["per_channel"] else "per-tensor"
     receipt = {
         "artifact": upload.name,
         "source": {"repo": repo, "revision": revision, "license": "Apache-2.0"},
@@ -408,13 +420,12 @@ def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path) 
         "method_reference": "https://huggingface.co/Masterx/cohere-transcribe-2.0-ONNX (Apache-2.0)",
         "changes": ["ONNX conversion (opset 17)", "mel preprocessor as an ONNX graph",
                     "cross-attention K/V hoisted into the encoder", "stacked self-attention KV cache",
-                    f"dynamic INT8 quantization of MatMul weights ({scales} scales)",
+                    f"8-bit block quantization of MatMul weights (MatMulNBits, {quant['block_size']} weights per scale)",
                     "encoder also outputs the states of the two blocks the alignment heads read",
                     "word timestamp and word boundary heads as a separate FP32 graph, with the "
                     "processor's log-softmax and log-sigmoid folded in",
                     "alignment_tokenizer.json copied unchanged from the source revision"],
-        "quantization": {"method": "onnxruntime.quantization.quantize_dynamic", "weight_type": "QInt8",
-                         "op_types": ["MatMul"], "per_channel": quant["per_channel"]},
+        "quantization": {"method": "onnxruntime.quantization.matmul_nbits_quantizer", **quant},
         "tools": {"python": platform.python_version(), "torch": torch.__version__,
                   "transformers": transformers.__version__, "onnx": onnx.__version__,
                   "onnxruntime": onnxruntime.__version__},
@@ -422,7 +433,8 @@ def stage_package(kind: str, repo: str, revision: str, out: Path, upload: Path) 
         "files": files,
     }
     (upload / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-    write_release_texts(kind, repo, revision, upload, receipt)
+    notes = card_notes.read_text(encoding="utf-8").strip() + "\n\n" if card_notes else ""
+    write_release_texts(kind, repo, revision, upload, receipt, notes)
     print(json.dumps(files, indent=2))
 
 
@@ -430,7 +442,7 @@ LANGUAGES = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "
 TITLES = {"nano": "Cohere Transcribe 2 Nano", "large": "Cohere Transcribe 2"}
 
 
-def write_release_texts(kind: str, repo: str, revision: str, upload: Path, receipt: dict) -> None:
+def write_release_texts(kind: str, repo: str, revision: str, upload: Path, receipt: dict, notes: str = "") -> None:
     """LICENSE, NOTICE and README for the Hugging Face upload (Apache 2.0 section 4)."""
     license_text = Path(__file__).resolve().parent / "license-texts" / "apache-2.0.txt"
     shutil.copyfile(license_text, upload / "LICENSE")
@@ -455,7 +467,6 @@ the SHA-256 of every file.
         f"| `{name}` | {meta['size']:,} | `{meta['sha256']}` |" for name, meta in receipt["files"].items()
     )
     languages = "\n".join(f"- {code}" for code in LANGUAGES)
-    scales = "per-channel" if receipt["quantization"]["per_channel"] else "per-tensor"
     readme = f"""---
 license: apache-2.0
 base_model: {repo}
@@ -473,10 +484,10 @@ tags:
 
 An ONNX Runtime export of [{repo}](https://huggingface.co/{repo}) at revision
 `{revision}`, made for the Whisperstream dictation app. It runs on CPU with
-ONNX Runtime 1.23 or later. MatMul weights are dynamically quantized to INT8
-with {scales} scales.
+ONNX Runtime. MatMul weights are quantized to 8 bits in blocks of
+{receipt["quantization"]["block_size"]}, each with its own scale (`MatMulNBits`).
 
-## Files
+{notes}## Files
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -631,7 +642,7 @@ def main() -> int:
     ap.add_argument("--revision")
     ap.add_argument("--stage", default="all")
     ap.add_argument("--clips", nargs="*", type=Path, default=[])
-    ap.add_argument("--per-channel", action="store_true", help="per-channel INT8 weight scales")
+    ap.add_argument("--card-notes", type=Path, help="Markdown added to the model card (results, versions)")
     a = ap.parse_args()
     repo, revision = MODELS[a.kind]
     revision = a.revision or revision
@@ -657,9 +668,9 @@ def main() -> int:
         del model
         gc.collect()
     if "quant" in stages:
-        stage_quant(a.work, a.per_channel)
+        stage_quant(a.work)
     if "package" in stages:
-        stage_package(a.kind, repo, revision, a.work, upload)
+        stage_package(a.kind, repo, revision, a.work, upload, a.card_notes)
     if "validate" in stages:
         stage_validate(repo, revision, upload, a.clips)
     return 0

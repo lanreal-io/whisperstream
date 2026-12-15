@@ -28824,8 +28824,8 @@ cross-attention keys and values computed in the encoder, which also
 returns the states of the two blocks the word timing heads read, a
 stacked self-attention cache, the word timestamp and word boundary
 heads as a separate FP32 graph with their log-softmax and log-sigmoid
-folded in, and dynamic INT8 quantization of MatMul weights (per-channel
-scales). The alignment tokenizer is copied unchanged. The conversion
+folded in, and 8-bit block quantization of MatMul weights (one scale
+per 32 weights). The alignment tokenizer is copied unchanged. The conversion
 method follows an Apache-2.0 exporter; no files from that repository
 are included. The download carries the Apache License 2.0 text and a
 NOTICE listing these changes.
@@ -28848,8 +28848,8 @@ cross-attention keys and values computed in the encoder, which also
 returns the states of the two blocks the word timing heads read, a
 stacked self-attention cache, the word timestamp and word boundary
 heads as a separate FP32 graph with their log-softmax and log-sigmoid
-folded in, and dynamic INT8 quantization of MatMul weights (per-tensor
-scales). The alignment tokenizer is copied unchanged. The conversion
+folded in, and 8-bit block quantization of MatMul weights (one scale
+per 32 weights). The alignment tokenizer is copied unchanged. The conversion
 method follows an Apache-2.0 exporter; no files from that repository
 are included. The download carries the Apache License 2.0 text and a
 NOTICE listing these changes.

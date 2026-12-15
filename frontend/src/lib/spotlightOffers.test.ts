@@ -113,12 +113,13 @@ describe("Cohere Transcribe 2 offers", () => {
     const windows = [offerForPlatform(fromT1, "windows"), offerForPlatform(fromParakeet, "windows")];
     for (const offer of mac) {
       const text = [offer.headline, offer.body, ...offer.paragraphs!.map((p) => p.text)].join(" ");
-      expect(text).not.toMatch(/1\.7 times|1\.5 times|5 times|Faster/);
+      expect(text).not.toMatch(/3 times|1\.5 times|slightly longer|Faster/);
       expect(text).toContain("fewer mistakes");
     }
     expect(mac[1].headline).toBe("More accurate dictation");
     expect(mac[0].paragraphs![1].text).toContain("twice as fast");
-    expect(windows[0].paragraphs![0].text).toContain("1.7 times as fast");
+    expect(windows[0].paragraphs![0].text).toContain("takes slightly longer");
+    expect(windows[0].paragraphs![1].text).toContain("3 times as fast");
     expect(windows[1].headline).toBe("Faster, more accurate dictation");
     expect(windows[1].paragraphs![0].text).toContain("1.5 times as fast");
     for (const offer of [mac[1], windows[1]]) {

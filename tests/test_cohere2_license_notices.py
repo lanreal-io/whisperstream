@@ -21,7 +21,7 @@ def test_transcribe2_notices_name_the_exact_upstream_revisions():
     # ONNX exports, the adapted word timing code and the Mac Core ML conversions
     assert notice.count("Modification notice:") == 5
     flat = " ".join(notice.split())
-    assert "(per-channel scales)" in flat and "(per-tensor scales)" in flat
+    assert flat.count("8-bit block quantization of MatMul weights (one scale per 32 weights)") == 2
     assert flat.count("word timestamp and word boundary heads as a separate FP32 graph") == 2
     assert "Revision : 4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0" in flat
     names = {row[1] for row in rows.all_rows() if row[3] == "Apache-2.0"}
