@@ -1,5 +1,5 @@
 {
-  "edition": "2.2.0",
+  "edition": "2.2.1",
   "articles": [
     {
       "id": "install-get-started",
@@ -108,7 +108,7 @@
     "docs/offline/fonts/OFL.txt": "sha256:c676351bf8576b9aba743cd5eaa8c0e7ee0d51f805d720447b4df4ddb6a2e416",
     "docs/offline/fonts/Outfit-Variable.ttf": "sha256:fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade",
     "docs/offline/print.css": "sha256:9a845111b736e7d2865ee7dfbacdd008ac5e9b5af2ec46cc6f2f5a79eefdf0fa",
-    "docs/offline/toolchain/scripts/export-offline-docs.mjs": "sha256:4bfcc851c73daf00dd8ed7a722248c4d1e220e96ee3068b0e465ff5257831822",
+    "docs/offline/toolchain/scripts/export-offline-docs.mjs": "sha256:db028efe3f38b3a3b2a97ce32f4baf23d548d56f605ce958aaf0d443f2066a95",
     "docs/offline/toolchain/src/DocsMarkdown.tsx": "sha256:b9a633e82288095092c5fa924c36c02209fb468c05f374a6be9aafb2da0e84de",
     "docs/offline/toolchain/src/articles.ts": "sha256:9f462de18cbabc356af284f71c9d6a92aa888ea6f8b554a41cbbec5b63b4d22a",
     "docs/offline/toolchain/src/guide.css": "sha256:0da76cc9a2eae5045d8bd340f3c0c4bc08a651b33287f155bd758ff6ba636071",
@@ -134,6 +134,6 @@
     "markdown/settings-data-locations.md": "sha256:3243e8d69f82a925a195acb178cb9dc8659f777dca7a5869d88b4ba03e3892e4",
     "markdown/model-recovery.md": "sha256:5371a796765847e7455e292cdb45ad141b529bb0c9e4f1c356b5d4439236d3b0",
     "markdown/README.md": "sha256:b9c9f2831ff6143b874f11ec8639e0a9b53b530020f7c9847b1ff407a0fd7e1d",
-    "Whisperstream-Documentation.pdf": "sha256:f3197e79f1600398283f10ad0d23c3daf7a6b6c464d0bca8c0e5d90b58f2279b"
+    "Whisperstream-Documentation.pdf": "sha256:6bb80d2e657f96a84f2143600e1bba5b33d8a3c937a70778a3fd7c19ea210957"
   }
 }
