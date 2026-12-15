@@ -30,6 +30,7 @@ import { DownloadDialog } from "./components/DownloadDialog";
 import { EnhancementRecoveryHost } from "./components/EnhancementRecoveryHost";
 import { FeatureSpotlightHost } from "./components/FeatureSpotlightHost";
 import { WhatsNewTourHost } from "./components/WhatsNewTourHost";
+import { launchOverlaysDisabled } from "./lib/launchOverlaysDisabled";
 import {
   launchOverlayGates,
   stream1TourGate,
@@ -2233,7 +2234,10 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     patchConfig({ dismissed_offer_ids: [...current, ...added] });
   };
   const handleResolveOffer = (offerId: string) => handleResolveOffers([offerId]);
-  const overlaysClear = (config.setup_completed as boolean) === true && spotlightGateOpen && connected
+  // Dev-only `?disableSpotlights` / VITE_DISABLE_SPOTLIGHTS keeps every launch tour and
+  // spotlight closed; `?forceSpotlight` previews bypass this gate.
+  const overlaysClear = !launchOverlaysDisabled()
+    && (config.setup_completed as boolean) === true && spotlightGateOpen && connected
     && !dictationActivity.arming && !dictationActivity.recording && !dictationActivity.transcribing
     && !amendmentInlinePayload && !reacknowledgeInlinePayload && !downloadModel
     && !enhancementRecoveryOpen && !switchDialogGuidance && !pendingDownload && !pendingLanguageGuidance && !languagePopupOpen;
