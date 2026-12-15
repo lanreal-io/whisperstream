@@ -18,7 +18,14 @@ dependencies = [
     "numpy>=2.3.4",
     "sherpa-onnx==1.13.8",
     "sherpa-onnx-core==1.13.8",
-    "onnxruntime>=1.23.0",
+    # Capped below 1.25: Cohere2Recognizer sets session.x64quantprecision so
+    # Transcribe 2's int8 weights don't overflow on x64 CPUs without VNNI.
+    # Up to 1.24 ORT applies it only on those CPUs; from 1.25 (ORT PR #27671)
+    # it applies on every CPU and roughly halves int8 MatMul speed on VNNI
+    # CPUs (ORT issue #34035). Before raising the cap, set the option only
+    # when the CPU lacks AVX-VNNI/AVX512-VNNI. See Cohere2Recognizer in
+    # src/whisperstream/cohere2_onnx.py.
+    "onnxruntime>=1.23.0,<1.25",
     "platformdirs>=4.5.0",
     "psutil>=5.9.0",
     "pycaw>=20230407; sys_platform == 'win32'",

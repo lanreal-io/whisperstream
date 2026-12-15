@@ -201,6 +201,12 @@ class Cohere2Recognizer:
             options.intra_op_num_threads = threads
             options.inter_op_num_threads = 1
             options.log_severity_level = 3
+            # Transcribe 2's INT8 weights overflow ORT's 16-bit kernel on x64 CPUs
+            # without VNNI, which collapses transcripts to a word or two. This
+            # option makes ORT use its exact (slower) kernel there. Up to ORT 1.24
+            # it is a no-op on VNNI CPUs; from 1.25 it slows them too, so
+            # pyproject.toml caps onnxruntime.
+            options.add_session_config_entry("session.x64quantprecision", "1")
             return ort.InferenceSession(
                 str(model_dir / name), options, providers=["CPUExecutionProvider"]
             )
