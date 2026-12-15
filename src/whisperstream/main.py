@@ -96,6 +96,7 @@ from .power_mode import (
 )
 from .logger import get_logger, log_transcription_event, reconfigure_logging
 from .model_downloader import ModelId, model_dir, model_id_for_parakeet
+from .model_quality_update import recover_interrupted_updates
 from .parakeet_manager import ParakeetManager
 from .stt_contracts import SttEngine, SttPreviewMetadata
 from .stt_errors import ModelNotPreparedError, SttFailure
@@ -1672,6 +1673,7 @@ class WhisperstreamApp:
         self._last_stt_failure = None
         try:
             with self._stt_model_operation_lock:
+                recover_interrupted_updates()
                 # A model-switch worker may have won the guard after the
                 # background loader was spawned. Never replace or close the
                 # manager it just installed.

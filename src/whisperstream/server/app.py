@@ -21,6 +21,7 @@ import re
 import secrets
 import sys
 import tempfile
+import shutil
 import threading
 import time
 import tomllib
@@ -79,6 +80,7 @@ from ..config_manager import (
 )
 from ..model_downloader import (
     DOWNLOAD_REGISTRY,
+    DownloadCancelled,
     ModelId,
     delete_model,
     delete_unused_stt_models,
@@ -88,6 +90,9 @@ from ..model_downloader import (
     stt_artifact_inventory,
 )
 from ..model_lifecycle import PlatformModelLifecycleFactory
+from ..model_quality_update import (
+    available_updates, discard_stage, download_bytes, installed_update, prepare_update, required_bytes,
+)
 from ..model_lifecycle_contract import (
     ModelAssetRef,
     ModelFailure,
@@ -368,6 +373,10 @@ class BakeoffStartBody(BaseModel):
 
 class BakeoffRetryBody(BaseModel):
     pair_index: int = -1
+
+
+class SttQualityUpdateBody(BaseModel):
+    model_ids: list[str]
 
 
 class SttDeleteBody(BaseModel):
@@ -2760,7 +2769,44 @@ class WhisperstreamServer:
             # Compatibility for older frontend callers. The current frontend
             # uses the exact artifact list; these collapsed backend fields are
             # not authoritative and remain only as an additive legacy shape.
-            return {**exact, **legacy}
+            return {**exact, **legacy, "quality_updates": _quality_updates()}
+
+        def _quality_updates() -> list[dict[str, object]]:
+            """Installed models with corrected files. Native Mac models have their own."""
+            return [row for row in available_updates() if _native_stt_asset(ModelId(row["id"])) is None]
+
+        @api.post("/api/stt/quality-update")
+        async def start_stt_quality_update(body: SttQualityUpdateBody):
+            """Download corrected files for installed models, then swap them in."""
+            pending = [row["id"] for row in _quality_updates()]
+            models = [ModelId(model_id) for model_id in pending if model_id in body.model_ids]
+            if not models or len(models) != len(set(body.model_ids)):
+                return JSONResponse(status_code=400, content={"status": "error", "reason": "not_available"})
+            required = max(required_bytes(model) for model in models) + 200 * 1024 * 1024
+            try:
+                free = shutil.disk_usage(model_dir(models[0]).parent).free
+            except OSError:
+                free = required  # Let the write report a real disk problem.
+            if free < required:
+                return JSONResponse(status_code=412, content={
+                    "status": "error", "reason": "insufficient_disk_space", "missing_bytes": required - free,
+                })
+            existing = self._download_thread
+            busy = JSONResponse(status_code=409, content={"status": "busy", "reason": "operation_busy"})
+            if (existing is not None and existing.is_alive()) or not self._model_operation_lock.acquire(blocking=False):
+                return busy
+            try:
+                self._download_cancel_event = threading.Event()
+                thread = threading.Thread(
+                    target=self._run_stt_quality_update, args=(models, self._download_cancel_event), daemon=True,
+                )
+                self._download_thread = thread
+                thread.start()
+            except Exception:
+                self._set_model_download_activity(None, None)
+                self._model_operation_lock.release()
+                raise
+            return {"status": "started"}
 
         @api.post("/api/stt/delete")
         async def delete_stt_model(body: SttDeleteBody):
@@ -7892,6 +7938,72 @@ class WhisperstreamServer:
             # exit -- the order is safe.
             self._download_cancel_event = None
             self._download_thread = None
+
+    def _run_stt_quality_update(self, models: list[ModelId], cancel_event: threading.Event) -> None:
+        """Update each model in turn. The caller has acquired the model-operation lock."""
+        kind = "stt_quality_update"
+        total = sum(download_bytes(model) for model in models)
+        finished = 0
+        stage_name = "download"
+        try:
+            for model in models:
+                stage_name = "download"
+                size = download_bytes(model)
+
+                def report(done: int, _total: int | None, base: int = finished, size: int = size) -> None:
+                    self.broadcast({
+                        "type": "download.progress", "kind": kind, "speed_bps": 0,
+                        "downloaded": base + min(done, size), "total": total,
+                    })
+
+                stage = prepare_update(model, progress_callback=report, cancel_event=cancel_event)
+                finished += size
+                stage_name = "install"
+                try:
+                    self._install_stt_quality_update(model, stage, cancel_event)
+                finally:
+                    discard_stage(model)
+                self._logger.info("model quality update complete model=%s", model.value)
+            self.broadcast({"type": "download.complete", "kind": kind})
+        except DownloadCancelled:
+            self._logger.info("model quality update cancelled")
+            self.broadcast({"type": "download.cancelled", "kind": kind})
+        except Exception as exc:
+            self._logger.error(
+                "model quality update failed stage=%s error_type=%s", stage_name, type(exc).__name__,
+            )
+            self.broadcast({
+                "type": "download.error", "kind": kind,
+                "reason": "install_failed" if stage_name == "install" else "download_failed",
+                "restored": self._current_import_engine() is not None,
+                "message": "Could not update the model.",
+            })
+        finally:
+            self._set_model_download_activity(None, None)
+            self._model_operation_lock.release()
+
+    def _install_stt_quality_update(self, model: ModelId, stage, cancel_event: threading.Event) -> None:
+        """Swap one prepared bundle in, waiting for any dictation to finish first."""
+        from ..main import SttActivationBusyError
+        from ..stt_factory import make_stt_manager
+
+        while True:
+            if cancel_event.is_set():
+                raise DownloadCancelled("download cancelled")
+            if model.value not in {self._app.configured_stt_artifact_id, self._app.loaded_stt_artifact_id}:
+                with installed_update(model, stage):
+                    return
+            target_config = self._app.config
+            try:
+                # The bundle goes back before stt_replacement reloads the old worker.
+                with self._app.stt_replacement(), installed_update(model, stage):
+                    manager = make_stt_manager(
+                        target_config, logger=self._logger, config_manager=self._app.config_manager,
+                    )
+                    self._app.install_stt_manager(manager, target_config)
+                return
+            except SttActivationBusyError:
+                cancel_event.wait(0.25)
 
     # ------------------------------------------------------------------
     # Model relocation lifecycle helpers (Task 2.2)

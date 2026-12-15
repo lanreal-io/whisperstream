@@ -18,14 +18,14 @@ If your current model also supports a new language, Whisperstream may ask whethe
 
 | Model | Used for | Languages | Approximate download |
 |---|---|---|---|
-| Cohere Transcribe 2 Nano | Default on new installations in its languages | 14 languages | 700 MB (585 MB on a Mac) |
-| Cohere Transcribe 2 | Optional choice for the best accuracy | 14 languages | 3.0 GB (4.3 GB on a Mac) |
+| Cohere Transcribe 2 Nano | Default on new installations in its languages | 14 languages | 750 MB (585 MB on a Mac) |
+| Cohere Transcribe 2 | Optional choice for the best accuracy | 14 languages | 3.2 GB (4.3 GB on a Mac) |
 | NVIDIA Parakeet v2 | English on installations from before 2.2 | English | 661 MB |
 | NVIDIA Parakeet v3 | Default for its languages outside Nano's range | 25 languages | 670 MB |
 | Qwen3 ASR | Languages outside Parakeet's and Nano's range | 30 languages | 987 MB |
 | Cohere Transcribe 1 | Earlier Cohere model, kept for people who already use it | 14 languages | 2.9 GB |
 
-Cohere Transcribe 2 makes fewer mistakes than Nano, but it takes about 3 times as long to transcribe (about 4 times on a Mac) and uses more memory. Nano is the faster choice for everyday dictation.
+Cohere Transcribe 2 makes fewer mistakes than Nano, but it takes 3 to 4 times as long to transcribe and uses more memory. Nano is the faster choice for everyday dictation.
 
 After the selected model is downloaded, speech recognition runs on your computer without an internet connection. Selecting a language or model that needs another download opens a confirmation first, showing the model and its download size.
 

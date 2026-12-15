@@ -79,7 +79,27 @@ export interface SttStatus {
 }
 
 
-export type SttStatusResponse = ExactSttStatus & SttStatus;
+/** An installed model whose corrected files can be downloaded. */
+export interface SttQualityUpdate {
+  id: SttArtifactId;
+  download_bytes: number;
+}
+
+
+export type SttStatusResponse = ExactSttStatus & SttStatus & {
+  quality_updates?: SttQualityUpdate[];
+};
+
+
+/** Download and install corrected files. Progress arrives as `download.*` events with
+ *  kind `stt_quality_update`; cancel through `cancelDownload()`. */
+export async function startSttQualityUpdate(modelIds: SttArtifactId[]): Promise<void> {
+  await fetchJSON(`${BASE}/api/stt/quality-update`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model_ids: modelIds }),
+  });
+}
 
 
 export async function getSttStatus(): Promise<SttStatusResponse> {

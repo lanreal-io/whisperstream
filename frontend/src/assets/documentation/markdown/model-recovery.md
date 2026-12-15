@@ -142,15 +142,18 @@ Cohere Transcribe 2 Nano, using Whisperstream's own INT8 ONNX export of Cohere's
 ```text
 preprocessor.onnx
 encoder.int8.onnx
+encoder.int8.onnx.data
 decoder.int8.onnx
 tokens.txt
 alignment_head.onnx
 alignment_tokenizer.json
 ```
 
-**Pinned source:** [whisperstream/cohere-transcribe-2-nano-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8/tree/80666d48ba9bcc6820656e0c54502b41625a97d1)
+Keep `encoder.int8.onnx.data` beside `encoder.int8.onnx`. The `.data` file contains most of the encoder weights and is required.
 
-**Revision:** `80666d48ba9bcc6820656e0c54502b41625a97d1`
+**Pinned source:** [whisperstream/cohere-transcribe-2-nano-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-nano-int8/tree/7f020ff42551775b1d74c4eb1b621177fde52790)
+
+**Revision:** `7f020ff42551775b1d74c4eb1b621177fde52790`
 
 The repository also holds LICENSE, NOTICE, README.md and build-receipt.json. The app downloads only the required files, but keep the others with a manual backup. There is no GitHub archive or other compatible export, so restore from a backup of a working installation if the pinned source is unavailable.
 
@@ -180,9 +183,9 @@ alignment_tokenizer.json
 
 Keep `encoder.int8.onnx.data` beside `encoder.int8.onnx`. The `.data` file contains most of the encoder weights and is required. Nano's files cannot replace these, even where the names match.
 
-**Pinned source:** [whisperstream/cohere-transcribe-2-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-int8/tree/aa113664fbaacb8cd1f6e8441e1de5886d9882f2)
+**Pinned source:** [whisperstream/cohere-transcribe-2-int8](https://huggingface.co/whisperstream/cohere-transcribe-2-int8/tree/10604d257fa2731826759a8365f5acc8b0ff51bf)
 
-**Revision:** `aa113664fbaacb8cd1f6e8441e1de5886d9882f2`
+**Revision:** `10604d257fa2731826759a8365f5acc8b0ff51bf`
 
 The repository holds the same accompanying files as Nano's. There is no GitHub archive or other compatible export.
 
@@ -547,16 +550,22 @@ ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910
 f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362
 ```
 
-**`encoder.int8.onnx`** (498,042,376 bytes)
+**`encoder.int8.onnx`** (956,241 bytes)
 
 ```text
-ba5cc589edaa651884a5ebfd20434bfbea590d6bfb690717fb9e132b9cffefec
+f0deef47fc29e9a4d898e3d160b91c4ba20b636e527fd107d106e1a2a09a7f5b
 ```
 
-**`decoder.int8.onnx`** (142,881,678 bytes)
+**`encoder.int8.onnx.data`** (537,008,128 bytes)
 
 ```text
-cf785640072c2648af73c4759af1e4eb6145d4453ac29bd0eaf0c29b90974181
+326e22aea5242255844481cb01387d113edd91e9ea34702b5dbbf8a44e8e8e0c
+```
+
+**`decoder.int8.onnx`** (152,231,047 bytes)
+
+```text
+d84eac911e7b8dfca722ad380c5518503394430de207decec11849077bab82c5
 ```
 
 **`tokens.txt`** (223,816 bytes)
@@ -585,22 +594,22 @@ f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587
 f6697a6ba5b9da705ca5c1ccef65e3fd2fb103314a4312b7cc0d437bb78dd362
 ```
 
-**`encoder.int8.onnx`** (8,856,587 bytes)
+**`encoder.int8.onnx`** (2,049,716 bytes)
 
 ```text
-a697be530dc5ecf6d08863788169f2385aaa723ced6c6126571e3dcb99371888
+dee8565df1f8e472e301b199d491f3ec432e99a5b3daa9a3845fddb1184e5032
 ```
 
-**`encoder.int8.onnx.data`** (2,705,631,232 bytes)
+**`encoder.int8.onnx.data`** (2,924,816,384 bytes)
 
 ```text
-3b26529bb15f0bb94c6e039bdaf8238c0e93b8d736ba2c200888292397e5bcc0
+1fc37a41ffcc8066db2286dcc037ddea1898e24fff991e7218e037dcd2c32b3d
 ```
 
-**`decoder.int8.onnx`** (202,440,629 bytes)
+**`decoder.int8.onnx`** (218,470,177 bytes)
 
 ```text
-30560c89fa6b082ec13d0766f338673f2e98d9cc6cbfccd565f4e7ff6f619812
+abe9dbfbca87540175bc45c1bbac4dc5ad59c913a8186c225869cb24913492e5
 ```
 
 **`tokens.txt`** (223,816 bytes)

@@ -24,10 +24,11 @@ import { LockdownManageDialog } from "../components/LockdownManageDialog";
 import { ChangePasswordDialog, ViewRecoveryCodeDialog } from "../components/ChangePasswordDialog";
 import { RelocateModelsDialog } from "../components/RelocateModelsDialog";
 import { BASE } from "../lib/api/client";
+import { qualityUpdateLinkLabel } from "../lib/modelQualityUpdate";
 import { startRegisteredRelocate, deleteSttModel, deleteUnusedSttModels, getSttStatus } from "../lib/api/models";
 import { chooseMacosModelStorage, releaseMacosNativeSelections } from "../lib/nativeFileWorkflows";
 import type { AppConfig } from "../lib/api/config";
-import type { ExactSttStatus, SttArtifactId } from "../lib/api/models";
+import type { SttArtifactId, SttStatusResponse } from "../lib/api/models";
 import { formatModelBytes } from "../lib/format";
 import type { AppEvent } from "../lib/socket/events";
 import { errorType } from "../lib/logCapture";
@@ -147,6 +148,8 @@ interface HomeProps {
    *  re-read even when the routing fields end up back where they started, as
    *  they do after a rollback. */
   sttInventoryRevision?: number;
+  /** Open the pop-up that downloads corrected files for an installed model. */
+  onOpenQualityUpdate?: () => void;
   /** The Advanced `Choose speech model manually` toggle changed. App resolves
    *  the mode + exact artifact and runs the one activation path; Home never
    *  writes routing fields itself. */
@@ -193,6 +196,7 @@ export function Home({
   downloadInFlight,
   switchingToModel,
   sttInventoryRevision = 0,
+  onOpenQualityUpdate,
   onSelectionModeChange,
   onSttModelChange,
   onShowStatus,
@@ -373,7 +377,7 @@ export function Home({
   // `undefined` means the authoritative status is not available yet, so the
   // configured target is the only useful fallback. Once a response arrives,
   // its `loaded_artifact_id` is authoritative even when it is explicitly null.
-  const [sttStatus, setSttStatus] = useState<ExactSttStatus | undefined>();
+  const [sttStatus, setSttStatus] = useState<SttStatusResponse | undefined>();
 
   // WHAT IS RUNNING, not what is configured.
   //
@@ -819,6 +823,20 @@ export function Home({
                 />
               )}
             </div>
+            {onOpenQualityUpdate && sttStatus && (sttStatus.quality_updates?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={onOpenQualityUpdate}
+                disabled={modelControlsLocked}
+                className="mt-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-slate hover:underline underline-offset-2 cursor-pointer disabled:cursor-default disabled:opacity-60"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--color-gold-deep)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 4.2 21 19.5H3Z" fill="color-mix(in srgb, var(--color-gold) 28%, transparent)" />
+                  <path d="M12 10v4.2M12 16.9v.01" />
+                </svg>
+                {qualityUpdateLinkLabel(sttStatus.quality_updates ?? [], sttStatus.configured_artifact_id)}
+              </button>
+            )}
             {activeBackend === "parakeet" && displayedFamily === "multilingual" && (
               <Badge label="Multilingual" tone="neutral" size="sm" />
             )}
