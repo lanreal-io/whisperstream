@@ -25,7 +25,7 @@ import httpx
 
 DOWNLOAD_CHUNK_SIZE = 65536
 
-from .model_sources import MODEL_SOURCES, SUPERSEDED_STT_FILES
+from .model_sources import MODEL_SOURCES, SUPERSEDED_STT_EARLIER_SIZES, SUPERSEDED_STT_FILES
 
 # Files required by sherpa-onnx for a Parakeet transducer bundle. Shared by
 # both Parakeet specs and re-exported from setup.py (stt_factory + tests still
@@ -796,7 +796,13 @@ def superseded_files(model: ModelId) -> dict[str, dict[str, object]]:
 def has_superseded_files(model: ModelId, directory: Path) -> bool:
     """Return whether *directory* holds a complete faulty version, by file size."""
     old = superseded_files(model)
-    return bool(old) and all(_file_size(directory / name) == pin["size"] for name, pin in old.items())
+    return bool(old) and all(_is_superseded_file(model, directory, name) for name in old)
+
+
+def _is_superseded_file(model: ModelId, directory: Path, name: str) -> bool:
+    size = _file_size(directory / name)
+    earlier = SUPERSEDED_STT_EARLIER_SIZES.get(model.value, {}).get(name)
+    return size is not None and size in (superseded_files(model)[name]["size"], earlier)
 
 
 def _file_size(path: Path) -> int | None:
@@ -1216,7 +1222,11 @@ def download(
     else:
         for name, pin in superseded_files(model).items():
             current = MODEL_SOURCES[spec.id]["files"].get(name)
-            if current is not None and current != pin and _file_size(dest_dir / name) == pin["size"] != current["size"]:
+            if (
+                current is not None and current != pin
+                and _is_superseded_file(model, dest_dir, name)
+                and _file_size(dest_dir / name) != current["size"]
+            ):
                 (dest_dir / name).unlink()
         pending = _compute_pending(dest_dir, spec.files)
     if not pending:

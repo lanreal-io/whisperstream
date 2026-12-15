@@ -251,6 +251,14 @@ SUPERSEDED_STT_FILES = {
     },
 }
 
+# The first published exports (2026-12-08) had the same fault and the same sizes,
+# except for this file. Later builds added the alignment files beside it without
+# replacing it, so an install can hold either encoder.
+SUPERSEDED_STT_EARLIER_SIZES = {
+    "cohere-transcribe-2-nano-int8": {"encoder.int8.onnx": 498042132},
+    "cohere-transcribe-2-int8": {"encoder.int8.onnx": 8856343},
+}
+
 
 # Cohere Transcribe 2 and 2 Nano: Lanreal's ONNX INT8 export of the official
 # Apache-2.0 CohereLabs weights (scripts/export_cohere_transcribe_onnx.py).

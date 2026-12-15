@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
@@ -90,6 +91,23 @@ def test_repairing_a_damaged_old_version_never_mixes_versions(models):
     assert not d.is_present(NANO)
     d.download(NANO, d.model_dir(NANO))
     assert read(d.model_dir(NANO)) == NEW
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_first_export_is_recognized_by_its_encoder(models, monkeypatch, complete):
+    live = d.model_dir(NANO)
+    first = b"first encoder"
+    monkeypatch.setitem(d.SUPERSEDED_STT_EARLIER_SIZES, NANO.value, {"encoder.int8.onnx": len(first)})
+    write(live, {"encoder.int8.onnx": first})
+    if complete:
+        assert q.update_available(NANO)
+        assert read(prepare()) == NEW
+    else:
+        # It lacked files that later versions need, so a normal download replaces it.
+        (live / "tokens.txt").unlink()
+        assert not d.is_present(NANO)
+        d.download(NANO, live)
+        assert read(live) == NEW
 
 
 def test_update_downloads_only_changed_files_and_replaces_the_bundle(models):
@@ -241,6 +259,36 @@ def test_refuses_unavailable_models_full_disks_and_concurrent_changes(server):
     with srv._model_operation_lock:
         assert run(client, srv, NANO).status_code == 409
     assert read(d.model_dir(NANO)) == OLD
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_downloads_during_the_startup_load_and_installs_after_it(server, cancel):
+    client, srv = server
+    srv._app.stt_startup_loading = True
+    srv._model_operation_lock.acquire()
+    response = client.post("/api/stt/quality-update", json={"model_ids": [NANO.value]})
+    assert response.status_code == 200
+    thread = srv._download_thread
+    wait_for(lambda: {path.name for path in q._stage_dir(NANO).glob("*")} == set(NEW))
+    assert read(d.model_dir(NANO)) == OLD
+    if cancel:
+        srv._download_cancel_event.set()
+        thread.join(10)
+        assert srv._model_operation_lock.locked()  # Still the load's lock.
+    srv._app.stt_startup_loading = False
+    srv._model_operation_lock.release()
+    thread.join(10)
+    assert not srv._model_operation_lock.locked()
+    assert read(d.model_dir(NANO)) == (OLD if cancel else NEW)
+    assert not q._stage_dir(NANO).exists()
+    assert last_event(srv)["type"] == ("download.cancelled" if cancel else "download.complete")
 
 
 def test_mac_native_models_are_never_offered_an_update(server):
