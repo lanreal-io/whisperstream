@@ -7,7 +7,7 @@ import pytest
 
 from whisperstream.config_manager import WhisperstreamConfig
 from whisperstream.enhancement_thinking import (
-    normalize_thinking_levels, resolve_thinking, thinking_options,
+    has_notes_minimum, normalize_thinking_levels, resolve_thinking, thinking_options,
 )
 from whisperstream.enhancement_response import (
     InvalidEnhancementResponse, parse_anthropic, parse_openai, workspace_error_code,
@@ -60,13 +60,30 @@ def test_luna_none_and_mandatory_models_never_claim_off():
 
 
 @pytest.mark.parametrize("model,minimum", [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.7-flash", "low"),
-                                           ("gemini-3.8-flash", "low"), ("gemini-4-hydrogen", "low")])
+                                           ("gemini-3.8-flash", "low"), ("gemini-4-hydrogen", "low"),
+                                           ("gemini-4-helium", "minimal")])
 def test_curated_gemini_uses_verified_minimum_without_claiming_off(model, minimum):
     cfg = config("gemini", enhancement_gemini_model=model)
     assert resolve_thinking(cfg)["kind"] == "mandatory"
     assert resolve_thinking(cfg)["default"] == minimum
     assert "off" not in resolve_thinking(cfg)["options"]
     assert thinking_options(cfg) == {"reasoning_effort": minimum}
+
+
+def test_helium_notes_never_run_below_low_but_keep_a_higher_choice():
+    cfg = config("gemini", enhancement_gemini_model="gemini-4-helium")
+    assert has_notes_minimum(cfg)
+    assert thinking_options(cfg, "notes") == {"reasoning_effort": "low"}
+    assert thinking_options(cfg) == {"reasoning_effort": "minimal"}  # dictation is unchanged
+    key = resolve_thinking(cfg)["preference_key"]
+    cfg.enhancement_thinking_levels[key] = "minimal"
+    assert thinking_options(cfg, "notes") == {"reasoning_effort": "low"}
+    cfg.enhancement_thinking_levels[key] = "high"
+    assert thinking_options(cfg, "notes") == {"reasoning_effort": "high"}
+    # Models without a notes minimum are unchanged for notes.
+    other = config("gemini", enhancement_gemini_model="gemini-3.5-flash-lite")
+    assert not has_notes_minimum(other)
+    assert thinking_options(other, "notes") == {"reasoning_effort": "minimal"}
 
 
 def test_unknown_and_fixed_local_do_not_override_validated_sampling():

@@ -17,7 +17,11 @@
       },
       {
         "id": "gemini-4-hydrogen",
-        "label": "Gemini 4 Hydrogen",
+        "label": "Gemini 4 Hydrogen"
+      },
+      {
+        "id": "gemini-4-helium",
+        "label": "Gemini 4 Helium",
         "notes_recommended": true
       }
     ],

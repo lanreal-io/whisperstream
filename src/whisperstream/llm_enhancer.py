@@ -184,8 +184,11 @@ class LLMEnhancer:
         simulated_tps_provider: Optional[Callable[[], Optional[float]]] = None,
         local_model_metadata: Mapping[str, object] | None = None,
         chatgpt_session_provider: Optional[Callable[[], object]] = None,
+        thinking_purpose: str = "",
     ) -> None:
         self._config = config
+        # "notes" applies the notes thinking minimum (enhancement_thinking).
+        self._thinking_purpose = thinking_purpose
         # Sign in with ChatGPT session, read at call time like the supervisor.
         self._chatgpt_session_provider = chatgpt_session_provider
         self._logger = logger or logging.getLogger(__name__)
@@ -1044,7 +1047,7 @@ class LLMEnhancer:
 
             payload = build_payload(
                 cfg.enhancement_openai_model, system_prompt, user_content,
-                thinking=thinking_options(cfg), json_schema=json_schema,
+                thinking=thinking_options(cfg, self._thinking_purpose), json_schema=json_schema,
             )
             async with httpx.AsyncClient(
                 timeout=timeout_seconds, trust_env=False, follow_redirects=False,
@@ -1069,7 +1072,7 @@ class LLMEnhancer:
                     "system": hinted_system,
                     "messages": [{"role": "user", "content": user_content}],
                 }
-                payload.update(thinking_options(cfg))
+                payload.update(thinking_options(cfg, self._thinking_purpose))
                 if payload.get("thinking", {}).get("type") == "adaptive":
                     # Thinking shares the output budget.
                     payload["max_tokens"] = max_tokens + 4096
@@ -1095,7 +1098,7 @@ class LLMEnhancer:
                 ],
                 "response_format": {"type": "json_schema", "json_schema": dict(json_schema)},
             }
-            payload.update(thinking_options(cfg))
+            payload.update(thinking_options(cfg, self._thinking_purpose))
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code == 400 and _refusal_of(provider, response) is None:
                 payload["response_format"] = {"type": "json_object"}
@@ -1200,7 +1203,7 @@ class LLMEnhancer:
         # them now would invalidate the unified-prompt decision.
         payload.update(request_policy.generation_options(input_words=len(text.split())))
         from .enhancement_thinking import thinking_options
-        payload.update(thinking_options(cfg))
+        payload.update(thinking_options(cfg, self._thinking_purpose))
 
         client = self._get_client()
         gate = getattr(supervisor, "request_gate", None) if provider == "local" else None
@@ -1298,7 +1301,7 @@ class LLMEnhancer:
         user_content = request_policy.user_content(
             text, profile_mode=profile_mode,
         ) + vocabulary_section(vocabulary or [])
-        payload = build_payload(model, system_prompt, user_content, thinking=thinking_options(cfg))
+        payload = build_payload(model, system_prompt, user_content, thinking=thinking_options(cfg, self._thinking_purpose))
         client = self._get_client()
         return await self._chatgpt_request(lambda token: stream_response(client, token, payload))
 
@@ -1337,7 +1340,7 @@ class LLMEnhancer:
         }
 
         from .enhancement_thinking import thinking_options
-        payload.update(thinking_options(cfg))
+        payload.update(thinking_options(cfg, self._thinking_purpose))
         if payload.get("thinking", {}).get("type") == "adaptive":
             # Thinking shares the output budget. Keep the existing deadline.
             payload["max_tokens"] = 4096

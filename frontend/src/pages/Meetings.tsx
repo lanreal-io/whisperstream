@@ -12,6 +12,7 @@ import {
   recordNotesConsent,
   startMeeting,
   type MeetingRecord,
+  type NotesModelInfo,
   type NotesProfile,
 } from "../lib/api/meetings";
 import type { AdvancedCapabilityReport } from "../lib/advancedCapabilities";
@@ -27,7 +28,7 @@ import { MeetingSettings } from "./meetings/MeetingSettings";
 import { MeetingSetup } from "./meetings/MeetingSetup";
 import { MeetingsList } from "./meetings/MeetingsList";
 import { NotesConsentDialog } from "./meetings/MeetingDialogs";
-import { providerShortName } from "./meetings/notesModel";
+import { cloudModelLabel, providerShortName, useNotesModelFlow, type NotesTarget } from "./meetings/notesModel";
 import { meetingTitle } from "./meetings/meetingFormat";
 import { ProcessingView } from "./meetings/ProcessingView";
 import { StartMeetingDialog, type StartMeetingChoice } from "./meetings/StartMeetingDialog";
@@ -69,7 +70,7 @@ interface MeetingsProps {
   onOpenRecoverySetup: () => void;
   /** Deep link into a view (tray, spotlight, meeting indicator); bumped
    *  `nonce` re-applies it. `start` also opens the Start dialog. */
-  request?: { view: MeetingsView; nonce: number; start?: boolean } | null;
+  request?: { view: MeetingsView; nonce: number; start?: boolean; notesModel?: NotesTarget } | null;
   /** App and site routing capabilities, for the notes profile editor. */
   advancedCapabilities?: AdvancedCapabilityReport | null;
 }
@@ -131,6 +132,42 @@ export function Meetings({
 
   const showToast = useCallback((t: Omit<ToastState, "id">) => setToast({ ...t, id: Date.now() + Math.random() }), []);
   const dismissToast = useCallback(() => setToast(null), []);
+
+  // A requested notes model (the Helium spotlight): only the notes fields
+  // change, through the same consent path as Change model.
+  const [switchInfo, setSwitchInfo] = useState<NotesModelInfo | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<NotesTarget | null>(null);
+  const handledSwitch = useRef(0);
+  const switchFlow = useNotesModelFlow({
+    config,
+    info: switchInfo,
+    commit: onCommitConfig,
+    onInfo: (res) => setSwitchInfo(res.notes_model ?? null),
+  });
+  const switchFlowRef = useRef(switchFlow);
+  switchFlowRef.current = switchFlow;
+  useEffect(() => {
+    const target = request?.notesModel;
+    if (!request || !target || handledSwitch.current === request.nonce) return;
+    handledSwitch.current = request.nonce;
+    getNotesProfiles()
+      .then((res) => {
+        setSwitchInfo(res.notes_model ?? null);
+        setPendingSwitch(target);
+      })
+      .catch((err) => {
+        console.error(`[Meetings] notes model switch failed error_type=${errorType(err)}`);
+        showToast({ message: "Couldn't switch to Helium. Choose it in Meeting settings." });
+      });
+  }, [request, showToast]);
+  useEffect(() => {
+    if (!pendingSwitch || !switchInfo) return;
+    const target = pendingSwitch;
+    setPendingSwitch(null);
+    void switchFlowRef.current.useTarget(target).then((saved) => {
+      if (saved) showToast({ message: `Notes model set to ${cloudModelLabel(switchInfo, target.provider, target.model)}` });
+    });
+  }, [pendingSwitch, switchInfo, showToast]);
 
   // The recording meeting's title for the list banner.
   const recordingId = state?.phase === "recording" ? state.meeting_id : null;
@@ -423,6 +460,7 @@ export function Meetings({
         )}
       </AnimatePresence>
 
+      {switchFlow.elements}
       <MeetingToast toast={toast} onDismiss={dismissToast} />
     </div>
   );

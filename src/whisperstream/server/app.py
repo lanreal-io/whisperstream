@@ -11384,15 +11384,20 @@ class WhisperstreamServer:
 
         Notes that follow Enhancement use the app's enhancer. A separate notes
         model gets its own enhancer over the notes config view, so admission,
-        key, consent and thinking resolve for that provider and model only.
+        key, consent and thinking resolve for that provider and model only. A
+        model with a notes thinking minimum also gets its own enhancer.
         """
-        if notes_config is self._app.config:
+        from ..enhancement_thinking import has_notes_minimum
+
+        notes_minimum = has_notes_minimum(notes_config)
+        if notes_config is self._app.config and not notes_minimum:
             return self._app.llm_enhancer
         from ..llm_enhancer import LLMEnhancer
 
         return LLMEnhancer(
             notes_config, self._logger,
             chatgpt_session_provider=lambda: getattr(self._app, "openai_session", None),
+            thinking_purpose="notes" if notes_minimum else "",
         )
 
     @staticmethod

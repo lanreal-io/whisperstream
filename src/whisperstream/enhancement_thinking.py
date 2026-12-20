@@ -14,6 +14,9 @@ from .enhancement_security import EnhancementAdmissionError, consent_target
 _LEVELS = frozenset({"off", "on", "minimal", "low", "medium", "high"})
 _KEY = re.compile(r"[0-9a-f]{64}\Z")
 _EFFORT = ("low", "medium", "high")
+# Meeting notes never run below this level on these models, whatever the shared
+# preference says: Helium at Minimal made the most critical notes errors.
+_NOTES_MINIMUM = {("gemini", "gemini-4-helium"): "low"}
 
 
 def normalize_thinking_levels(value) -> dict[str, str]:
@@ -59,7 +62,7 @@ def _capability(provider, endpoint, model, metadata):
         if model in {"gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-3.7-flash",
                      "gemini-3.8-flash", "gemini-4-hydrogen"}:
             return "mandatory", _EFFORT, "low", "openai"
-        if model == "gemini-3.5-flash-lite":
+        if model in {"gemini-3.5-flash-lite", "gemini-4-helium"}:
             return "mandatory", ("minimal", *_EFFORT), "minimal", "openai"
     if provider == "custom" and endpoint == "https://openrouter.ai/api/v1":
         if model == "anthropic/claude-haiku-5.5":
@@ -70,7 +73,7 @@ def _capability(provider, endpoint, model, metadata):
     return "unknown", (), "default", "unknown"
 
 
-def _resolve(config, metadata=None):
+def _resolve(config, metadata=None, purpose=""):
     try:
         target = consent_target(config)
     except EnhancementAdmissionError:
@@ -86,16 +89,28 @@ def _resolve(config, metadata=None):
     key = hashlib.sha256(json.dumps([target.provider, target.endpoint, model], ensure_ascii=True).encode()).hexdigest()
     selected = normalize_thinking_levels(config.enhancement_thinking_levels).get(key)
     effective = selected if selected in options else default
+    floor = _NOTES_MINIMUM.get((target.provider, model)) if purpose == "notes" else None
+    if floor in options and options.index(effective) < options.index(floor):
+        effective = floor
     return {"kind": kind, "options": list(options), "default": default,
             "effective": effective, "preference_key": key}, wire
+
+
+def has_notes_minimum(config) -> bool:
+    """Whether notes on *config*'s model run at a higher minimum than dictation."""
+    try:
+        target = consent_target(config)
+    except EnhancementAdmissionError:
+        return False
+    return (target.provider, target.model) in _NOTES_MINIMUM
 
 
 def resolve_thinking(config, metadata=None) -> dict:
     return _resolve(config, metadata)[0]
 
 
-def thinking_options(config) -> dict:
-    descriptor, wire = _resolve(config)
+def thinking_options(config, purpose: str = "") -> dict:
+    descriptor, wire = _resolve(config, purpose=purpose)
     level = descriptor["effective"]
     if wire == "anthropic-disabled" or (wire == "anthropic" and level == "off"):
         return {"thinking": {"type": "disabled"}}

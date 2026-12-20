@@ -1022,9 +1022,9 @@ def test_flash_lite_notes_route_suggests_the_notes_recommended_model(store, loop
 
     # No catalog row flagged: no suggestion.
     assert Env(store, loop, config, catalog=_flagged_catalog(None)).service.notes_profiles()["notes_model"]["suggestion"] is None
-    # The bundled catalog flags Gemini 4 Hydrogen (owner pick).
+    # The bundled catalog flags Gemini 4 Helium (owner pick).
     assert Env(store, loop, config).service.notes_profiles()["notes_model"]["suggestion"] == {
-        "provider": "gemini", "model": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen"}
+        "provider": "gemini", "model": "gemini-4-helium", "label": "Gemini 4 Helium"}
 
     env = Env(store, loop, config, catalog=_flagged_catalog())
     notes_model = env.service.notes_profiles()["notes_model"]
@@ -1499,7 +1499,7 @@ def legal(monkeypatch):
 def test_notes_model_offers_the_recommended_model_without_a_key(store, loop):
     env = Env(store, loop, _connect_config())
     notes_model = env.service.notes_profiles()["notes_model"]
-    assert notes_model["recommended"] == {"provider": "gemini", "model": HYDROGEN, "label": "Gemini 4 Hydrogen"}
+    assert notes_model["recommended"] == {"provider": "gemini", "model": "gemini-4-helium", "label": "Gemini 4 Helium"}
     assert [p["id"] for p in notes_model["providers"]] == ["anthropic"]
     assert notes_model["providers"][0]["current_model"] == "claude-sonnet-5"
     locked = Env(store, loop, _connect_config(lockdown_mode=True)).service.notes_profiles()["notes_model"]

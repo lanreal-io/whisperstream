@@ -190,6 +190,33 @@ describe("History recovery required offer", () => {
   });
 });
 
+describe("Helium for meeting notes offer", () => {
+  const helium = OFFERS.find((o) => o.id === "meeting-notes-helium")!;
+  const onHydrogen = {
+    meeting_notes_mode: "model" as const, meeting_notes_provider: "gemini", meeting_notes_model: "gemini-4-hydrogen",
+  };
+
+  it("targets only a chosen Hydrogen notes model where Meetings exists", () => {
+    expect(helium.targeting({ ...ctx(onHydrogen), meetingsAvailable: true })).toBe(true);
+    expect(helium.targeting({ ...ctx(onHydrogen), meetingsAvailable: false })).toBe(false);
+    expect(helium.targeting({ ...ctx(onHydrogen, { capable: true }, true), meetingsAvailable: true })).toBe(false);
+    expect(helium.targeting({ ...ctx({ ...onHydrogen, meeting_notes_model: "gemini-4-helium" }), meetingsAvailable: true })).toBe(false);
+    // Notes that follow Enhancement keep that choice, even on Hydrogen.
+    expect(helium.targeting({
+      ...ctx({ meeting_notes_mode: "enhancement", enhancement_gemini_model: "gemini-4-hydrogen" }), meetingsAvailable: true,
+    })).toBe(false);
+    expect(helium.targeting({ ...ctx({ ...onHydrogen, meeting_notes_mode: "off" }), meetingsAvailable: true })).toBe(false);
+  });
+
+  it("switches only the notes model", () => {
+    const switchNotesModel = vi.fn();
+    if (helium.cta.kind === "deep-link") helium.cta.run({ goToTab: vi.fn(), switchToGeminiFlash: vi.fn(), switchNotesModel });
+    expect(switchNotesModel).toHaveBeenCalledWith({ provider: "gemini", model: "gemini-4-helium" });
+    expect(helium.cta.label).toBe("Switch to Helium");
+    expect(helium.body).not.toContain("\u2014");
+  });
+});
+
 describe("Meetings offer", () => {
   const meetings = OFFERS.find((o) => o.id === "meeting-notes")!;
 
