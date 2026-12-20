@@ -134,13 +134,20 @@ def _microphone_permission() -> PermissionState:
     return _query_microphone_permission_state()
 
 
+def _refresh_portaudio() -> bool:
+    from ..macos_capture import refresh_portaudio_devices
+
+    return refresh_portaudio_devices()
+
+
 def _resolve_mac_mic(selection: Any) -> tuple[int, ...]:
     """PortAudio candidate indices for the configured microphone; () = default."""
-    if selection is None or selection.uses_system_default:
-        return ()
     from ..macos_capture import _NativeCoreAudioBridge, _query_native_input_devices
 
+    # Also brings PortAudio's device list and default input up to date.
     records = _query_native_input_devices(_NativeCoreAudioBridge())
+    if selection is None or selection.uses_system_default:
+        return ()
     chosen = None
     if selection.preferred_id is not None:
         chosen = next((r for r in records if r.logical_id == selection.preferred_id), None)
@@ -178,6 +185,7 @@ class MacMicSource:
         clock_ns: Callable[[], int] = time.perf_counter_ns,
         permission: Callable[[], PermissionState] = _microphone_permission,
         resolve: Callable[[Any], tuple[int, ...]] = _resolve_mac_mic,
+        refresh: Callable[[], bool] = _refresh_portaudio,
         sd_module: Any = None,
         fallback_to_default: bool = True,
     ) -> None:
@@ -186,6 +194,7 @@ class MacMicSource:
         self._clock = clock_ns
         self._permission = permission
         self._resolve = resolve
+        self._refresh = refresh
         self._sd = sd_module
         self._stream: Any = None
         self._stopping = False
@@ -224,6 +233,18 @@ class MacMicSource:
             if not self._stopping:
                 on_event(SourceEvent(SourceEventKind.FAILED))
 
+        try:
+            self._open_first(sd, callback, finished)
+        except Exception as exc:
+            # PortAudio may hold a stale CoreAudio ID for a mic that
+            # re-enumerated (#107). Reload its device list once, unless another
+            # stream is open, and resolve again.
+            if not self._refresh():
+                raise
+            logger.info("meeting microphone retrying after device refresh reason=%s", type(exc).__name__)
+            self._open_first(sd, callback, finished)
+
+    def _open_first(self, sd: Any, callback: Any, finished: Any) -> None:
         candidates: list[int | None] = list(self._resolve(self._selection))
         # A mid-meeting switch to a chosen device fails rather than quietly
         # recording the default.
@@ -245,14 +266,17 @@ class MacMicSource:
 
     @staticmethod
     def _open(sd: Any, device: int | None, callback: Any, finished: Any) -> Any:
+        from ..macos_capture import portaudio_open_guard
+
         settings = sd.CoreAudioSettings(
             change_device_parameters=False, fail_if_conversion_required=False, conversion_quality="max"
         )
-        stream = sd.InputStream(
-            samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device,
-            blocksize=MIC_BLOCK_SAMPLES,
-            callback=callback, finished_callback=finished, extra_settings=settings,
-        )
+        with portaudio_open_guard():  # no PortAudio reload until the stream exists
+            stream = sd.InputStream(
+                samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device,
+                blocksize=MIC_BLOCK_SAMPLES,
+                callback=callback, finished_callback=finished, extra_settings=settings,
+            )
         try:
             stream.start()
         except Exception:

@@ -71,6 +71,18 @@ def _isolate_agent_plugin_variant(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_mac_portaudio_quarantine():
+    """Mac capture quarantine latches PortAudio reloads off for the process.
+
+    In the app that is permanent; between tests it must not carry over.
+    """
+    yield
+    module = sys.modules.get("whisperstream.macos_capture")
+    if module is not None:
+        module._portaudio_quarantined = False
+
+
+@pytest.fixture(autouse=True)
 def _prevent_unit_test_global_input_hooks(request, monkeypatch):
     """A background pytest process must never sit in the desktop input chain.
 
