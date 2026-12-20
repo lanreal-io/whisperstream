@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import platform
 import subprocess
 import sys
@@ -29,6 +30,8 @@ from whisperstream.capture_contract import (
     CaptureTerminalEvent,
 )
 from whisperstream.macos_capture import MacosCaptureAdapter
+from whisperstream.macos_tts_playback import MacOSSpeechPlaybackAdapter
+from whisperstream.meetings.mac_sources import MacMicSource
 from whisperstream.permission_contract import PermissionState
 
 
@@ -129,10 +132,8 @@ def capture_stack(monkeypatch):
         },
         fail_start=set(),
         fail_stop=set(),
-        unsupported=set(),
     )
     created: list[FakeStream] = []
-    checked: list[dict] = []
 
     monkeypatch.setattr(capture_module, "_portaudio_inputs", lambda: state.portaudio)
     monkeypatch.setattr(
@@ -140,13 +141,6 @@ def capture_stack(monkeypatch):
         "CoreAudioSettings",
         lambda **kwargs: ("coreaudio-settings", kwargs),
     )
-
-    def check_input_settings(**kwargs):
-        checked.append(kwargs)
-        device = kwargs["device"]
-        effective = state.default_index if device is None else device
-        if effective in state.unsupported:
-            raise ValueError("synthetic unsupported format")
 
     def input_stream(**kwargs):
         device = kwargs["device"]
@@ -160,7 +154,6 @@ def capture_stack(monkeypatch):
         created.append(stream)
         return stream
 
-    monkeypatch.setattr(capture_module.sd, "check_input_settings", check_input_settings)
     monkeypatch.setattr(capture_module.sd, "InputStream", input_stream)
     # Never reinitialize the real PortAudio from a unit test. A test that
     # simulates a stale device list replaces ``state.refresh``.
@@ -190,7 +183,6 @@ def capture_stack(monkeypatch):
         bridge=bridge,
         state=state,
         created=created,
-        checked=checked,
         built_in=built_in,
         virtual=virtual,
     )
@@ -904,3 +896,94 @@ def test_device_names_and_reviewed_audio_are_absent_from_adapter_diagnostics(
     assert capture_stack.built_in.name not in caplog.text
     assert capture_stack.virtual.name not in caplog.text
     assert "reviewed-coreaudio-uid" not in caplog.text
+
+
+class _SharedDeviceBuffer:
+    """CoreAudio's IO buffer size for one device, as PortAudio sets it (T042, T043).
+
+    Measured on Mac hardware: every open writes a size to the device, and
+    CoreAudio keeps one size per device for the whole process, so a stream
+    already running stops for good when another open changes it. PortAudio's
+    size is the smallest multiple of the block covering suggested latency x
+    rate (CoreAudio's own pick without a block); its CoreAudio format check
+    opens the device with 1024 frames. Default latencies are the built-in
+    mic's and speakers' measured "high" values.
+    """
+
+    UNSPECIFIED = 15
+    FORMAT_CHECK = 1024
+    DEFAULT_LATENCY = {"input": 0.0522, "output": 0.0245}
+
+    def __init__(self) -> None:
+        self.size: int | None = None
+        self.running: list[tuple[object, object]] = []
+
+    def write(self, size: int) -> None:
+        if self.size is not None and size != self.size:
+            stopped, self.running = self.running, []
+            for _stream, finished in stopped:
+                finished()
+        self.size = size
+
+    def opened(self, direction: str, kwargs: dict, stream):
+        block = kwargs.get("blocksize") or 0
+        latency = kwargs.get("latency")
+        if not isinstance(latency, (int, float)):
+            latency = self.DEFAULT_LATENCY[direction]
+        frames = max(1, math.ceil(latency * kwargs["samplerate"]))
+        self.write(math.ceil(frames / block) * block if block else self.UNSPECIFIED)
+        finished = kwargs.get("finished_callback")
+        if finished is not None:
+            self.running.append((stream, finished))
+        close = stream.close
+
+        def tracked_close(*args, **kw):
+            self.running = [entry for entry in self.running if entry[0] is not stream]
+            return close(*args, **kw)
+
+        stream.close = tracked_close
+        return stream
+
+
+def test_dictation_meeting_mic_and_speech_share_one_device_buffer(monkeypatch, capture_stack) -> None:
+    """Opening one never stops another on the same device, in either order."""
+    device = _SharedDeviceBuffer()
+    fixture_open = capture_module.sd.InputStream
+    monkeypatch.setattr(capture_module.sd, "InputStream", lambda **kw: device.opened("input", kw, fixture_open(**kw)))
+    monkeypatch.setattr(capture_module.sd, "check_input_settings", lambda **kw: device.write(device.FORMAT_CHECK))
+    uid = capture_stack.built_in.uid
+    meeting_sd = SimpleNamespace(
+        CoreAudioSettings=lambda **kw: kw,
+        InputStream=lambda **kw: device.opened("input", kw, FakeStream(kw, uid=uid)),
+    )
+    speech_sd = SimpleNamespace(OutputStream=lambda **kw: device.opened("output", kw, FakeStream(kw, uid=uid)))
+    speech = MacOSSpeechPlaybackAdapter(sounddevice_module=speech_sd, current_output_resolver=lambda: 7)
+
+    def start_meeting():
+        events: list = []
+        source = MacMicSource(permission=lambda: PermissionState.GRANTED, resolve=lambda sel: (), sd_module=meeting_sd)
+        source.start(origin_ns=0, on_audio=lambda *a: None, on_event=events.append)
+        return source, events
+
+    def play_speech():
+        # A headset is one device for mic and speaker; Supertonic and Kokoro rates.
+        for rate in (44_100, 24_000):
+            speech.open_output_stream(rate).close_once()
+
+    # A meeting is recording when dictation starts, then a reply is spoken.
+    meeting, events = start_meeting()
+    adapter = capture_stack.adapter()
+    session = _start(adapter, CaptureRequest("over-meeting", 1))
+    play_speech()
+    assert adapter.stop_capture(session).failure is None
+    assert events == []
+    meeting.stop()
+
+    # Dictation is recording when a meeting starts, then a reply is spoken.
+    session = _start(adapter, CaptureRequest("under-meeting", 2))
+    meeting, events = start_meeting()
+    play_speech()
+    assert events == []
+    assert adapter.stop_capture(session).failure is None
+    meeting.stop()
+    speech.close()

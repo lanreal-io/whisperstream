@@ -360,7 +360,7 @@ class MacOSSpeechPlaybackAdapter:
                 raise RuntimeError("speech playback adapter is closed")
         if sample_rate < 1:
             raise ValueError("invalid speech sample rate")
-        from .macos_capture import portaudio_open_guard
+        from .macos_capture import PORTAUDIO_BLOCK_FRAMES, PORTAUDIO_LATENCY, portaudio_open_guard
 
         native_stream = None
         try:
@@ -375,6 +375,10 @@ class MacOSSpeechPlaybackAdapter:
                     channels=1,
                     dtype="float32",
                     device=device,
+                    # A headset is one device for mic and speaker: a
+                    # different size would stop dictation or a meeting mic.
+                    blocksize=PORTAUDIO_BLOCK_FRAMES,
+                    latency=PORTAUDIO_LATENCY,
                 )
             native_stream.start()
             return _OwnedOutputStream(native_stream, sample_rate)

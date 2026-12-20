@@ -623,9 +623,12 @@ class FakeSd:
         self.settings.append(kwargs)
         return kwargs
 
-    def InputStream(self, *, samplerate, channels, dtype, device, blocksize, callback, finished_callback, extra_settings):  # noqa: N802
+    def InputStream(self, *, samplerate, channels, dtype, device, blocksize, latency, callback, finished_callback, extra_settings):  # noqa: N802
+        from whisperstream.macos_capture import PORTAUDIO_BLOCK_FRAMES, PORTAUDIO_LATENCY
+
         assert (samplerate, channels, dtype) == (16_000, 1, "float32")
-        assert blocksize == 320  # 20 ms callbacks, not CoreAudio's ~15-frame default
+        # One device buffer size shared with dictation and speech output.
+        assert (blocksize, latency) == (PORTAUDIO_BLOCK_FRAMES, PORTAUDIO_LATENCY)
         assert extra_settings["change_device_parameters"] is False
         stream = FakeStream(self, device, callback, finished_callback)
         stream.sd_fail = self.fail

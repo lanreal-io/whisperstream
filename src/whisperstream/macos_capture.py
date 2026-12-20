@@ -56,6 +56,22 @@ from whisperstream.permission_contract import PermissionKind, PermissionState
 
 logger = logging.getLogger(__name__)
 
+# Every PortAudio stream this process opens on Mac (dictation, meeting mic,
+# speech output) requests the same device IO buffer size. PortAudio writes it
+# to the device on every open, and CoreAudio holds one size per device for the
+# whole process: a stream already running on that device stops for good when
+# another open changes the size under it. A headset is one device for mic and
+# speaker, so speech output counts too.
+#
+# PortAudio sizes the device buffer as the smallest multiple of the block that
+# covers suggested latency x sample rate, so the default latency gives 512 at
+# 16 kHz but 1024 or more at 44.1 kHz. Zero latency pins it to exactly one
+# block at every rate. 512 frames is CoreAudio's usual IO size; it gives 32 ms
+# capture callbacks and leaves blocking speech output a ring of three blocks
+# (2048 frames).
+PORTAUDIO_BLOCK_FRAMES = 512
+PORTAUDIO_LATENCY = 0.0
+
 _CORE_AUDIO_FRAMEWORK = Path(
     "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"
 )
@@ -975,11 +991,6 @@ class MacosCaptureAdapter:
         return sd.CoreAudioSettings(change_device_parameters=False,
                                    fail_if_conversion_required=False, conversion_quality="max")
 
-    def _check_canonical_format(self, device_index):
-        sd.check_input_settings(device=device_index, channels=CAPTURE_CHANNELS,
-                                dtype=CAPTURE_DTYPE, samplerate=CAPTURE_SAMPLE_RATE,
-                                extra_settings=self._coreaudio_settings())
-
     def _close_native(self, ctx, *, stop):
         stream = ctx.stream
         if stream is None:
@@ -1015,11 +1026,15 @@ class MacosCaptureAdapter:
             raise AudioCaptureError(CaptureFailure.TIMEOUT)
         token = object()
         ctx.token = token
+        # No separate format check first: PortAudio's CoreAudio format check
+        # opens the device with its own buffer size, which stops a meeting
+        # microphone already running on it. The open validates the same
+        # parameters, and the rate and UID checks below confirm the result.
         with portaudio_open_guard():
-            self._check_canonical_format(index)
             ctx.stream = sd.InputStream(
                 samplerate=CAPTURE_SAMPLE_RATE, channels=CAPTURE_CHANNELS,
                 dtype=CAPTURE_DTYPE, device=index,
+                blocksize=PORTAUDIO_BLOCK_FRAMES, latency=PORTAUDIO_LATENCY,
                 callback=lambda *args: self._stream_callback(ctx, token, *args),
                 finished_callback=lambda: self._finished(ctx, token),
                 extra_settings=self._coreaudio_settings())
