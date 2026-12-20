@@ -162,6 +162,17 @@ def capture_stack(monkeypatch):
 
     monkeypatch.setattr(capture_module.sd, "check_input_settings", check_input_settings)
     monkeypatch.setattr(capture_module.sd, "InputStream", input_stream)
+    # Never reinitialize the real PortAudio from a unit test. A test that
+    # simulates a stale device list replaces ``state.refresh``.
+    state.refresh = lambda: True
+    state.refreshes = 0
+    monkeypatch.setattr(capture_module, "_portaudio_coreaudio_view", None)
+
+    def refresh() -> bool:
+        state.refreshes += 1
+        return state.refresh()
+
+    monkeypatch.setattr(capture_module, "_reload_locked", refresh)
 
     adapters = []
 
@@ -337,6 +348,272 @@ def test_remembered_selection_missing_and_open_failure_fallback(capture_stack) -
     adapter.cancel_capture(fallback)
 
 
+def _simulate_reenumerated_built_in(state) -> None:
+    """The built-in mic's cached PortAudio entry (index 7) now fails to open,
+    as after a USB re-enumeration gives it a new CoreAudio ID (#107). A
+    PortAudio reload lists it again under a new index."""
+    state.fail_start.add(7)
+
+    def reload() -> bool:
+        state.portaudio = (dict(state.portaudio[0], index=11), state.portaudio[1])
+        state.uid_by_index[11] = state.uid_by_index[7]
+        state.default_index = 11
+        return True
+
+    state.refresh = reload
+
+
+def _reconciled_adapter(capture_stack):
+    """An adapter whose first-use PortAudio reload has already happened."""
+    adapter = capture_stack.adapter()
+    adapter.enumerate_input_devices()
+    assert capture_stack.state.refreshes == 1
+    capture_stack.state.refreshes = 0
+    return adapter
+
+
+@pytest.mark.parametrize("legacy_name", [None, "Built-in Test Input"])
+def test_stale_portaudio_device_list_is_reloaded_and_retried(
+    capture_stack, legacy_name
+) -> None:
+    adapter = _reconciled_adapter(capture_stack)
+    _simulate_reenumerated_built_in(capture_stack.state)
+
+    session = _start(
+        adapter,
+        CaptureRequest("stale", 30, selection=CaptureSelection(legacy_name=legacy_name)),
+    )
+
+    assert capture_stack.state.refreshes == 1
+    opened = capture_stack.created[-1]
+    assert opened.started and not opened.closed
+    assert all(stream.closed for stream in capture_stack.created[:-1])
+    if legacy_name is None:
+        assert opened.kwargs["device"] is None
+        assert session.selection_resolution is CaptureSelectionResolution.SYSTEM_DEFAULT
+    else:
+        assert opened.kwargs["device"] == 11
+        assert session.selection_resolution is CaptureSelectionResolution.SELECTED
+    adapter.cancel_capture(session)
+    # A later recording uses the reloaded list without another reload.
+    _start(adapter, CaptureRequest("after", 31))
+    assert capture_stack.state.refreshes == 1
+
+
+def test_stale_device_stays_failed_when_reload_is_refused(capture_stack) -> None:
+    """With another stream open, the reload is refused and the open fails as
+    before rather than cutting that stream off."""
+    adapter = _reconciled_adapter(capture_stack)
+    _simulate_reenumerated_built_in(capture_stack.state)
+    capture_stack.state.refresh = lambda: False
+
+    outcome = adapter.start_capture(CaptureRequest("refused", 32))
+
+    assert outcome.failure is CaptureFailure.OPEN_FAILED
+    assert capture_stack.state.refreshes == 1
+    assert len(capture_stack.created) == 1 and capture_stack.created[0].closed
+    assert adapter.capture_available
+
+
+def test_changed_default_input_reloads_portaudio_before_opening(capture_stack) -> None:
+    """PortAudio keeps the default input it loaded with; a default changed in
+    System Settings must not keep recording the old mic."""
+    adapter = _reconciled_adapter(capture_stack)
+    state = capture_stack.state
+    capture_stack.bridge.devices = (
+        replace(capture_stack.built_in, is_default=False),
+        replace(capture_stack.virtual, is_default=True),
+    )
+
+    def reload() -> bool:
+        state.portaudio = (
+            dict(state.portaudio[0], is_portaudio_default=False),
+            dict(state.portaudio[1], is_portaudio_default=True),
+        )
+        state.default_index = 9
+        return True
+
+    state.refresh = reload
+    session = _start(adapter)
+
+    assert state.refreshes == 1
+    assert len(capture_stack.created) == 1  # no failed open first
+    assert capture_stack.created[0].uid == capture_stack.virtual.uid
+    assert session.device_id == next(
+        device.logical_id
+        for device in adapter.enumerate_input_devices().devices
+        if device.display_name == capture_stack.virtual.name
+    )
+    adapter.cancel_capture(session)
+    # Nothing changed since, so the next recording does not reload again.
+    adapter.cancel_capture(_start(adapter, CaptureRequest("again", 41)))
+    assert state.refreshes == 1
+
+
+def test_new_coreaudio_device_reloads_and_refused_reload_is_retried(capture_stack) -> None:
+    adapter = _reconciled_adapter(capture_stack)
+    state = capture_stack.state
+    usb = replace(capture_stack.virtual, object_id=303, uid="reviewed-coreaudio-uid-usb",
+                  name="Reviewed USB Input")
+    capture_stack.bridge.devices = (*capture_stack.bridge.devices, usb)
+    state.refresh = lambda: False  # a stream is open elsewhere
+
+    assert usb.name not in {
+        device.display_name for device in adapter.enumerate_input_devices().devices
+    }
+    assert state.refreshes == 1
+
+    def reload() -> bool:
+        state.portaudio = (*state.portaudio, dict(state.portaudio[1], index=12, name=usb.name))
+        state.uid_by_index[12] = usb.uid
+        return True
+
+    state.refresh = reload
+    assert usb.name in {
+        device.display_name for device in adapter.enumerate_input_devices().devices
+    }
+    assert state.refreshes == 2
+    adapter.enumerate_input_devices()
+    assert state.refreshes == 2
+
+
+_REAL_RELOAD = capture_module._reload_locked
+
+
+def _fake_portaudio_lifecycle(monkeypatch, calls: list[str]) -> None:
+    """Record PortAudio reloads instead of running them, tracking ``_initialized``."""
+    monkeypatch.setattr(capture_module, "_open_portaudio_streams", lambda: 0)
+    monkeypatch.setattr(capture_module.sd, "_initialized", 1)
+
+    def terminate() -> None:
+        calls.append("terminate")
+        capture_module.sd._initialized = 0
+
+    def initialize() -> None:
+        calls.append("initialize")
+        capture_module.sd._initialized = 1
+
+    monkeypatch.setattr(capture_module.sd, "_terminate", terminate)
+    monkeypatch.setattr(capture_module.sd, "_initialize", initialize)
+
+
+def assert_portaudio_reload_refused(monkeypatch) -> None:
+    """No path may reinitialize PortAudio once capture has quarantined."""
+    calls: list[str] = []
+    _fake_portaudio_lifecycle(monkeypatch, calls)
+    monkeypatch.setattr(capture_module, "_reload_locked", _REAL_RELOAD)
+    monkeypatch.setattr(capture_module, "_portaudio_coreaudio_view", None)
+    assert capture_module._portaudio_opens_in_flight == 0
+    assert capture_module.refresh_portaudio_devices() is False
+    devices = (SimpleNamespace(object_id=1, is_default=True),)
+    monkeypatch.setattr(capture_module, "_portaudio_inputs", lambda: ())
+    capture_module._portaudio_inputs_in_step(devices)
+    assert calls == []
+
+
+def test_concurrent_first_resolutions_reload_once_and_never_under_a_query(monkeypatch) -> None:
+    calls: list[str] = []
+    _fake_portaudio_lifecycle(monkeypatch, calls)
+    monkeypatch.setattr(capture_module, "_portaudio_coreaudio_view", None)
+    querying = 0
+    overlaps: list[str] = []
+
+    def terminate() -> None:
+        if querying:
+            overlaps.append("terminate during query")
+        calls.append("terminate")
+        threading.Event().wait(0.02)
+
+    def query() -> tuple:
+        nonlocal querying
+        querying += 1
+        threading.Event().wait(0.02)
+        querying -= 1
+        return ()
+
+    monkeypatch.setattr(capture_module.sd, "_terminate", terminate)
+    monkeypatch.setattr(capture_module, "_portaudio_inputs", query)
+    devices = (SimpleNamespace(object_id=1, is_default=True),)
+    barrier = threading.Barrier(2)
+
+    def resolve() -> None:
+        barrier.wait()
+        capture_module._portaudio_inputs_in_step(devices)
+
+    threads = [threading.Thread(target=resolve) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(2)
+    assert calls == ["terminate", "initialize"]
+    assert overlaps == []
+
+
+def test_portaudio_reload_waits_for_an_open_in_flight(monkeypatch) -> None:
+    calls: list[str] = []
+    _fake_portaudio_lifecycle(monkeypatch, calls)
+    # The stream does not count as open until Pa_OpenStream returns.
+    with capture_module.portaudio_open_guard():
+        assert capture_module.refresh_portaudio_devices() is False
+    assert calls == []
+    assert capture_module.refresh_portaudio_devices() is True
+    assert calls == ["terminate", "initialize"]
+
+
+def test_portaudio_left_uninitialized_is_repaired_at_next_resolution(monkeypatch) -> None:
+    calls: list[str] = []
+    _fake_portaudio_lifecycle(monkeypatch, calls)
+    monkeypatch.setattr(capture_module, "_portaudio_coreaudio_view", None)
+    monkeypatch.setattr(capture_module, "_portaudio_inputs", lambda: ())
+    devices = (SimpleNamespace(object_id=1, is_default=True),)
+    capture_module._portaudio_inputs_in_step(devices)
+    assert calls == ["terminate", "initialize"]
+
+    def failing_initialize() -> None:
+        calls.append("initialize failed")
+        raise capture_module.sd.PortAudioError("synthetic init failure")
+
+    monkeypatch.setattr(capture_module.sd, "_initialize", failing_initialize)
+    assert capture_module.refresh_portaudio_devices() is False
+    assert capture_module.sd._initialized == 0
+
+    monkeypatch.setattr(
+        capture_module.sd, "_initialize",
+        lambda: calls.append("initialize") or setattr(capture_module.sd, "_initialized", 1),
+    )
+    capture_module._portaudio_inputs_in_step(devices)  # CoreAudio unchanged
+    assert calls[-1] == "initialize"
+    assert capture_module.sd._initialized == 1
+
+
+def test_portaudio_reload_only_runs_with_no_stream_open(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(capture_module.sd, "_terminate", lambda: calls.append("terminate"))
+    monkeypatch.setattr(capture_module.sd, "_initialize", lambda: calls.append("initialize"))
+    monkeypatch.setattr(capture_module.sd, "_initialized", 1)
+
+    ffi = capture_module.sd._ffi
+    baseline = capture_module._open_portaudio_streams()
+    # A stream whose open failed keeps a placeholder pointer; it is not open.
+    failed_open = object.__new__(capture_module.sd.InputStream)
+    failed_open._ptr = ffi.new("PaStream **")
+    assert capture_module._open_portaudio_streams() == baseline
+    # A stream that is still open, such as a meeting microphone, blocks it.
+    open_stream = object.__new__(capture_module.sd.InputStream)
+    open_stream._ptr = ffi.cast("PaStream *", 1)
+    try:
+        assert capture_module._open_portaudio_streams() == baseline + 1
+        assert capture_module.refresh_portaudio_devices() is False
+        assert calls == []
+    finally:
+        open_stream._ptr = ffi.NULL
+    del open_stream, failed_open
+
+    monkeypatch.setattr(capture_module, "_open_portaudio_streams", lambda: 0)
+    assert capture_module.refresh_portaudio_devices() is True
+    assert calls == ["terminate", "initialize"]
+
+
 def test_open_failure_retains_unclean_stream_and_blocks_next_start(
     monkeypatch,
     capture_stack,
@@ -493,6 +770,7 @@ def test_cancel_stale_generation_device_loss_and_callback_failure_close(capture_
 
 
 def test_device_loss_close_failure_is_authoritative_and_quarantined(
+    monkeypatch,
     capture_stack,
 ) -> None:
     adapter = capture_stack.adapter()
@@ -526,6 +804,7 @@ def test_device_loss_close_failure_is_authoritative_and_quarantined(
     assert attempts == 1
     assert adapter.active_session is session
     assert adapter.stream_open
+    assert_portaudio_reload_refused(monkeypatch)
 
 
 def test_device_loss_worker_timeout_is_authoritative_and_quarantined(

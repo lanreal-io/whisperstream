@@ -360,17 +360,22 @@ class MacOSSpeechPlaybackAdapter:
                 raise RuntimeError("speech playback adapter is closed")
         if sample_rate < 1:
             raise ValueError("invalid speech sample rate")
-        device = self._current_output_resolver()
-        if device is None:
-            raise RuntimeError("current Core Audio output is unavailable")
+        from .macos_capture import portaudio_open_guard
+
         native_stream = None
         try:
-            native_stream = self._sd.OutputStream(  # type: ignore[attr-defined]
-                samplerate=sample_rate,
-                channels=1,
-                dtype="float32",
-                device=device,
-            )
+            # Capture may reload PortAudio's device list; not while this
+            # resolves an output index and opens it.
+            with portaudio_open_guard():
+                device = self._current_output_resolver()
+                if device is None:
+                    raise RuntimeError("current Core Audio output is unavailable")
+                native_stream = self._sd.OutputStream(  # type: ignore[attr-defined]
+                    samplerate=sample_rate,
+                    channels=1,
+                    dtype="float32",
+                    device=device,
+                )
             native_stream.start()
             return _OwnedOutputStream(native_stream, sample_rate)
         except Exception:

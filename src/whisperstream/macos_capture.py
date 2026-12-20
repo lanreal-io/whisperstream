@@ -13,15 +13,17 @@ granted.
 from __future__ import annotations
 
 import ctypes
+import gc
 import hashlib
 import logging
 import platform
 import queue
 import threading
 from collections import defaultdict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Iterator, Protocol
 
 import numpy as np
 import sounddevice as sd
@@ -445,17 +447,132 @@ def _portaudio_inputs() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+# Guards PortAudio reloads, the device-list reads that a reload would free, and
+# the state below.
+_PORTAUDIO_REFRESH_LOCK = threading.Lock()
+# CoreAudio's device IDs and default input when PortAudio last loaded its list
+# from this module; None until the first reconcile in this process.
+_portaudio_coreaudio_view: tuple[frozenset[int], int | None] | None = None
+# Native opens in progress on any thread; a reload waits for the next resolution.
+_portaudio_opens_in_flight = 0
+# Set for the rest of the process once capture quarantines: native resources
+# are uncertain, so PortAudio must not be reinitialized under them.
+_portaudio_quarantined = False
+
+
+@contextmanager
+def portaudio_open_guard() -> Iterator[None]:
+    """Mark a native PortAudio device query or stream open as in progress.
+
+    A stream counts as open only once ``Pa_OpenStream`` returns, so the span
+    from resolving a device index to that return is covered here instead.
+    """
+    global _portaudio_opens_in_flight
+    with _PORTAUDIO_REFRESH_LOCK:
+        _portaudio_opens_in_flight += 1
+    try:
+        yield
+    finally:
+        with _PORTAUDIO_REFRESH_LOCK:
+            _portaudio_opens_in_flight -= 1
+
+
+def _open_portaudio_streams() -> int:
+    """Count sounddevice streams in this process that are still open.
+
+    Found by scanning live objects so that every opener (dictation, the
+    meeting microphone, Agent Speak output) counts without registering. A
+    stream whose open failed keeps a ``PaStream **`` placeholder (and can stay
+    alive in the exception's traceback), so only a ``PaStream *`` counts.
+    """
+    opened = sd._ffi.typeof("PaStream *")
+    return sum(
+        1
+        for obj in gc.get_objects()
+        if isinstance(obj, sd._StreamBase)
+        and obj._ptr != sd._ffi.NULL
+        and sd._ffi.typeof(obj._ptr) == opened
+    )
+
+
+def _reload_locked() -> bool:
+    """Reinitialize PortAudio; the caller holds ``_PORTAUDIO_REFRESH_LOCK``."""
+    if _portaudio_quarantined:
+        logger.info("audio device refresh skipped reason=quarantined")
+        return False
+    if _portaudio_opens_in_flight:
+        logger.info("audio device refresh skipped opens_in_flight=%d", _portaudio_opens_in_flight)
+        return False
+    open_streams = _open_portaudio_streams()
+    if open_streams:
+        logger.info("audio device refresh skipped open_streams=%d", open_streams)
+        return False
+    try:
+        if sd._initialized:
+            sd._terminate()
+        sd._initialize()
+    except Exception as exc:
+        logger.warning("audio device refresh failed reason=%s", type(exc).__name__)
+        return False
+    logger.info("audio device refresh reinitialized portaudio")
+    return True
+
+
+def refresh_portaudio_devices() -> bool:
+    """Reinitialize PortAudio so it re-reads CoreAudio's device list.
+
+    PortAudio snapshots each device's CoreAudio ID when it initializes. A mic
+    that re-enumerates (an unplug, or a USB hub or display waking from sleep)
+    gets a new ID, so opens of the stale entry fail until PortAudio reloads.
+    Terminating PortAudio closes every stream in the process, so this does
+    nothing and returns False while any stream (such as a meeting microphone)
+    is open or opening, or after capture has quarantined. Call it only before
+    resolving a device or after an open failed.
+    """
+    with _PORTAUDIO_REFRESH_LOCK:
+        return _reload_locked()
+
+
+def _latch_portaudio_quarantine() -> None:
+    global _portaudio_quarantined
+    _portaudio_quarantined = True
+
+
+def _portaudio_inputs_in_step(
+    devices: tuple[_CoreAudioDevice, ...],
+) -> tuple[dict[str, object], ...]:
+    """Read PortAudio's inputs, reloading first if CoreAudio has changed.
+
+    PortAudio keeps the device list and default input it saw when it loaded,
+    so without a reload a newly connected mic stays hidden and a default input
+    changed in System Settings keeps opening the old one. The first call in a
+    process reloads, because PortAudio loaded at import with an unknown view,
+    and a PortAudio left uninitialized by a failed reload is repaired. A
+    refused reload (a stream is open or opening) is retried on the next call.
+    """
+    global _portaudio_coreaudio_view
+    view = (
+        frozenset(device.object_id for device in devices),
+        next((device.object_id for device in devices if device.is_default), None),
+    )
+    with _PORTAUDIO_REFRESH_LOCK:
+        if (view != _portaudio_coreaudio_view or not sd._initialized) and _reload_locked():
+            _portaudio_coreaudio_view = view
+        return _portaudio_inputs()
+
+
 def _query_native_input_devices(
     bridge: _CoreAudioBridge,
 ) -> tuple[_NativeInputDevice, ...]:
+    core_devices = tuple(bridge.enumerate_devices())
+    portaudio = _portaudio_inputs_in_step(core_devices)
     core_by_name: dict[str, list[_CoreAudioDevice]] = defaultdict(list)
-    for device in bridge.enumerate_devices():
+    for device in core_devices:
         core_by_name[device.name.casefold()].append(device)
     for devices in core_by_name.values():
         devices.sort(key=lambda device: device.object_id)
 
     used_uids: set[str] = set()
-    portaudio = _portaudio_inputs()
     records: list[_NativeInputDevice] = []
     for info in portaudio:
         candidates = [
@@ -647,6 +764,10 @@ class MacosCaptureAdapter:
         self._worker = None
         self._shutdown_queued = False
 
+    def _quarantine(self) -> None:
+        self._quarantined = True
+        _latch_portaudio_quarantine()
+
     @property
     def capture_available(self) -> bool:
         with self._state_lock:
@@ -699,7 +820,7 @@ class MacosCaptureAdapter:
                 # retry native work after an unexpected owner failure.
                 logger.warning("audio owner failed reason=%s", type(exc).__name__)
                 with self._state_lock:
-                    self._quarantined = True
+                    self._quarantine()
                     ctx.abandoned = True
                     ctx.start_result = ctx.start_result or CaptureStartOutcome(failure=CaptureFailure.NATIVE_ERROR)
                     ctx.result = ctx.result or self._completion(ctx, CaptureFailure.CLEANUP_FAILED)
@@ -882,7 +1003,7 @@ class MacosCaptureAdapter:
         except Exception as exc:
             logger.warning("audio native close failed reason=%s", type(exc).__name__)
             with self._state_lock:
-                self._quarantined = True
+                self._quarantine()
                 ctx.release_uncertain = True
                 ctx.abandoned = True
             return CaptureFailure.CLEANUP_FAILED
@@ -892,15 +1013,16 @@ class MacosCaptureAdapter:
     def _open_one(self, ctx, index, expected_uid):
         if ctx.abandoned or self._quarantined:
             raise AudioCaptureError(CaptureFailure.TIMEOUT)
-        self._check_canonical_format(index)
         token = object()
         ctx.token = token
-        ctx.stream = sd.InputStream(
-            samplerate=CAPTURE_SAMPLE_RATE, channels=CAPTURE_CHANNELS,
-            dtype=CAPTURE_DTYPE, device=index,
-            callback=lambda *args: self._stream_callback(ctx, token, *args),
-            finished_callback=lambda: self._finished(ctx, token),
-            extra_settings=self._coreaudio_settings())
+        with portaudio_open_guard():
+            self._check_canonical_format(index)
+            ctx.stream = sd.InputStream(
+                samplerate=CAPTURE_SAMPLE_RATE, channels=CAPTURE_CHANNELS,
+                dtype=CAPTURE_DTYPE, device=index,
+                callback=lambda *args: self._stream_callback(ctx, token, *args),
+                finished_callback=lambda: self._finished(ctx, token),
+                extra_settings=self._coreaudio_settings())
         if ctx.abandoned:
             raise AudioCaptureError(CaptureFailure.TIMEOUT)
         ctx.stream.start()
@@ -912,6 +1034,23 @@ class MacosCaptureAdapter:
         if expected_uid is not None and actual != expected_uid:
             raise RuntimeError("PortAudio opened a different CoreAudio device")
         return actual
+
+    def _open_candidates(self, ctx, selected, resolution):
+        candidates = [(i, selected.uid) for i in selected.candidate_indices] if selected else []
+        candidates.append((None, None))
+        for index, uid in candidates:
+            try:
+                actual = self._open_one(ctx, index, uid)
+                if selected and index is None:
+                    resolution = CaptureSelectionResolution.FALLBACK_OPEN_FAILED
+                return actual, resolution
+            except Exception:
+                # Retire this candidate's callbacks before partial close.
+                ctx.token = object()
+                cleanup = self._close_native(ctx, stop=False)
+                if cleanup or ctx.abandoned or (index, uid) == candidates[-1]:
+                    raise
+        raise AssertionError("unreachable: the default candidate always ends the loop")
 
     def _open(self, ctx):
         failure = None
@@ -929,20 +1068,20 @@ class MacosCaptureAdapter:
                 ctx.chunk_worker.start()
             samples = int(round(self.sample_rate * self._preview_max_duration))
             ctx.ring = _PreviewAudioRing(samples) if ctx.preview and samples > 0 else None
-            candidates = [(i, selected.uid) for i in selected.candidate_indices] if selected else []
-            candidates.append((None, None))
-            for index, uid in candidates:
-                try:
-                    actual = self._open_one(ctx, index, uid)
-                    if selected and index is None:
-                        resolution = CaptureSelectionResolution.FALLBACK_OPEN_FAILED
-                    break
-                except Exception:
-                    # Retire this candidate's callbacks before partial close.
-                    ctx.token = object()
-                    cleanup = self._close_native(ctx, stop=False)
-                    if cleanup or ctx.abandoned or (index, uid) == candidates[-1]:
-                        raise
+            try:
+                actual, resolution = self._open_candidates(ctx, selected, resolution)
+            except Exception as exc:
+                # PortAudio may be holding a stale CoreAudio ID for a mic that
+                # re-enumerated (#107). Reload its device list once, when no
+                # other stream would be cut off, and resolve again.
+                if (isinstance(exc, AudioCaptureError) or ctx.abandoned
+                        or ctx.release_uncertain or self._quarantined
+                        or not refresh_portaudio_devices()):
+                    raise
+                logger.info("audio capture retrying after device refresh reason=%s",
+                            type(exc).__name__)
+                selected, _, resolution = self._resolve_request(ctx.request)
+                actual, resolution = self._open_candidates(ctx, selected, resolution)
             with self._state_lock:
                 if ctx.abandoned:
                     raise AudioCaptureError(CaptureFailure.TIMEOUT)
@@ -993,7 +1132,7 @@ class MacosCaptureAdapter:
                 if not ctx.open_done.is_set():
                     ctx.abandoned = True
                     ctx.armed = False
-                    self._quarantined = True
+                    self._quarantine()
                     ctx.start_result = CaptureStartOutcome(failure=CaptureFailure.TIMEOUT)
         return ctx.start_result
 
@@ -1050,7 +1189,7 @@ class MacosCaptureAdapter:
         if not ctx.done.wait(CAPTURE_STOP_TIMEOUT_SECONDS):
             with self._state_lock:
                 if ctx.result is None:
-                    self._quarantined = True
+                    self._quarantine()
                     ctx.abandoned = True
                     ctx.armed = False
                     ctx.result = self._completion(ctx, CaptureFailure.TIMEOUT)
@@ -1104,7 +1243,7 @@ class MacosCaptureAdapter:
             if ctx and not ctx.open_done.is_set():
                 ctx.abandoned = True
                 ctx.armed = False
-                self._quarantined = True
+                self._quarantine()
             unavailable = self._quarantined
         if ctx and ctx.session and not unavailable:
             self.cancel_capture(ctx.session)

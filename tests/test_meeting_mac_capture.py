@@ -739,9 +739,36 @@ def test_mac_mic_without_timing_info_falls_back_to_arrival():
 
 def test_mac_mic_raises_when_nothing_opens():
     sd = FakeSd(fail={None})
-    source = MacMicSource(permission=lambda: PermissionState.GRANTED, resolve=lambda sel: (), sd_module=sd)
+    refreshes = []
+    source = MacMicSource(permission=lambda: PermissionState.GRANTED, resolve=lambda sel: (),
+                          refresh=lambda: refreshes.append(1) or False, sd_module=sd)
     with pytest.raises(RuntimeError):
         source.start(origin_ns=0, on_audio=lambda *a: None, on_event=lambda e: None)
+    # The reload was refused (another stream open), so nothing reopened.
+    assert refreshes == [1] and [s.device for s in sd.streams] == [None]
+
+
+def test_mac_mic_reloads_a_stale_device_list_and_retries():
+    """A mic that re-enumerated (#107) fails to open from PortAudio's cached
+    list; one reload re-resolves the selection and the meeting starts."""
+    sd = FakeSd(fail={3, None})
+    resolved = iter([(3,), (5,)])
+
+    def reload() -> bool:
+        sd.fail.clear()
+        return True
+
+    source = MacMicSource(
+        CaptureSelection(preferred_id="macos-input-abc"),
+        permission=lambda: PermissionState.GRANTED,
+        resolve=lambda sel: next(resolved),
+        refresh=reload,
+        sd_module=sd,
+    )
+    source.start(origin_ns=0, on_audio=lambda *a: None, on_event=lambda e: None)
+    assert [s.device for s in sd.streams] == [3, None, 5]
+    assert sd.streams[0].closed and sd.streams[1].closed and not sd.streams[2].closed
+    source.stop()
 
 
 class FakeReader:
@@ -1210,6 +1237,7 @@ def test_mac_switch_mic_does_not_fall_back_to_the_default():
         CaptureSelection(preferred_id="macos-input-abc"),
         permission=lambda: PermissionState.GRANTED,
         resolve=lambda sel: (3,),
+        refresh=lambda: False,
         sd_module=sd,
         fallback_to_default=False,
     )
@@ -1219,8 +1247,8 @@ def test_mac_switch_mic_does_not_fall_back_to_the_default():
     # A chosen device that is not connected fails too.
     missing = MacMicSource(
         CaptureSelection(preferred_id="macos-input-gone"),
-        permission=lambda: PermissionState.GRANTED, resolve=lambda sel: (), sd_module=FakeSd(),
-        fallback_to_default=False,
+        permission=lambda: PermissionState.GRANTED, resolve=lambda sel: (), refresh=lambda: False,
+        sd_module=FakeSd(), fallback_to_default=False,
     )
     with pytest.raises(RuntimeError):
         missing.start(origin_ns=0, on_audio=lambda *a: None, on_event=lambda e: None)

@@ -1,7 +1,7 @@
 """Deterministic Mac terminal ownership regressions, without native audio."""
 import threading
 import numpy as np
-from tests.test_macos_capture_adapter import capture_stack, _start
+from tests.test_macos_capture_adapter import assert_portaudio_reload_refused, capture_stack, _start
 from whisperstream import macos_capture as module
 from whisperstream.capture_contract import CaptureRequest, CaptureFailure, CaptureCompletionStatus
 
@@ -125,6 +125,7 @@ def test_abandoned_open_is_never_published_and_late_resource_is_closed(capture_s
     assert adapter.active_session is None
     assert capture_stack.created[-1].closed
     assert calls == (['start'] if block_start else [])
+    assert_portaudio_reload_refused(monkeypatch)
     assert adapter.start_capture(CaptureRequest('successor', 2)).failure
 
 
