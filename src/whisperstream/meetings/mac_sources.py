@@ -157,11 +157,6 @@ def _resolve_mac_mic(selection: Any) -> tuple[int, ...]:
     return tuple(chosen.candidate_indices) if chosen is not None else ()
 
 
-# 20 ms blocks keep the callback at 50 Hz (CoreAudio otherwise delivers about
-# 15 frames, roughly 1000 Python callbacks a second).
-MIC_BLOCK_SAMPLES = 320
-
-
 def _capture_ns(time_info: Any, now_ns: int) -> int | None:
     """A block's first-sample capture time on the session clock, if PortAudio says.
 
@@ -266,7 +261,7 @@ class MacMicSource:
 
     @staticmethod
     def _open(sd: Any, device: int | None, callback: Any, finished: Any) -> Any:
-        from ..macos_capture import portaudio_open_guard
+        from ..macos_capture import PORTAUDIO_BLOCK_FRAMES, PORTAUDIO_LATENCY, portaudio_open_guard
 
         settings = sd.CoreAudioSettings(
             change_device_parameters=False, fail_if_conversion_required=False, conversion_quality="max"
@@ -274,7 +269,8 @@ class MacMicSource:
         with portaudio_open_guard():  # no PortAudio reload until the stream exists
             stream = sd.InputStream(
                 samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device,
-                blocksize=MIC_BLOCK_SAMPLES,
+                # Shared with dictation: a different size would stop it.
+                blocksize=PORTAUDIO_BLOCK_FRAMES, latency=PORTAUDIO_LATENCY,
                 callback=callback, finished_callback=finished, extra_settings=settings,
             )
         try:
