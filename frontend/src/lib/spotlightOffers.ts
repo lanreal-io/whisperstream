@@ -62,6 +62,8 @@ export interface SpotlightNav {
   switchSttModel?: (artifact: ActiveSttArtifact) => void;
   /** Open a web page in the system browser. */
   openExternal?: (url: string) => void;
+  /** Open Meetings and set only the notes model, through its consent path. */
+  switchNotesModel?: (target: { provider: string; model: string }) => void;
 }
 
 export type SpotlightCta =
@@ -160,6 +162,7 @@ const CURRENT_GEMINI_MODELS = new Set([
   "gemini-3.7-flash",
   "gemini-3.8-flash",
   "gemini-4-hydrogen",
+  "gemini-4-helium",
   "gemini-3.5-flash",
   "gemini-3.1-pro-preview",
 ]);
@@ -237,6 +240,8 @@ const COHERE2_FROM_PARAKEET_MAC: SpotlightParagraph[] = [
 const joinParagraphs = (paragraphs: SpotlightParagraph[]) =>
   paragraphs.map((p) => (p.lead ? `${p.lead} ${p.text}` : p.text)).join(" ");
 
+export const NOTES_HELIUM_OFFER_ID = "meeting-notes-helium";
+
 /** The offer registry, priority-ordered. Copy is locked (see copy-review.md). */
 export const OFFERS: SpotlightOffer[] = [
   {
@@ -285,6 +290,28 @@ export const OFFERS: SpotlightOffer[] = [
       config.enhancement_provider === "gemini" &&
       !CURRENT_GEMINI_MODELS.has(config.enhancement_gemini_model),
     priority: 10,
+  },
+  {
+    id: NOTES_HELIUM_OFFER_ID,
+    eyebrow: "NEW",
+    headline: "Gemini 4 Helium",
+    body: "Your meeting notes use Gemini 4 Hydrogen. Helium writes more accurate notes at the same price.",
+    hero: createElement(MeetingNotesHero),
+    accent: "frost",
+    cta: {
+      kind: "deep-link",
+      label: "Switch to Helium",
+      run: (nav) => nav.switchNotesModel?.({ provider: "gemini", model: "gemini-4-helium" }),
+    },
+    // Only someone who chose Gemini 4 Hydrogen as the notes model. Notes that
+    // follow Enhancement are left alone: switching would change that choice.
+    targeting: ({ config, lockdown, meetingsAvailable }) =>
+      !lockdown &&
+      meetingsAvailable === true &&
+      config.meeting_notes_mode === "model" &&
+      config.meeting_notes_provider === "gemini" &&
+      config.meeting_notes_model === "gemini-4-hydrogen",
+    priority: 12,
   },
   {
     id: "meeting-notes",

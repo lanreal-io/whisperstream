@@ -509,3 +509,35 @@ describe("meeting indicator handoff", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("notes model request (Helium spotlight)", () => {
+  it("sets only the notes model through the consent path and confirms it", async () => {
+    const consent = await import("../lib/api/consent");
+    vi.spyOn(consent, "getBYOKConsentContext").mockResolvedValue({ has_consent: true } as never);
+    mocked.getNotesProfiles.mockResolvedValue({
+      profiles: [{ id: "meeting", name: "Meeting notes", kind: "cloud", provider: "gemini", model: "gemini-4-hydrogen", usable: true }],
+      default_id: "meeting",
+      notes_model: {
+        provider: "gemini",
+        model: "gemini-4-hydrogen",
+        enhancement: { kind: "cloud", provider: "gemini", model: "gemini-3.5-flash-lite" },
+        local_ready: true,
+        lockdown: false,
+        providers: [{ id: "gemini", models: [{ id: "gemini-4-helium", label: "Gemini 4 Helium", notes_recommended: true }] }],
+        recommended: { provider: "gemini", model: "gemini-4-helium", label: "Gemini 4 Helium" },
+        suggestion: null,
+        meeting_consent: null,
+      },
+    } as never);
+    const { onCommitConfig } = renderMeetings(IDLE, {
+      config: { ...CONFIG, meeting_notes_mode: "model", meeting_notes_provider: "gemini", meeting_notes_model: "gemini-4-hydrogen" } as AppConfig,
+      request: { view: { view: "list" }, nonce: 1, notesModel: { provider: "gemini", model: "gemini-4-helium" } },
+    });
+    expect(await screen.findByText("Notes model set to Gemini 4 Helium")).toBeTruthy();
+    expect(onCommitConfig).toHaveBeenCalledTimes(1);
+    const patch = onCommitConfig.mock.calls[0][0] as Partial<AppConfig>;
+    expect(patch.meeting_notes_provider).toBe("gemini");
+    expect(patch.meeting_notes_model).toBe("gemini-4-helium");
+    expect(Object.keys(patch).every((k) => k.startsWith("meeting_notes_"))).toBe(true);
+  });
+});

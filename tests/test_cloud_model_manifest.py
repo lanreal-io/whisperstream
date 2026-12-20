@@ -42,7 +42,8 @@ def _clear_memory_cache():
 def test_bundled_manifest_is_exact_locked_catalog():
     catalog = manifest.load_bundled_manifest()
     assert [[row["id"] for row in catalog[p]] for p in manifest.PROVIDERS] == [
-        ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-hydrogen"],
+        ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-hydrogen",
+         "gemini-4-helium"],
         ["gpt-5.6-luna", "gpt-5.6-terra"],
         ["claude-haiku-4-5-20251001", "claude-sonnet-5"],
     ]
@@ -170,10 +171,10 @@ def test_bundled_catalog_recommends_gpt_6_luna_on_a_chatgpt_plan():
     assert [r["id"] for r in catalog["openai"] if r.get("recommended")] == ["gpt-5.6-luna"]
 
 
-def test_bundled_catalog_recommends_gemini_4_hydrogen_for_notes_only():
-    # Owner pick 2026-11-13 (tuning phase 2): Hydrogen for notes; dictation's
+def test_bundled_catalog_recommends_gemini_4_helium_for_notes_only():
+    # Owner pick 2026-12-20 (was Hydrogen, 2026-11-13): Helium for notes; dictation's
     # recommendation is unchanged and no other provider recommends a notes model.
     catalog = manifest.load_bundled_manifest(app_version="2.0.0")
-    assert manifest.notes_recommended_row(catalog, "gemini")["id"] == "gemini-4-hydrogen"
+    assert manifest.notes_recommended_row(catalog, "gemini")["id"] == "gemini-4-helium"
     assert [r["id"] for r in catalog["gemini"] if r.get("recommended")] == ["gemini-3.5-flash-lite"]
     assert all(manifest.notes_recommended_row(catalog, p) is None for p in manifest.PROVIDERS if p != "gemini")

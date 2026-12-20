@@ -17,7 +17,7 @@ import { WhereBadge } from "./NotesProfileMenu";
 import { popSurface, useDismiss } from "./ui";
 
 // Who drafts meeting notes, separate from dictation: the notes model (option 1,
-// Gemini 4 Hydrogen until changed), Same as Enhancement (option 2) or Don't
+// Gemini 4 Helium until changed), Same as Enhancement (option 2) or Don't
 // draft notes (option 3). Shared by the first-visit setup, Meeting settings and
 // the Drafted by chip. Page-private to Meetings.
 
@@ -33,7 +33,7 @@ export interface NotesTarget {
 export const CUSTOMIZABLE_LABEL = "Customizable model (Gemma)";
 export const SAME_LABEL = "Same as Enhancement";
 export const OFF_LABEL = "Don't draft notes";
-const DEFAULT_TARGET: NotesTarget = { provider: "gemini", model: "gemini-4-hydrogen" };
+const DEFAULT_TARGET: NotesTarget = { provider: "gemini", model: "gemini-4-helium" };
 
 /** Providers whose model needs an API key in its own slot. */
 const KEYED = new Set(["gemini", "openai", "anthropic"]);
@@ -102,7 +102,8 @@ export function cloudModelLabel(info: NotesModelInfo | null, provider: string, m
   const row = info?.providers.find((p) => p.id === provider)?.models.find((m) => m.id === model);
   if (row) return row.label;
   if (info?.recommended?.provider === provider && info.recommended.model === model) return info.recommended.label;
-  if (provider === "gemini" && model === DEFAULT_TARGET.model) return "Gemini 4 Hydrogen";
+  if (provider === "gemini" && model === DEFAULT_TARGET.model) return "Gemini 4 Helium";
+  if (provider === "gemini" && model === "gemini-4-hydrogen") return "Gemini 4 Hydrogen";
   return model;
 }
 

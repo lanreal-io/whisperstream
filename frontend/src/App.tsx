@@ -2222,6 +2222,11 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     switchSttModel: (artifact) => {
       void handleSpotlightSttSwitch(artifact);
     },
+    // Meetings applies it through the notes model's own consent path.
+    switchNotesModel: (target) => {
+      setTab("meetings");
+      setMeetingsRequest((prev) => ({ view: { view: "list" }, notesModel: target, nonce: (prev?.nonce ?? 0) + 1 }));
+    },
     // A public announcement page. Opening it sends no user data, so it is
     // allowed under Lockdown (owner decision for the Transcribe 2 offers).
     openExternal: (url) => {
