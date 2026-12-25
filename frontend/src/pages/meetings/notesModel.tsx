@@ -33,7 +33,7 @@ export interface NotesTarget {
 export const CUSTOMIZABLE_LABEL = "Customizable model (Gemma)";
 export const SAME_LABEL = "Same as Enhancement";
 export const OFF_LABEL = "Don't draft notes";
-const DEFAULT_TARGET: NotesTarget = { provider: "gemini", model: "gemini-4-helium" };
+const DEFAULT_TARGET: NotesTarget = { provider: "gemini", model: "gemini-helium" };
 
 /** Providers whose model needs an API key in its own slot. */
 const KEYED = new Set(["gemini", "openai", "anthropic"]);

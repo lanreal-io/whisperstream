@@ -155,14 +155,15 @@ export function pickOffer(
  *  in `src/whisperstream/enhancement_models.py`. A user already on one of these
  *  is NOT "on an older Gemini model", so the "switch to 3.5 Flash" offer stays
  *  hidden for them — in particular the new-install default
- *  `gemini-3.5-flash-lite`, which must never self-nag on first launch. */
+ *  `gemini-3.5-flash-lite`, which must never self-nag on first launch. 3.7 and
+ *  3.8 Flash left the catalog but stay here: 3.5 Flash is no upgrade for them. */
 const CURRENT_GEMINI_MODELS = new Set([
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
   "gemini-3.7-flash",
   "gemini-3.8-flash",
   "gemini-4-hydrogen",
-  "gemini-4-helium",
+  "gemini-helium",
   "gemini-3.5-flash",
   "gemini-3.1-pro-preview",
 ]);
@@ -301,7 +302,7 @@ export const OFFERS: SpotlightOffer[] = [
     cta: {
       kind: "deep-link",
       label: "Switch to Helium",
-      run: (nav) => nav.switchNotesModel?.({ provider: "gemini", model: "gemini-4-helium" }),
+      run: (nav) => nav.switchNotesModel?.({ provider: "gemini", model: "gemini-helium" }),
     },
     // Only someone who chose Gemini 4 Hydrogen as the notes model. Notes that
     // follow Enhancement are left alone: switching would change that choice.

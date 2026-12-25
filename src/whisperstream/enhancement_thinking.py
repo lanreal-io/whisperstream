@@ -16,7 +16,7 @@ _KEY = re.compile(r"[0-9a-f]{64}\Z")
 _EFFORT = ("low", "medium", "high")
 # Meeting notes never run below this level on these models, whatever the shared
 # preference says: Helium at Minimal made the most critical notes errors.
-_NOTES_MINIMUM = {("gemini", "gemini-4-helium"): "low"}
+_NOTES_MINIMUM = {("gemini", "gemini-helium"): "low"}
 
 
 def normalize_thinking_levels(value) -> dict[str, str]:
@@ -62,7 +62,7 @@ def _capability(provider, endpoint, model, metadata):
         if model in {"gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-3.7-flash",
                      "gemini-3.8-flash", "gemini-4-hydrogen"}:
             return "mandatory", _EFFORT, "low", "openai"
-        if model in {"gemini-3.5-flash-lite", "gemini-4-helium"}:
+        if model in {"gemini-3.5-flash-lite", "gemini-helium"}:
             return "mandatory", ("minimal", *_EFFORT), "minimal", "openai"
     if provider == "custom" and endpoint == "https://openrouter.ai/api/v1":
         if model == "anthropic/claude-haiku-5.5":

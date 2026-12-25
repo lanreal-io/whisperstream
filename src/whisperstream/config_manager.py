@@ -541,7 +541,7 @@ class WhisperstreamConfig:
     enhancement_ollama_endpoint: str = "http://localhost:11434"
     enhancement_ollama_model: str = "llama3.2"
     enhancement_gemini_model: str = "gemini-3.5-flash-lite"
-    enhancement_openai_model: str = "gpt-5.6-luna"
+    enhancement_openai_model: str = "gpt-6-luna"
     enhancement_anthropic_model: str = "claude-haiku-4-5-20251001"
     enhancement_mode: str = "default"
     enhancement_custom_prompt: str = ""

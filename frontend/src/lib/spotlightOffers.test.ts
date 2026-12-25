@@ -200,7 +200,7 @@ describe("Helium for meeting notes offer", () => {
     expect(helium.targeting({ ...ctx(onHydrogen), meetingsAvailable: true })).toBe(true);
     expect(helium.targeting({ ...ctx(onHydrogen), meetingsAvailable: false })).toBe(false);
     expect(helium.targeting({ ...ctx(onHydrogen, { capable: true }, true), meetingsAvailable: true })).toBe(false);
-    expect(helium.targeting({ ...ctx({ ...onHydrogen, meeting_notes_model: "gemini-4-helium" }), meetingsAvailable: true })).toBe(false);
+    expect(helium.targeting({ ...ctx({ ...onHydrogen, meeting_notes_model: "gemini-helium" }), meetingsAvailable: true })).toBe(false);
     // Notes that follow Enhancement keep that choice, even on Hydrogen.
     expect(helium.targeting({
       ...ctx({ meeting_notes_mode: "enhancement", enhancement_gemini_model: "gemini-4-hydrogen" }), meetingsAvailable: true,
@@ -211,7 +211,7 @@ describe("Helium for meeting notes offer", () => {
   it("switches only the notes model", () => {
     const switchNotesModel = vi.fn();
     if (helium.cta.kind === "deep-link") helium.cta.run({ goToTab: vi.fn(), switchToGeminiFlash: vi.fn(), switchNotesModel });
-    expect(switchNotesModel).toHaveBeenCalledWith({ provider: "gemini", model: "gemini-4-helium" });
+    expect(switchNotesModel).toHaveBeenCalledWith({ provider: "gemini", model: "gemini-helium" });
     expect(helium.cta.label).toBe("Switch to Helium");
     expect(helium.body).not.toContain("\u2014");
   });

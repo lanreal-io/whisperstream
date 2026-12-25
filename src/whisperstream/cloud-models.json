@@ -8,38 +8,25 @@
         "recommended": true
       },
       {
-        "id": "gemini-3.7-flash",
-        "label": "Gemini 3.7 Flash"
-      },
-      {
-        "id": "gemini-3.8-flash",
-        "label": "Gemini 3.8 Flash"
-      },
-      {
         "id": "gemini-4-hydrogen",
         "label": "Gemini 4 Hydrogen"
       },
       {
-        "id": "gemini-4-helium",
+        "id": "gemini-helium",
         "label": "Gemini 4 Helium",
         "notes_recommended": true
       }
     ],
     "openai": [
       {
-        "id": "gpt-5.6-luna",
-        "label": "GPT-5.6 Luna",
-        "recommended": true
-      },
-      {
-        "id": "gpt-5.6-terra",
-        "label": "GPT-5.6 Terra"
-      },
-      {
         "id": "gpt-6-luna",
         "label": "GPT-6 Luna",
-        "plan_recommended": true,
-        "minimum_app_version": "2.0.0"
+        "recommended": true,
+        "plan_recommended": true
+      },
+      {
+        "id": "gpt-5.6-luna",
+        "label": "GPT-5.6 Luna"
       }
     ],
     "anthropic": [
@@ -47,10 +34,6 @@
         "id": "claude-haiku-4-5-20251001",
         "label": "Claude Haiku 4.5",
         "recommended": true
-      },
-      {
-        "id": "claude-sonnet-5",
-        "label": "Claude Sonnet 5"
       },
       {
         "id": "claude-haiku-5-5",
