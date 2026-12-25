@@ -88,10 +88,11 @@
       },
       {
         "label": "popup-review",
+        "backgroundThrottling": "disabled",
         "title": "",
         "url": "/popup/review",
-        "width": 432,
-        "height": 520,
+        "width": 376,
+        "height": 240,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -99,7 +100,7 @@
         "alwaysOnTop": true,
         "visible": false,
         "skipTaskbar": true,
-        "center": true
+        "focusable": false
       },
       {
         "label": "popup-eula",

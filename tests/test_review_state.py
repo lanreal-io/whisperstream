@@ -49,56 +49,25 @@ def test_record_session_increments(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 3. should_show_prompt — not enough sessions
+# 3. First ask: 10 successful pastes over 3 days of use
 # ---------------------------------------------------------------------------
 
-def test_should_show_prompt_not_enough_sessions(tmp_path):
+def _days(*ages):
+    return [(date.today() - timedelta(days=age)).isoformat() for age in ages]
+
+
+@pytest.mark.parametrize("pastes,ages,expected", [
+    (9, (0, 1, 2), False),
+    (10, (0, 1), False),
+    (10, (0, 1, 2), True),
+    (10, (0, 9, 30), True),  # days of use, not a streak
+])
+def test_first_ask_threshold(tmp_path, pastes, ages, expected):
     rs = make_review_state(tmp_path)
-    # Add 5 distinct days but only 19 sessions
-    for i in range(5):
-        day = (date.today() - timedelta(days=i)).isoformat()
-        if day not in rs._data["distinct_days"]:
-            rs._data["distinct_days"].append(day)
-    rs._data["session_count"] = 19
-    assert rs.should_show_prompt() is False
-
-
-# ---------------------------------------------------------------------------
-# 4. should_show_prompt — not enough distinct days
-# ---------------------------------------------------------------------------
-
-def test_should_show_prompt_not_enough_days(tmp_path):
-    rs = make_review_state(tmp_path)
-    rs._data["session_count"] = 25
-    # Only 4 distinct days
-    for i in range(4):
-        day = (date.today() - timedelta(days=i)).isoformat()
-        rs._data["distinct_days"].append(day)
-    assert rs.should_show_prompt() is False
-
-
-# ---------------------------------------------------------------------------
-# 5. should_show_prompt — entitlement is not consulted
-# ---------------------------------------------------------------------------
-
-def test_should_show_prompt_ignores_license_state(tmp_path):
-    rs = make_review_state(tmp_path)
-    rs._data["session_count"] = 25
-    for i in range(6):
-        rs._data["distinct_days"].append((date.today() - timedelta(days=i)).isoformat())
-    assert rs.should_show_prompt() is True
-
-
-# ---------------------------------------------------------------------------
-# 6. should_show_prompt — all conditions met
-# ---------------------------------------------------------------------------
-
-def test_should_show_prompt_all_conditions_met(tmp_path):
-    rs = make_review_state(tmp_path)
-    rs._data["session_count"] = 20
-    for i in range(5):
-        rs._data["distinct_days"].append((date.today() - timedelta(days=i)).isoformat())
-    assert rs.should_show_prompt() is True
+    rs._data["session_count"] = pastes
+    rs._data["distinct_days"] = _days(*ages)
+    assert rs.should_show_prompt() is expected
+    assert rs.is_first_ask() is True
 
 
 # ---------------------------------------------------------------------------
@@ -170,45 +139,82 @@ def test_corrupt_file_fallback(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 11. Ask cadence: 30-day interval, at most three asks without a GitHub click
+# 11. Later asks: 14, 60, then 180 days, each after 5 more days of use
 # ---------------------------------------------------------------------------
 
-def _eligible(tmp_path):
+def _asked(tmp_path, *, asks, days_ago, active_ages):
     rs = make_review_state(tmp_path)
-    rs._data["session_count"] = 20
-    for i in range(5):
-        rs._data["distinct_days"].append((date.today() - timedelta(days=i)).isoformat())
+    rs._data["session_count"] = 50
+    rs._data["distinct_days"] = _days(*active_ages, days_ago, days_ago + 1, days_ago + 2)
+    rs._data["prompt_count"] = asks
+    rs._data["last_prompt_date"] = _days(days_ago)[0]
     return rs
 
 
-def test_shown_prompt_waits_thirty_days(tmp_path):
-    rs = _eligible(tmp_path)
+@pytest.mark.parametrize("asks,gap", [(1, 14), (2, 60), (3, 180), (9, 180)])
+def test_gap_grows_with_each_ask(tmp_path, asks, gap):
+    active = (0, 1, 2, 3, 4)
+    assert _asked(tmp_path, asks=asks, days_ago=gap - 1, active_ages=active).should_show_prompt() is False
+    assert _asked(tmp_path, asks=asks, days_ago=gap, active_ages=active).should_show_prompt() is True
+
+
+def test_later_ask_needs_five_days_of_use_since_the_last(tmp_path):
+    # The day of the ask itself does not count.
+    assert _asked(tmp_path, asks=1, days_ago=30, active_ages=(0, 1, 2, 3)).should_show_prompt() is False
+    assert _asked(tmp_path, asks=1, days_ago=30, active_ages=(0, 1, 2, 3, 4)).should_show_prompt() is True
+
+
+def test_shown_prompt_counts_and_restarts_the_gap(tmp_path):
+    rs = make_review_state(tmp_path)
+    rs._data["session_count"] = 10
+    rs._data["distinct_days"] = _days(0, 1, 2)
     rs.record_prompt_shown()
     assert rs._data["prompt_count"] == 1
+    assert rs.is_first_ask() is False
     assert rs.should_show_prompt() is False
-    rs._data["last_prompt_date"] = (date.today() - timedelta(days=29)).isoformat()
+
+
+def test_later_does_not_count_a_second_ask(tmp_path):
+    rs = _asked(tmp_path, asks=1, days_ago=30, active_ages=(0, 1, 2, 3, 4))
+    rs.record_later()
+    assert rs._data["prompt_count"] == 1
     assert rs.should_show_prompt() is False
-    rs._data["last_prompt_date"] = (date.today() - timedelta(days=30)).isoformat()
+
+
+def test_unreadable_dates_do_not_break_the_check(tmp_path):
+    rs = _asked(tmp_path, asks=1, days_ago=30, active_ages=(0, 1, 2, 3, 4))
+    rs._data["distinct_days"].append("not-a-date")
+    rs._data["last_dismiss_date"] = "garbage"
     assert rs.should_show_prompt() is True
 
 
-def test_snooze_restarts_interval(tmp_path):
-    rs = _eligible(tmp_path)
-    rs._data["last_prompt_date"] = (date.today() - timedelta(days=40)).isoformat()
-    rs.record_later()
-    assert rs.should_show_prompt() is False
-
-
-def test_stops_after_three_asks(tmp_path):
-    rs = _eligible(tmp_path)
-    for _ in range(3):
-        rs.record_prompt_shown()
-        rs._data["last_prompt_date"] = (date.today() - timedelta(days=31)).isoformat()
-    assert rs._data["prompt_count"] == 3
-    assert rs.should_show_prompt() is False
-
-
 def test_github_handoff_ends_asks(tmp_path):
-    rs = _eligible(tmp_path)
+    rs = _asked(tmp_path, asks=1, days_ago=400, active_ages=(0, 1, 2, 3, 4))
     rs.record_submission()
     assert rs.should_show_prompt() is False
+
+
+def test_existing_permanent_dismissal_carries_over(tmp_path):
+    (tmp_path / "review_state.json").write_text(json.dumps({
+        "session_count": 500, "distinct_days": _days(*range(30)),
+        "prompt_count": 2, "permanently_dismissed": True,
+    }), encoding="utf-8")
+    assert make_review_state(tmp_path).should_show_prompt() is False
+
+
+def test_hiding_the_link_survives_reload_and_leaves_asks_alone(tmp_path):
+    rs = make_review_state(tmp_path)
+    assert rs.star_link_hidden() is False
+    rs.hide_star_link()
+    rs = make_review_state(tmp_path)
+    assert rs.star_link_hidden() is True
+    rs._data["session_count"] = 10
+    rs._data["distinct_days"] = _days(0, 1, 2)
+    assert rs.should_show_prompt() is True
+
+
+def test_opening_github_or_opting_out_keeps_the_link(tmp_path):
+    rs = make_review_state(tmp_path)
+    rs.record_submission()
+    rs.record_permanent_dismissal()
+    assert rs.star_link_hidden() is False

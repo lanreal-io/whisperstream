@@ -66,8 +66,8 @@ OPTIONAL_PROVIDER_HOSTS = {
 BROWSER_HANDOFF_MODULES = {
     # About's explicit download-page handoff is blocked during Lockdown.
     "pages/About.tsx",
-    # Review prompt's fixed GitHub star/issue handoffs, Lockdown-gated.
-    "pages/ReviewPopup.tsx",
+    # The star card's and sidebar's fixed star links, Lockdown-gated.
+    "lib/starLink.ts",
     # Meetings opens the OS Sound settings (ms-settings:sound): a local
     # operating-system handoff with no network destination.
     "pages/Meetings.tsx",
@@ -210,18 +210,16 @@ def test_browser_handoffs_are_explicitly_classified_outside_native_requests() ->
 
 
 def test_review_handoffs_are_exact_and_data_free() -> None:
-    review_popup = (FRONTEND_ROOT / "pages" / "ReviewPopup.tsx").read_text(
-        encoding="utf-8"
-    )
+    star_link = (FRONTEND_ROOT / "lib" / "starLink.ts").read_text(encoding="utf-8")
     urls = {
         match.group(0).rstrip("`'\")],.")
-        for match in re.finditer(r"https?://[^\s'\"<>]+", review_popup)
+        for match in re.finditer(r"https?://[^\s'\"<>]+", star_link)
     }
+    # The source names the button only; nothing about the user or install.
     assert urls == {
-        "https://github.com/lanreal-io/whisperstream",
-        "https://github.com/lanreal-io/whisperstream/issues/new/choose",
+        "https://whisperstream.io/star?from=app_card",
+        "https://whisperstream.io/star?from=app_sidebar",
     }
-    assert all("?" not in url and "#" not in url for url in urls)
 
 
 def test_agent_plugin_forwarders_verify_only_their_loopback_runtime() -> None:

@@ -13,6 +13,8 @@ import {
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Sidebar, type TabId } from "./components/Sidebar";
+import { SidebarStarLink } from "./components/SidebarStarLink";
+import { answerStarCardChecks } from "./lib/starPrompt";
 import { EulaPopup, EULA_INLINE_BACKDROP_STYLE } from "./pages/EulaPopup";
 import { Home } from "./pages/Home";
 import { Audio } from "./pages/Audio";
@@ -182,34 +184,15 @@ function failureDetail(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-// Emits a show event the popup listens for to reset its state, then shows the window.
-// Decoupled from tauri://focus so re-focusing an already-visible popup doesn't replay
-// the entry animation.
-//
-// For `popup-eula`, an optional `payload` is emitted on a separate `"eula-data"`
-// channel BEFORE the window is shown, so the popup's listener has the payload
-// in hand by the time it hydrates. Mirrors the `popup-update` emit-then-show
-// pattern used by the `?forceUpdate=1` dev hook below.
-//
-// The ready-handshake waits for `<label>:ready` (emitted by the popup's React
-// tree via usePopupReady after first paint) before calling WebviewWindow.show().
-// This eliminates the Tauri v2 + WebView2 transparent-window paint race on
-// Windows. Falls back after 1500ms so a partial-rollout install (popup doesn't
-// emit :ready) still shows the window.
-interface ReviewInitPayload {
-  initialStep: "question" | "star" | "issue";
-}
 interface UpdateInfoPayload {
   version: string;
   body: string;
   source?: "automatic" | "manual";
 }
 async function showPopup(
-  label: "popup-review" | "popup-eula" | "popup-update" | "popup-error",
-  payload?: EulaEmitPayload | ReviewInitPayload | UpdateInfoPayload | ErrorEmitPayload,
-  canShow: () => boolean = () => true,
+  label: "popup-eula" | "popup-update" | "popup-error",
+  payload?: EulaEmitPayload | UpdateInfoPayload | ErrorEmitPayload,
 ) {
-  if (!canShow()) return;
   try {
     let unlisten: (() => void) | undefined;
     const start = performance.now();
@@ -230,9 +213,6 @@ async function showPopup(
 
     if (label === "popup-eula" && payload) {
       await emit("eula-data", payload as EulaEmitPayload);
-    }
-    if (label === "popup-review" && payload) {
-      await emit("popup-review:init", payload as ReviewInitPayload);
     }
     if (label === "popup-update" && payload) {
       lastUpdatePayload = payload as UpdateInfoPayload;
@@ -262,23 +242,15 @@ async function showPopup(
       console.log(`[Popup] show resolved label=${label} wait_ms=${waitMs}`);
     }
 
-    if (!canShow()) return;
     const contractRole: WindowLifecycleRole = label === "popup-eula"
       ? "eula"
       : label === "popup-update"
         ? "update"
-        : label === "popup-review"
-          ? "review"
-          : "error";
+        : "error";
     if (!(await applyWindowLifecycle(contractRole, "show"))) {
       const w = await WebviewWindow.getByLabel(label);
       await w?.show();
       if (w) await publishPopupVisibility(label, true);
-    }
-    if (!canShow()) {
-      const w = await WebviewWindow.getByLabel(label);
-      await w?.hide();
-      if (w) await publishPopupVisibility(label, false);
     }
   } catch {
     /* not in Tauri context */
@@ -669,7 +641,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
 
   // Dev-only hook for Playwright verification of the review prompt popup flow.
   // Loading the page with ?forceReviewPrompt=1 immediately shows the review
-  // popup without needing 20+ real sessions or a backend review.prompt event.
+  // popup without the real usage thresholds or a backend review.prompt event.
+  // Add &reviewAsk=later for the later ask.
   // Guarded by import.meta.env.DEV so it never ships in production bundles.
   const forceReviewPromptRef = useRef<boolean>(
     import.meta.env.DEV &&
@@ -679,7 +652,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
   useEffect(() => {
     if (forceReviewPromptRef.current && !devForcedShown.review) {
       devForcedShown.review = true;
-      showPopup("popup-review");
+      const ask = new URLSearchParams(window.location.search).get("reviewAsk") === "later" ? "later" : "first";
+      void emit("popup-review:show", { ask }).catch(() => {});
     }
   }, []);
 
@@ -1038,10 +1012,6 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
             .catch((err) => console.error(`[EULA] blocked status refresh failed error_type=${errorType(err)}`));
         }
       }
-      if (event.type === "review.prompt") {
-        console.log("[Review] prompt triggered");
-        showPopup("popup-review");
-      }
       // The Agents on/off shortcut saved the master switch on the backend.
       // Patch only that field so an in-flight local save is not clobbered.
       if (event.type === "agents.toggled") {
@@ -1287,6 +1257,10 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     if (statusTimer.current) clearTimeout(statusTimer.current);
     statusTimer.current = setTimeout(() => setStatus(null), 4000);
   }, []);
+
+  // The star card runs in its own window (lib/starPrompt.ts) and asks this one
+  // whether a dialog is open.
+  useEffect(() => answerStarCardChecks(), []);
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingConfigPatch = useRef<Partial<AppConfig>>({});
@@ -2309,6 +2283,13 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
           attention={historyNeedsRecoverySetup ? { transcripts: "Recovery setup needed" } : undefined}
           hiddenTabs={meetingsAvailable ? undefined : ["meetings"]}
           recordingTab={meetingState.state?.phase === "recording" ? "meetings" : null}
+          footer={
+            <SidebarStarLink
+              connected={connected}
+              lockdown={lockStatus.enabled || lockStatus.managed}
+              onError={(message) => showStatus(message, true)}
+            />
+          }
         />
 
         <main

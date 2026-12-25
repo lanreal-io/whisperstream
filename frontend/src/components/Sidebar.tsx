@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import logoUrl from "../assets/logo.png";
 import { EnhancementIcon } from "./EnhancementIcon";
@@ -122,9 +123,11 @@ interface SidebarProps {
   hiddenTabs?: TabId[];
   /** Rose recording dot on a tab (Meetings while a meeting records). */
   recordingTab?: TabId | null;
+  /** Pinned to the bottom on every page, under the status message. */
+  footer?: ReactNode;
 }
 
-export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, attention, hiddenTabs, recordingTab }: SidebarProps) {
+export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, attention, hiddenTabs, recordingTab, footer }: SidebarProps) {
   const nativeWindowControls = usesNativeWindowControls();
   return (
     <div className="w-[228px] h-full shrink-0 flex flex-col select-none overflow-hidden backdrop-blur-xl border-r"
@@ -231,8 +234,8 @@ export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, at
         })}
       </nav>
 
-      {/* Bottom section: transient status */}
-      <div className="px-2.5 pb-5 flex flex-col">
+      {/* Bottom section: transient status above the pinned footer */}
+      <div className="px-2.5 pb-[18px] flex flex-col gap-2">
         {/* Status toast. The container is always mounted and carries the live
             region so an inserted message is announced; a region that appears
             with its own text is unreliable in screen readers. */}
@@ -253,6 +256,7 @@ export function Sidebar({ activeTab, onTabChange, status, devEnabled = false, at
             )}
           </AnimatePresence>
         </div>
+        {footer}
       </div>
     </div>
   );

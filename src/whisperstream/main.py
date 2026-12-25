@@ -206,6 +206,10 @@ def _experimental_enabled() -> bool:
 # point. The live pipeline resolves the active plan through cleanup_chunk_plan.
 _CHUNK_THRESHOLD_WORDS = _STANDARD_CHUNK_PLAN.target_words
 
+# Pause after a successful paste before the GitHub star card may appear.
+STAR_PROMPT_DELAY_S = 10.0
+
+
 def _always_on_timing(config) -> dict:
     return {
         "pause_s": float(getattr(config, "always_on_pause_s", 1.5)),
@@ -2434,8 +2438,10 @@ class WhisperstreamApp:
         request_id: str | None = None,
         generation: int | None = None,
         acceptance_grant: AcceptanceGrant | None = None,
-    ) -> None:
+    ) -> bool:
         """Inject text and broadcast an acceptance block if delivery was denied.
+
+        Returns True only when the text was delivered to the focused app.
 
         Privacy: no text or title appears in any broadcast or log line here.
         """
@@ -2448,7 +2454,7 @@ class WhisperstreamApp:
         # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
         # ============================================================================
         if not self._require_acceptance(acceptance_grant):
-            return
+            return False
         if already_processed:
             outcome = self.text_injector.inject(
                 text,
@@ -2466,6 +2472,7 @@ class WhisperstreamApp:
             )
         if getattr(outcome, "status", None) is DeliveryStatus.BLOCKED:
             self._broadcast_acceptance_blocked()
+        return getattr(outcome, "status", None) is DeliveryStatus.FOCUSED
 
     def _reserve_audio_policy_generation(self) -> int:
         """Reserve one unique audio-attempt generation before the start chime."""
@@ -4099,16 +4106,29 @@ class WhisperstreamApp:
         if context is not None and context.always_on_session is not None and text:
             self._always_on_last_delivery = (context.always_on_session, text[-1:])
 
-    def _record_review_session(
+    def _note_successful_paste(
         self, context: _DictationFinalizationContext | None
     ) -> None:
-        """Count one review-cadence session; an always-on session counts once."""
+        """Count one use for the star prompt and start its quiet-moment timer.
+
+        An always-on session counts once and never starts the timer.
+        """
         session = getattr(context, "always_on_session", None)
         if session is not None:
-            if getattr(self, "_always_on_counted_session", None) == session:
-                return
-            self._always_on_counted_session = session
+            if getattr(self, "_always_on_counted_session", None) != session:
+                self._always_on_counted_session = session
+                self.review_state.record_session()
+            return
         self.review_state.record_session()
+        if getattr(self, "_shutting_down", False) or getattr(self, "_recording", False):
+            return
+        previous = getattr(self, "_idle_timer", None)
+        if previous is not None:
+            previous.cancel()
+        timer = threading.Timer(STAR_PROMPT_DELAY_S, self._check_review_prompt)
+        timer.daemon = True
+        self._idle_timer = timer
+        timer.start()
 
     def _cancel_recording(
         self, *, trigger: str = "hud", play_feedback: bool = True,
@@ -4372,8 +4392,6 @@ class WhisperstreamApp:
                 }
             )
         self._broadcast({"type": "state.recording", "recording": False})
-        self._idle_timer = threading.Timer(5.0, self._check_review_prompt)
-        self._idle_timer.start()
         self._play_recording_chime(ChimeKind.STOP)
         self._close_audio_policy()
         recording_start = getattr(self, "_recording_start_time", 0.0)
@@ -5056,7 +5074,6 @@ class WhisperstreamApp:
             self._broadcast(result_event)
         if not self._require_acceptance(grant):
             return
-        self._record_review_session(context)
         if inject_suppressed or compose_owned:
             reason = (
                 "agent_compose"
@@ -5072,7 +5089,7 @@ class WhisperstreamApp:
                 context is not None and context.recording_id is not None
             )
             delivered_text = self._always_on_joined(context, processed_text)
-            self._inject_and_broadcast_route(
+            delivered = self._inject_and_broadcast_route(
                 delivered_text if production_delivery else text,
                 input_style=effective_style,
                 already_processed=production_delivery,
@@ -5086,6 +5103,8 @@ class WhisperstreamApp:
             )
             if not self._require_acceptance(grant):
                 return
+            if delivered and processed_text.strip():
+                self._note_successful_paste(context)
             self._note_always_on_delivery(context, processed_text)
             self.text_injector.remember_original(raw_text)
 
@@ -5273,7 +5292,8 @@ class WhisperstreamApp:
         })
         if not self._require_acceptance(grant):
             return DeliveryOutcome.blocked()
-        self._record_review_session(context)
+        if batch_outcome.status is DeliveryStatus.FOCUSED and processed_text.strip():
+            self._note_successful_paste(context)
         self._note_always_on_delivery(context, processed_text)
 
         aggregate_outcome = aggregate_enhancement_outcomes(
@@ -5485,24 +5505,36 @@ class WhisperstreamApp:
             )
 
     def _check_review_prompt(self) -> None:
-        """Fire-once timer callback: broadcast the GitHub star prompt if eligible.
+        """Timer callback: offer the GitHub star card if this is a quiet moment.
 
-        Runs on the Timer thread. Thread-safe: reads Lockdown and review state
-        under their own locks; no shared mutable state is accessed here.
+        Runs on the Timer thread. The frontend may still decline when another
+        window is open, and reports back when the card is really on screen, so
+        nothing is counted here.
         """
-        if not self._require_acceptance():
+        if getattr(self, "_shutting_down", False) or not self._require_acceptance():
             return
-        # The prompt only opens GitHub, which Lockdown blocks; never ask then.
+        # The card only opens GitHub, which Lockdown blocks; never ask then.
         if (
             getattr(self.managed_lockdown_policy, "enabled", False) is True
             or getattr(self.config, "lockdown_mode", False) is True
             or lockdown_keystore.is_lockdown_enabled(get_app_dir())
         ):
             return
-        if self.review_state.should_show_prompt():
-            self._broadcast({"type": "review.prompt"})
-            # Each shown prompt counts toward the ask limit and interval.
-            self.review_state.record_prompt_shown()
+        if self._busy_for_star_prompt() or not self.review_state.should_show_prompt():
+            return
+        first = self.review_state.is_first_ask()
+        self._broadcast({"type": "review.prompt", "ask": "first" if first else "later"})
+
+    def _busy_for_star_prompt(self) -> bool:
+        """True while dictating, transcribing, always-on or recording a meeting."""
+        if (
+            getattr(self, "_recording", False)
+            or getattr(self, "_always_on_listener", None) is not None
+            or self.dictation_state_snapshot().get("phase") in {"recording", "processing"}
+        ):
+            return True
+        controller = getattr(self, "meeting_controller", None)
+        return controller is not None and controller.is_recording()
 
     def _ensure_audio_capture_selection_locked(self) -> bool:
         """Make the idle capture adapter match the latest saved selection."""

@@ -100,7 +100,7 @@ pub const fn policy(role: WindowRole) -> WindowPolicy {
             visible_on_normal_launch: true,
             visible_on_minimized_launch: false,
         },
-        WindowRole::Hud | WindowRole::Snap => WindowPolicy {
+        WindowRole::Hud | WindowRole::Snap | WindowRole::Review => WindowPolicy {
             role,
             close_disposition: WindowCloseDisposition::Hide,
             focusable: false,
@@ -108,8 +108,7 @@ pub const fn policy(role: WindowRole) -> WindowPolicy {
             visible_on_normal_launch: false,
             visible_on_minimized_launch: false,
         },
-        WindowRole::Review
-        | WindowRole::Update
+        WindowRole::Update
         | WindowRole::Eula
         | WindowRole::Error => WindowPolicy {
             role,
@@ -355,6 +354,7 @@ mod tests {
             LaunchAtLoginState::Enabled
         );
         assert_eq!(policy(WindowRole::Hud).focusable, false);
+        assert_eq!(policy(WindowRole::Review).focusable, false);
         assert_eq!(
             policy(WindowRole::Main).close_disposition,
             WindowCloseDisposition::Hide

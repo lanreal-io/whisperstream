@@ -354,7 +354,7 @@ class FeedbackBody(BaseModel):
 
 
 class DismissBody(BaseModel):
-    reason: Literal["later", "not-now", "never", "github"]
+    reason: Literal["shown", "later", "not-now", "never", "github", "hide-link"]
 
 
 class LocalLLMDownloadBody(BaseModel):
@@ -4667,15 +4667,24 @@ class WhisperstreamServer:
                 self._app.review_state.record_submission()
             return result
 
+        @api.get("/api/review/state")
+        async def review_state():
+            return {"star_link_hidden": self._app.review_state.star_link_hidden()}
+
         @api.post("/api/review/dismiss")
         async def dismiss_review(body: DismissBody):
-            if body.reason == "later":
+            if body.reason == "shown":
+                # The card stayed on screen long enough to count as one ask.
+                self._app.review_state.record_prompt_shown()
+            elif body.reason == "later":
                 self._app.review_state.record_later()
             elif body.reason == "never":
                 self._app.review_state.record_permanent_dismissal()
             elif body.reason == "github":
                 # The prompt handed off to GitHub; never ask again.
                 self._app.review_state.record_submission()
+            elif body.reason == "hide-link":
+                self._app.review_state.hide_star_link()
             else:
                 self._app.review_state.record_dismissal()
             return {"status": "ok"}

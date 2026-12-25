@@ -1,4 +1,4 @@
-"""ReviewState — thread-safe persistence for in-app review prompt state.
+"""ReviewState — thread-safe persistence for the GitHub star prompt.
 
 Modeled on the UsageStats pattern in server.py. Persists to review_state.json
 alongside stats.json in the app data directory.
@@ -22,13 +22,25 @@ _DEFAULTS: Dict[str, Any] = {
     "last_dismiss_date": "",
     "permanently_dismissed": False,
     "last_submitted_date": "",
+    "star_link_hidden": False,
 }
 
 
-# Closing the prompt without a GitHub click counts as one ask. It may return
-# after ASK_INTERVAL_DAYS and stops after MAX_ASKS.
-MAX_ASKS = 3
-ASK_INTERVAL_DAYS = 30
+# The first ask needs this many successful pastes over this many days of use.
+FIRST_ASK_SESSIONS = 10
+FIRST_ASK_DAYS = 3
+# Days to wait after the first, second and every later ask. There is no fixed
+# limit; opening GitHub or "Don't ask again" ends the asks.
+ASK_GAPS_DAYS = (14, 60, 180)
+# Each later ask also needs this many days of use since the previous one.
+ACTIVE_DAYS_BETWEEN_ASKS = 5
+
+
+def _parse_day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class ReviewState:
@@ -63,7 +75,7 @@ class ReviewState:
     # ── mutators ─────────────────────────────────────────────────────────────
 
     def record_session(self) -> None:
-        """Increment session_count and record today in distinct_days."""
+        """Count one successful paste and record today in distinct_days."""
         today = date.today().isoformat()
         with self._lock:
             self._data["session_count"] += 1
@@ -113,53 +125,59 @@ class ReviewState:
             self._data["permanently_dismissed"] = True
             self._save()
 
+    def hide_star_link(self) -> None:
+        """Hide the sidebar star link for good. The card's asks are separate."""
+        with self._lock:
+            self._data["star_link_hidden"] = True
+            self._save()
+
     # ── query ─────────────────────────────────────────────────────────────────
 
     def should_show_prompt(self) -> bool:
-        """Evaluate all trigger conditions and return True if the prompt should appear.
+        """Return True when the usage and cadence rules allow an ask.
 
-        Conditions checked here (recency, lull detection and Lockdown are
-        handled upstream by the idle timer in main.py):
-        1. session_count >= 20
-        2. len(distinct_days) >= 5
-        3. not permanently_dismissed
-        4. last_submitted_date is empty (never opened GitHub from the prompt)
-        5. Fewer than MAX_ASKS asks so far
-        6. At least ASK_INTERVAL_DAYS since the last ask or snooze
-
+        Timing, Lockdown and other open windows are checked by the caller.
         Entitlement is unrestricted, so no license state is consulted.
         """
         with self._lock:
-            # 1. Enough sessions
-            if self._data["session_count"] < 20:
+            data = self._data
+            if data["permanently_dismissed"] or data["last_submitted_date"]:
+                return False
+            if (
+                data["session_count"] < FIRST_ASK_SESSIONS
+                or len(data["distinct_days"]) < FIRST_ASK_DAYS
+            ):
                 return False
 
-            # 2. Enough distinct usage days
-            if len(self._data["distinct_days"]) < 5:
+            last_ask = max(
+                (
+                    day
+                    for key in ("last_prompt_date", "last_dismiss_date")
+                    if (day := _parse_day(data[key])) is not None
+                ),
+                default=None,
+            )
+            if last_ask is None:
+                return True
+            asks = max(1, data["prompt_count"])
+            gap = ASK_GAPS_DAYS[min(asks, len(ASK_GAPS_DAYS)) - 1]
+            if (date.today() - last_ask).days < gap:
                 return False
+            active_days = sum(
+                1
+                for value in data["distinct_days"]
+                if (day := _parse_day(value)) is not None and day > last_ask
+            )
+            return active_days >= ACTIVE_DAYS_BETWEEN_ASKS
 
-            # 3. Not permanently dismissed
-            if self._data["permanently_dismissed"]:
-                return False
+    def star_link_hidden(self) -> bool:
+        with self._lock:
+            return self._data["star_link_hidden"] is True
 
-            # 4. Never opened GitHub from the prompt
-            if self._data["last_submitted_date"]:
-                return False
-
-            # 5. Ask limit
-            if self._data["prompt_count"] >= MAX_ASKS:
-                return False
-
-            # 6. Interval since the most recent ask or snooze
-            for key in ("last_prompt_date", "last_dismiss_date"):
-                try:
-                    last = date.fromisoformat(self._data[key])
-                except (TypeError, ValueError):
-                    continue
-                if (date.today() - last).days < ASK_INTERVAL_DAYS:
-                    return False
-
-            return True
+    def is_first_ask(self) -> bool:
+        """True until one ask has been counted."""
+        with self._lock:
+            return self._data["prompt_count"] < 1
 
     # ── read ──────────────────────────────────────────────────────────────────
 

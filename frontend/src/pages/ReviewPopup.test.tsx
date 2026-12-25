@@ -1,139 +1,192 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GITHUB_ISSUE_URL, GITHUB_STAR_URL, ReviewContent } from "./ReviewPopup";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AppEvent } from "../lib/socket/events";
+import { COUNT_AFTER_MS, HIDE_AFTER_MS, ReviewPopup } from "./ReviewPopup";
 
 const mocks = vi.hoisted(() => ({
+  lifecycle: vi.fn(async () => true),
+  dismissReview: vi.fn(async (_reason: string) => {}),
   open: vi.fn(async (_url: string) => {}),
   getLockdownStatus: vi.fn(async () => ({ enabled: false, managed: false })),
+  tauri: false,
+  otherOpen: vi.fn(async () => false),
+  socket: new Set<(event: AppEvent) => void>(),
+  handlers: new Map<string, (event: { payload?: unknown }) => void>(),
 }));
-vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
+vi.mock("../lib/windowLifecycle", () => ({ applyWindowLifecycle: mocks.lifecycle, publishPopupVisibility: vi.fn() }));
+vi.mock("../lib/api/feedback", () => ({ dismissReview: mocks.dismissReview }));
 vi.mock("../lib/api/lockdown", () => ({ getLockdownStatus: mocks.getLockdownStatus }));
-
-const STAR_NAME = "Star Whisperstream on GitHub (opens your browser)";
-const ISSUE_NAME = "Open an issue on GitHub (opens your browser)";
-const ERROR_COPY = "Couldn't open your browser. Try again, or use the link in About.";
-const LOCKDOWN_COPY = "Unavailable in Lockdown Mode.";
-
-beforeEach(() => {
-  mocks.open.mockImplementation(async () => {});
-  mocks.getLockdownStatus.mockImplementation(async () => ({ enabled: false, managed: false }));
+vi.mock("../lib/socket/connection", () => {
+  const subscribe = (handler: (event: AppEvent) => void) => {
+    mocks.socket.add(handler);
+    return () => mocks.socket.delete(handler);
+  };
+  return { useAppSocket: () => ({ subscribe }) };
 });
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
+vi.mock("../lib/starPrompt", async (original) => ({
+  ...(await original<typeof import("../lib/starPrompt")>()),
+  somethingElseIsOpen: mocks.otherOpen,
+}));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri, invoke: vi.fn(async () => {}) }));
+vi.mock("@tauri-apps/api/window", () => {
+  const monitor = {
+    name: "main", scaleFactor: 1, position: { x: 0, y: 0 }, size: { width: 1920, height: 1080 },
+    workArea: { position: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } },
+  };
+  return {
+    availableMonitors: async () => [monitor], currentMonitor: async () => monitor, primaryMonitor: async () => monitor,
+    cursorPosition: async () => ({ x: 10, y: 10 }), PhysicalPosition: class {},
+    getCurrentWindow: () => ({ setPosition: async () => {}, hide: async () => {} }),
+  };
 });
+vi.mock("@tauri-apps/plugin-shell", () => ({ open: mocks.open }));
+vi.mock("../lib/logCapture", () => ({ flushLogSync: async () => {}, errorType: () => "Error" }));
+vi.mock("@tauri-apps/api/event", () => ({
+  emit: vi.fn(async () => {}),
+  listen: vi.fn(async (name: string, handler: (event: { payload?: unknown }) => void) => {
+    mocks.handlers.set(name, handler);
+    return () => mocks.handlers.delete(name);
+  }),
+}));
 
-function renderContent(props: Partial<Parameters<typeof ReviewContent>[0]> = {}) {
-  const onDismiss = vi.fn();
-  render(<ReviewContent onDismiss={onDismiss} {...props} />);
-  return { onDismiss };
+const send = (name: string, payload?: unknown) =>
+  act(async () => { mocks.handlers.get(name)!({ payload }); });
+const backend = (event: AppEvent) => act(async () => { for (const handler of [...mocks.socket]) handler(event); });
+const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const reasons = () => mocks.dismissReview.mock.calls.map(([reason]) => reason);
+async function showCard(ask: "first" | "later" = "first") {
+  render(<ReviewPopup />);
+  await send("popup-review:show", { ask });
+  await send("popup-review:shown");
 }
 
-describe("ReviewContent steps", () => {
-  it("asks the question with Yes primary and Not really secondary, collecting nothing", () => {
-    renderContent();
-    expect(screen.getByRole("heading", { name: "Enjoying Whisperstream?" })).toBeInTheDocument();
-    const group = screen.getByRole("group", { name: "Enjoying Whisperstream?" });
-    const buttons = Array.from(group.querySelectorAll("button")).map((b) => b.textContent);
-    expect(buttons).toEqual(["Yes", "Not really"]);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(mocks.open).not.toHaveBeenCalled();
-  });
-
-  it("Yes leads to the star step with its caption", () => {
-    renderContent();
-    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
-    expect(screen.getByRole("heading", { name: "Glad you like it" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: STAR_NAME })).toHaveTextContent("Star on GitHub");
-    expect(screen.getByText("A star on GitHub helps more people find Whisperstream.")).toBeInTheDocument();
-  });
-
-  it("Not really leads to the issue step with its caption", () => {
-    renderContent();
-    fireEvent.click(screen.getByRole("button", { name: "Not really" }));
-    expect(screen.getByRole("heading", { name: "Sorry to hear that" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: ISSUE_NAME })).toHaveTextContent("Open an issue");
-    expect(screen.getByText("Tell us what's getting in your way with an issue on GitHub.")).toBeInTheDocument();
-  });
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  mocks.handlers.clear();
+  mocks.socket.clear();
+  mocks.tauri = false;
 });
 
-describe("ReviewContent GitHub handoff", () => {
-  it("opens the exact repository URL and records github only after a successful open", async () => {
-    let resolveOpen: () => void = () => {};
-    mocks.open.mockImplementation(() => new Promise<void>((resolve) => { resolveOpen = resolve; }));
-    const { onDismiss } = renderContent({ initialStep: "star" });
-    fireEvent.click(screen.getByRole("button", { name: STAR_NAME }));
-    await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(GITHUB_STAR_URL));
-    expect(GITHUB_STAR_URL).toBe("https://github.com/lanreal-io/whisperstream");
-    expect(onDismiss).not.toHaveBeenCalled();
-    await act(async () => { resolveOpen(); });
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("github"));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(mocks.getLockdownStatus.mock.invocationCallOrder[0])
-      .toBeLessThan(mocks.open.mock.invocationCallOrder[0]);
-  });
-
-  it("opens the exact issue chooser URL", async () => {
-    const { onDismiss } = renderContent({ initialStep: "issue" });
-    fireEvent.click(screen.getByRole("button", { name: ISSUE_NAME }));
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("github"));
-    expect(mocks.open).toHaveBeenCalledWith("https://github.com/lanreal-io/whisperstream/issues/new/choose");
-    expect(GITHUB_ISSUE_URL).toBe("https://github.com/lanreal-io/whisperstream/issues/new/choose");
-  });
-
-  it("swaps the caption for the error on a failed open and retries", async () => {
-    mocks.open.mockRejectedValueOnce(new Error("no browser"));
-    const { onDismiss } = renderContent({ initialStep: "star" });
-    fireEvent.click(screen.getByRole("button", { name: STAR_NAME }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(ERROR_COPY);
-    expect(screen.queryByText("A star on GitHub helps more people find Whisperstream.")).not.toBeInTheDocument();
-    expect(onDismiss).not.toHaveBeenCalled();
-    const cta = screen.getByRole("button", { name: STAR_NAME });
-    expect(cta).toBeEnabled();
-    fireEvent.click(cta);
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("github"));
-    expect(mocks.open).toHaveBeenCalledTimes(2);
-  });
-
-  it.each([
-    ["enabled", async () => ({ enabled: true, managed: false })],
-    ["managed", async () => ({ enabled: false, managed: true })],
-    ["incomplete", async () => ({ enabled: false })],
-    ["failed", async () => { throw new Error("offline"); }],
-  ])("blocks the open with a fresh Lockdown read when policy is %s", async (_label, status) => {
-    mocks.getLockdownStatus.mockImplementation(status as never);
-    const { onDismiss } = renderContent({ initialStep: "issue" });
-    fireEvent.click(screen.getByRole("button", { name: ISSUE_NAME }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(LOCKDOWN_COPY);
-    expect(mocks.getLockdownStatus).toHaveBeenCalledTimes(1);
-    expect(mocks.open).not.toHaveBeenCalled();
-    expect(onDismiss).not.toHaveBeenCalled();
-    // A later attempt reads policy again rather than reusing the last answer.
-    fireEvent.click(screen.getByRole("button", { name: ISSUE_NAME }));
-    await waitFor(() => expect(mocks.getLockdownStatus).toHaveBeenCalledTimes(2));
-    expect(mocks.open).not.toHaveBeenCalled();
-  });
+it("shows the first ask without an opt-out, and later asks with one", async () => {
+  await showCard();
+  expect(screen.getByRole("heading", { name: "Enjoying Whisperstream?" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Don't ask again" })).toBeNull();
+  await send("popup-review:show", { ask: "later" });
+  expect(screen.getByRole("heading", { name: "Help more people find Whisperstream" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Don't ask again" })).toBeInTheDocument();
 });
 
-describe("ReviewContent snooze", () => {
-  it.each(["question", "star", "issue"] as const)("X snoozes on the %s step", (step) => {
-    const { onDismiss } = renderContent({ initialStep: step });
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(onDismiss).toHaveBeenCalledWith("later");
-    expect(mocks.open).not.toHaveBeenCalled();
-  });
+it("counts after 3 seconds and leaves after 30, as a later", async () => {
+  await showCard();
+  await wait(COUNT_AFTER_MS - 1);
+  expect(reasons()).toEqual([]);
+  await wait(1);
+  expect(reasons()).toEqual(["shown"]);
+  await wait(HIDE_AFTER_MS);
+  expect(mocks.lifecycle).toHaveBeenCalledWith("review", "hide");
+  expect(reasons()).toEqual(["shown"]);
+});
 
-  it("Esc snoozes once", () => {
-    const { onDismiss } = renderContent({ initialStep: "star" });
-    fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(onDismiss).toHaveBeenCalledWith("later");
-  });
+it("doesn't count when a recording takes it away at once", async () => {
+  await showCard();
+  await wait(1_000);
+  await backend({ type: "state.recording", recording: true });
+  await wait(HIDE_AFTER_MS);
+  expect(mocks.lifecycle).toHaveBeenCalledTimes(1);
+  expect(reasons()).toEqual([]);
+});
 
-  it("renders seeded QA notices in the caption slot", () => {
-    renderContent({ initialStep: "issue", initialNotice: "lockdown" });
-    expect(screen.getByRole("alert")).toHaveTextContent(LOCKDOWN_COPY);
-    expect(screen.queryByText("Tell us what's getting in your way with an issue on GitHub.")).not.toBeInTheDocument();
-  });
+it("counts when a recording takes it away after 3 seconds", async () => {
+  await showCard();
+  await wait(COUNT_AFTER_MS + 1_000);
+  await backend({ type: "state.recording", recording: true });
+  expect(reasons()).toEqual(["shown"]);
+});
+
+it("pauses the clock while pointed at, from the native event too", async () => {
+  await showCard();
+  await wait(20_000);
+  await send("popup-review-hover", true);
+  await wait(60_000);
+  expect(mocks.lifecycle).not.toHaveBeenCalled();
+  await send("popup-review-hover", false);
+  await wait(9_000);
+  expect(mocks.lifecycle).not.toHaveBeenCalled();
+  await wait(2_000);
+  expect(mocks.lifecycle).toHaveBeenCalledWith("review", "hide");
+});
+
+it("counts an immediate close once and keeps later asks", async () => {
+  await showCard();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await wait(HIDE_AFTER_MS);
+  expect(reasons()).toEqual(["shown"]);
+  expect(mocks.lifecycle).toHaveBeenCalledTimes(1);
+});
+
+it("records Don't ask again", async () => {
+  await showCard("later");
+  fireEvent.click(screen.getByRole("button", { name: "Don't ask again" }));
+  await wait(1_000);
+  expect(reasons()).toEqual(["shown", "never"]);
+});
+
+it("opens the counted link, then ends the asks", async () => {
+  await showCard();
+  fireEvent.click(screen.getByRole("button", { name: "Star on GitHub, opens in your browser" }));
+  await wait(1_000);
+  expect(mocks.open).toHaveBeenCalledWith("https://whisperstream.io/star?from=app_card");
+  expect(reasons()).toEqual(["shown", "github"]);
+  expect(mocks.lifecycle).toHaveBeenCalledWith("review", "hide");
+});
+
+it("stays open with a reason when the browser fails or Lockdown is on", async () => {
+  await showCard();
+  const button = screen.getByRole("button", { name: "Star on GitHub, opens in your browser" });
+  mocks.open.mockRejectedValueOnce(new Error("no browser"));
+  fireEvent.click(button);
+  await wait(0);
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't open your browser. Try again.");
+  mocks.getLockdownStatus.mockResolvedValueOnce({ enabled: true, managed: false });
+  fireEvent.click(button);
+  await wait(0);
+  expect(screen.getByRole("alert")).toHaveTextContent("Unavailable in Lockdown Mode.");
+  expect(mocks.open).toHaveBeenCalledTimes(1);
+  expect(reasons()).not.toContain("github");
+});
+
+it("shows itself when the backend asks, whatever the main window is doing", async () => {
+  mocks.tauri = true;
+  render(<ReviewPopup />);
+  await backend({ type: "review.prompt", ask: "first" });
+  await wait(0);
+  expect(mocks.lifecycle).toHaveBeenCalledWith("review", "show");
+});
+
+it("stays hidden and uncounted while something else is open, and can be asked again", async () => {
+  mocks.tauri = true;
+  mocks.otherOpen.mockResolvedValueOnce(true);
+  render(<ReviewPopup />);
+  await backend({ type: "review.prompt", ask: "first" });
+  await wait(HIDE_AFTER_MS);
+  expect(mocks.lifecycle).not.toHaveBeenCalled();
+  expect(reasons()).toEqual([]);
+  await backend({ type: "review.prompt", ask: "first" });
+  await wait(0);
+  expect(mocks.lifecycle).toHaveBeenCalledWith("review", "show");
+});
+
+it("isn't shown when a recording starts while it is being placed", async () => {
+  mocks.tauri = true;
+  let answer = (_open: boolean) => {};
+  mocks.otherOpen.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  render(<ReviewPopup />);
+  await backend({ type: "review.prompt", ask: "first" });
+  await backend({ type: "state.recording", recording: true });
+  await act(async () => { answer(false); });
+  await wait(0);
+  expect(mocks.lifecycle).not.toHaveBeenCalledWith("review", "show");
 });

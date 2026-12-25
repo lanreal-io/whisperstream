@@ -119,7 +119,7 @@ export type AppEvent =
   | { type: "error"; message: string }
   | { type: "error.dialog"; code: string; title: string; message: string; retry_action?: string }
   | { type: "recording.blocked"; reason: "eula_acceptance_required" }
-  | { type: "review.prompt" }
+  | { type: "review.prompt"; ask?: "first" | "later" }
   | { type: "transcripts.changed" }
   /** Emitted by the backend when the transcript surface locks (idle timeout or
    *  explicit lock). The frontend `useLockdown` hook listens for this to
