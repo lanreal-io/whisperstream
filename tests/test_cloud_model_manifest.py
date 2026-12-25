@@ -42,25 +42,21 @@ def _clear_memory_cache():
 def test_bundled_manifest_is_exact_locked_catalog():
     catalog = manifest.load_bundled_manifest()
     assert [[row["id"] for row in catalog[p]] for p in manifest.PROVIDERS] == [
-        ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-hydrogen",
-         "gemini-4-helium"],
-        ["gpt-5.6-luna", "gpt-5.6-terra"],
-        ["claude-haiku-4-5-20251001", "claude-sonnet-5"],
+        ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-helium"],
+        ["gpt-6-luna", "gpt-5.6-luna"],
+        ["claude-haiku-4-5-20251001"],
     ]
     for rows in catalog.values():
         assert sum(row.get("recommended") is True for row in rows) == 1
         assert "free" not in rows[0]
 
 
-def test_new_thinking_models_require_updated_major_without_migrating_defaults():
+def test_haiku_5_5_requires_updated_major_without_migrating_defaults():
     catalog = manifest.load_bundled_manifest(app_version="2.0.0")
     assert catalog["anthropic"][-1]["id"] == "claude-haiku-5-5"
-    assert catalog["openai"][-1]["id"] == "gpt-6-luna"
+    assert catalog["anthropic"][-1]["minimum_app_version"] == "2.0.0"
     assert catalog["anthropic"][0]["recommended"] is True
-    assert catalog["openai"][0]["recommended"] is True
-    for provider in ("anthropic", "openai"):
-        assert catalog[provider][-1]["minimum_app_version"] == "2.0.0"
-        assert len(manifest.load_bundled_manifest(app_version="1.6.0")[provider]) == 2
+    assert len(manifest.load_bundled_manifest(app_version="1.6.0")["anthropic"]) == 1
 
 
 @pytest.mark.parametrize(
@@ -163,18 +159,17 @@ def test_plan_recommendation_is_optional_and_at_most_one_per_provider():
         manifest.validate_manifest(document, app_version="1.0.0")
 
 
-def test_bundled_catalog_recommends_gpt_6_luna_on_a_chatgpt_plan():
-    # Owner request 2026-12-08: the plan picks GPT-6 Luna; API-key users keep
-    # the dictation recommendation.
+def test_bundled_catalog_recommends_gpt_6_luna_with_a_key_or_a_chatgpt_plan():
+    # Owner requests: ChatGPT plan 2026-12-08, API keys 2026-12-25.
     catalog = manifest.load_bundled_manifest(app_version="2.0.0")
     assert [r["id"] for r in catalog["openai"] if r.get("plan_recommended")] == ["gpt-6-luna"]
-    assert [r["id"] for r in catalog["openai"] if r.get("recommended")] == ["gpt-5.6-luna"]
+    assert [r["id"] for r in catalog["openai"] if r.get("recommended")] == ["gpt-6-luna"]
 
 
 def test_bundled_catalog_recommends_gemini_4_helium_for_notes_only():
     # Owner pick 2026-12-20 (was Hydrogen, 2026-11-13): Helium for notes; dictation's
     # recommendation is unchanged and no other provider recommends a notes model.
     catalog = manifest.load_bundled_manifest(app_version="2.0.0")
-    assert manifest.notes_recommended_row(catalog, "gemini")["id"] == "gemini-4-helium"
+    assert manifest.notes_recommended_row(catalog, "gemini")["id"] == "gemini-helium"
     assert [r["id"] for r in catalog["gemini"] if r.get("recommended")] == ["gemini-3.5-flash-lite"]
     assert all(manifest.notes_recommended_row(catalog, p) is None for p in manifest.PROVIDERS if p != "gemini")

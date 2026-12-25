@@ -523,21 +523,21 @@ describe("notes model request (Helium spotlight)", () => {
         enhancement: { kind: "cloud", provider: "gemini", model: "gemini-3.5-flash-lite" },
         local_ready: true,
         lockdown: false,
-        providers: [{ id: "gemini", models: [{ id: "gemini-4-helium", label: "Gemini 4 Helium", notes_recommended: true }] }],
-        recommended: { provider: "gemini", model: "gemini-4-helium", label: "Gemini 4 Helium" },
+        providers: [{ id: "gemini", models: [{ id: "gemini-helium", label: "Gemini 4 Helium", notes_recommended: true }] }],
+        recommended: { provider: "gemini", model: "gemini-helium", label: "Gemini 4 Helium" },
         suggestion: null,
         meeting_consent: null,
       },
     } as never);
     const { onCommitConfig } = renderMeetings(IDLE, {
       config: { ...CONFIG, meeting_notes_mode: "model", meeting_notes_provider: "gemini", meeting_notes_model: "gemini-4-hydrogen" } as AppConfig,
-      request: { view: { view: "list" }, nonce: 1, notesModel: { provider: "gemini", model: "gemini-4-helium" } },
+      request: { view: { view: "list" }, nonce: 1, notesModel: { provider: "gemini", model: "gemini-helium" } },
     });
     expect(await screen.findByText("Notes model set to Gemini 4 Helium")).toBeTruthy();
     expect(onCommitConfig).toHaveBeenCalledTimes(1);
     const patch = onCommitConfig.mock.calls[0][0] as Partial<AppConfig>;
     expect(patch.meeting_notes_provider).toBe("gemini");
-    expect(patch.meeting_notes_model).toBe("gemini-4-helium");
+    expect(patch.meeting_notes_model).toBe("gemini-helium");
     expect(Object.keys(patch).every((k) => k.startsWith("meeting_notes_"))).toBe(true);
   });
 });

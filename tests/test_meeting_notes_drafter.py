@@ -1001,7 +1001,7 @@ def test_notes_view_uses_only_the_notes_providers_key_and_never_mutates_config()
     assert notes_route_config(WhisperstreamConfig(enhancement_provider="gemini"))[2] == "enhancement"
 
 
-def _flagged_catalog(model="gemini-3.8-flash"):
+def _flagged_catalog(model="gemini-4-hydrogen"):
     """The bundled catalog with exactly ``model`` (or, for None, no row) flagged for notes."""
     from whisperstream.cloud_model_manifest import load_bundled_manifest
 
@@ -1024,14 +1024,14 @@ def test_flash_lite_notes_route_suggests_the_notes_recommended_model(store, loop
     assert Env(store, loop, config, catalog=_flagged_catalog(None)).service.notes_profiles()["notes_model"]["suggestion"] is None
     # The bundled catalog flags Gemini 4 Helium (owner pick).
     assert Env(store, loop, config).service.notes_profiles()["notes_model"]["suggestion"] == {
-        "provider": "gemini", "model": "gemini-4-helium", "label": "Gemini 4 Helium"}
+        "provider": "gemini", "model": "gemini-helium", "label": "Gemini 4 Helium"}
 
     env = Env(store, loop, config, catalog=_flagged_catalog())
     notes_model = env.service.notes_profiles()["notes_model"]
-    assert notes_model["suggestion"] == {"provider": "gemini", "model": "gemini-3.8-flash", "label": "Gemini 3.8 Flash"}
+    assert notes_model["suggestion"] == {"provider": "gemini", "model": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen"}
     gemini = next(p for p in notes_model["providers"] if p["id"] == "gemini")
     assert [m for m in gemini["models"] if m.get("notes_recommended")] == [
-        {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash", "notes_recommended": True}]
+        {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "notes_recommended": True}]
 
     # Unusable routes and other models get no suggestion; nothing is changed.
     config.enhancement_enabled = False
@@ -1499,7 +1499,7 @@ def legal(monkeypatch):
 def test_notes_model_offers_the_recommended_model_without_a_key(store, loop):
     env = Env(store, loop, _connect_config())
     notes_model = env.service.notes_profiles()["notes_model"]
-    assert notes_model["recommended"] == {"provider": "gemini", "model": "gemini-4-helium", "label": "Gemini 4 Helium"}
+    assert notes_model["recommended"] == {"provider": "gemini", "model": "gemini-helium", "label": "Gemini 4 Helium"}
     assert [p["id"] for p in notes_model["providers"]] == ["anthropic"]
     assert notes_model["providers"][0]["current_model"] == "claude-sonnet-5"
     locked = Env(store, loop, _connect_config(lockdown_mode=True)).service.notes_profiles()["notes_model"]

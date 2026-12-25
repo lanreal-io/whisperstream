@@ -61,7 +61,7 @@ def test_luna_none_and_mandatory_models_never_claim_off():
 
 @pytest.mark.parametrize("model,minimum", [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.7-flash", "low"),
                                            ("gemini-3.8-flash", "low"), ("gemini-4-hydrogen", "low"),
-                                           ("gemini-4-helium", "minimal")])
+                                           ("gemini-helium", "minimal")])
 def test_curated_gemini_uses_verified_minimum_without_claiming_off(model, minimum):
     cfg = config("gemini", enhancement_gemini_model=model)
     assert resolve_thinking(cfg)["kind"] == "mandatory"
@@ -71,7 +71,7 @@ def test_curated_gemini_uses_verified_minimum_without_claiming_off(model, minimu
 
 
 def test_helium_notes_never_run_below_low_but_keep_a_higher_choice():
-    cfg = config("gemini", enhancement_gemini_model="gemini-4-helium")
+    cfg = config("gemini", enhancement_gemini_model="gemini-helium")
     assert has_notes_minimum(cfg)
     assert thinking_options(cfg, "notes") == {"reasoning_effort": "low"}
     assert thinking_options(cfg) == {"reasoning_effort": "minimal"}  # dictation is unchanged

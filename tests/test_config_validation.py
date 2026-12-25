@@ -120,7 +120,7 @@ class TestConfigValidation(unittest.TestCase):
         conf.validate()  # Should not raise
 
     def test_new_install_openai_default_is_luna(self):
-        self.assertEqual(WhisperstreamConfig().enhancement_openai_model, "gpt-5.6-luna")
+        self.assertEqual(WhisperstreamConfig().enhancement_openai_model, "gpt-6-luna")
 
     def test_existing_unlisted_cloud_model_survives_round_trip(self):
         conf = WhisperstreamConfig.from_dict({"enhancement_openai_model": "gpt-4o-mini"})
