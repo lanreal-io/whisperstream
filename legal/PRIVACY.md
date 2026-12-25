@@ -1,8 +1,8 @@
 # Whisperstream Privacy Policy
 
-**Version 1.3**
+**Version 1.4**
 
-**Effective 2026-12-10**
+**Effective 2026-12-25**
 
 This Privacy Policy explains how Lanreal Technologies Inc. ("Lanreal,"
 "we," "us," or "our") collects, uses, shares, and retains personal
@@ -314,16 +314,19 @@ personal information, is provided in Section 13 of this Privacy Policy.
 
 ### 3.5 GitHub star prompt
 
-After sustained use, the Software may occasionally ask whether you are enjoying
-it. Yes offers Star on GitHub, which opens the repository in your browser. Not
-really offers Open an issue, which opens the GitHub issue chooser. The app
-collects no rating, feedback text, identity, transcript or version, prefills
-nothing and uploads nothing. A local `review_state.json` file records only a
-session count, the dates on which the app was used, and when the prompt was
-shown, dismissed or acted on, so the prompt stays occasional. It is never
-transmitted. The prompt never appears in Lockdown Mode.
-Starring or filing an issue is a separate action in your browser; GitHub's
-handling is described in Sections 3.12 and 5.
+After sustained use, the Software may occasionally ask you to star Whisperstream
+on GitHub. A Star on GitHub link also stays at the bottom of the sidebar until
+you hide it. Either one, when you click it, opens `https://whisperstream.io/star`
+in your browser, which counts the click and forwards you to the GitHub
+repository. The address says only which of the two you clicked. The app itself
+uploads nothing and adds no rating, identity, transcript, version or installation
+identifier. The separate website notice in Section 1 describes the count. A local
+`review_state.json` file records only a session count, the dates on which the app
+was used, when the prompt was shown, dismissed or acted on, and whether you hid
+the link. It is never transmitted. Neither the prompt nor the link appears in
+Lockdown Mode.
+Starring is a separate action in your browser; GitHub's handling is described in
+Sections 3.12 and 5.
 
 ### 3.6 Lockdown Mode (optional hardening)
 
@@ -560,7 +563,8 @@ but does not close the independent agent process or control its own network.
 
 Report a bug opens the GitHub bug-report form in your browser. Request a feature
 opens the GitHub feature-request form. Read documentation opens
-`https://whisperstream.io/docs`; Source code opens the GitHub repository.
+`https://whisperstream.io/docs`; Source code opens the GitHub repository. Star on
+GitHub opens it through `https://whisperstream.io/star` (Section 3.5).
 These actions occur only after a click and are unavailable in Lockdown Mode.
 The app does not prefill a transcript, log bundle, account or device identifier,
 message body, or diagnostic attachment, and does not automatically send a report.
@@ -1389,8 +1393,8 @@ its retention practices. We distinguish those roles when handling your request.
   log export, so it is not inadvertently transmitted when you submit a
   bug report.
 - **Star prompt state (Section 3.5):** a local `review_state.json` record of
-  session counts, usage dates and prompt outcomes, retained until you delete
-  the application data directory. It is never transmitted.
+  session counts, usage dates, prompt outcomes and whether you hid the sidebar
+  link, retained until you delete the application data directory. It is never transmitted.
 
 **Third-party retention: processor-held and independently controlled records:**
 

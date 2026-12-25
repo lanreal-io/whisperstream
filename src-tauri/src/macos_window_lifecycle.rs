@@ -206,7 +206,7 @@ impl<B: MacosNativeBridge> WindowLifecyclePort for MacosWindowPort<B> {
         let foreground_action = matches!(
             action,
             WindowAction::Show | WindowAction::Focus | WindowAction::Restore
-        ) && !matches!(role, WindowRole::Hud | WindowRole::Snap);
+        ) && !matches!(role, WindowRole::Hud | WindowRole::Snap | WindowRole::Review);
         if foreground_action {
             self.bridge.set_foreground_presentation(true)?;
         }
@@ -332,7 +332,6 @@ impl MacosNativeBridge for TauriMacosBridge {
     fn has_visible_foreground_window(&self) -> bool {
         [
             WindowRole::Main,
-            WindowRole::Review,
             WindowRole::Update,
             WindowRole::Eula,
             WindowRole::Error,
@@ -781,9 +780,9 @@ fn rearm_kvo(object: &AnyObject, panel: &AnyClass, keys: &[String]) {
 const OVERLAY_WINDOW_LEVEL: objc2_app_kit::NSWindowLevel = 101;
 
 /// Apply the approved Spaces, panel and level policy only to the dictation and
-/// meeting overlays. Neither changes activation or focusability.
+/// meeting overlays and the star card. Neither changes activation or focusability.
 fn install_overlay_spaces_policy(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    for label in ["hud", "recording-control", "meeting-indicator", "snap-guide"] {
+    for label in ["hud", "recording-control", "meeting-indicator", "snap-guide", "popup-review"] {
         if let Some(window) = app.get_webview_window(label) {
             let pointer = window.ns_window()?;
             // setup runs on AppKit's main thread; Tauri owns the live NSWindow.
@@ -844,6 +843,9 @@ pub(crate) const RECORDING_CONTROL_HOVER_EVENT: &str = "recording-control-hover"
 /// Native hover signal for the meeting indicator's webview.
 pub(crate) const MEETING_INDICATOR_HOVER_EVENT: &str = "meeting-indicator-hover";
 
+/// Native hover signal for the star card, which pauses its timeout.
+pub(crate) const REVIEW_CARD_HOVER_EVENT: &str = "popup-review-hover";
+
 static RECORDING_CONTROL_HOVER_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 /// Tracking-area owner address -> (window label, event). Owners live for the
 /// whole process, so their addresses stay unique.
@@ -892,11 +894,12 @@ define_class!(
 /// expanded it, and a click's enter was never matched by a leave. AppKit still
 /// reports an always-active tracking area in any window, so a native owner
 /// forwards enter/exit to the control's own hover handlers as an event.
-/// The meeting indicator is the same kind of non-focusable panel and uses the
-/// same tracking, reported on its own event.
+/// The meeting indicator and the star card are the same kind of non-focusable
+/// panel and use the same tracking, each reported on its own event.
 fn install_recording_control_hover_tracking(app: &tauri::AppHandle) -> tauri::Result<()> {
     install_overlay_hover_tracking(app, "recording-control", RECORDING_CONTROL_HOVER_EVENT)?;
-    install_overlay_hover_tracking(app, "meeting-indicator", MEETING_INDICATOR_HOVER_EVENT)
+    install_overlay_hover_tracking(app, "meeting-indicator", MEETING_INDICATOR_HOVER_EVENT)?;
+    install_overlay_hover_tracking(app, "popup-review", REVIEW_CARD_HOVER_EVENT)
 }
 
 fn install_overlay_hover_tracking(

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from whisperstream.always_on_segmenter import Cut
+from whisperstream.text_injector import DeliveryOutcome
 
 from tests.test_recording_pipeline import _make_app  # noqa: F401
 
@@ -35,6 +36,7 @@ def app(_make_app):  # noqa: F811
     app = _make_app(history_enabled=False, always_on_shortcut="ctrl+alt+h")
     app.stt_engine.transcribe.return_value = "segment text"
     app.text_injector.process.side_effect = lambda text, *a, **k: text
+    app.text_injector.inject.return_value = DeliveryOutcome.focused()
     app.review_state = MagicMock()
     app.audio_capture.rollover.side_effect = lambda split: np.ones(16_000, dtype=np.float32)
     app.audio_capture.stop.return_value = np.ones(8_000, dtype=np.float32)

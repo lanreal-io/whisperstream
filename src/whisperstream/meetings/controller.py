@@ -379,6 +379,10 @@ class MeetingController:
             ids.add(self._active.meeting_id)
         return ids
 
+    def is_recording(self) -> bool:
+        with self._lock:
+            return self._active is not None
+
     def is_busy(self, meeting_id: str) -> bool:
         with self._lock:
             return meeting_id in self._busy_ids_locked()

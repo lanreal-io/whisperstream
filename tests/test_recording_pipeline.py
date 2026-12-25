@@ -402,6 +402,7 @@ def test_hud_complete_retains_production_toggle_lifecycle(_make_app) -> None:
     )
     app.stt_engine.transcribe.return_value = "hud final dictation"
     app.text_injector.process.return_value = "hud final dictation"
+    app.text_injector.inject.return_value = DeliveryOutcome.focused()
     app.review_state = MagicMock()
     broadcasts: list[dict] = []
     app.set_event_broadcaster(broadcasts.append)
@@ -1733,7 +1734,7 @@ def _run_authoritative_pipeline_with_optional_preview(
         return_value=EnhancementResult(enhanced_text, "success")
     )
     app.text_injector.process.return_value = processed_text
-    app.text_injector.inject.return_value = "focused"
+    app.text_injector.inject.return_value = DeliveryOutcome.focused()
     app.review_state = MagicMock()
     app.transcript_store = MagicMock()
     app.transcript_store.save.return_value = "stored-final"
