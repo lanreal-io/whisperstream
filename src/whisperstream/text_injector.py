@@ -809,23 +809,10 @@ class TextInjector:
         if not self._filter_pattern:
             return text, 0
 
-        matches = self._filter_pattern.findall(text)
-        filters_triggered = len(matches)
+        result, filters_triggered = _remove_filtered_words(text, self._filter_pattern)
 
-        # Drop every filter match. Post-processing below then collapses any
-        # orphan ", ," sequences (filter sat between two commas), double
-        # spaces (filter sat between two words), and a dangling leading
-        # comma+space (filter was the first token of a clause).
-        result = self._filter_pattern.sub("", text)
-
-        # Collapse ", ," (possibly with extra horizontal whitespace) down to a
-        # single "," without consuming an intentional line break.
-        result = re.sub(r",[^\S\r\n]*,", ",", result)
-        # Collapse runs of horizontal whitespace introduced by the sub.
+        # Collapse runs of horizontal whitespace left by the removal.
         result = re.sub(r"[^\S\r\n]+", " ", result)
-        # Strip any leading comma+whitespace left over when the filter word
-        # was the leading token of the sentence or clause.
-        result = re.sub(r"^[^\S\r\n]*,[^\S\r\n]*", "", result)
         # Normalize horizontal whitespace immediately preceding punctuation.
         result = re.sub(r"[^\S\r\n]+([,.;!?])", r"\1", result)
         return result.strip(), filters_triggered
@@ -859,10 +846,11 @@ class TextInjector:
         if not filters:
             return None
         escaped = sorted((re.escape(word) for word in filters), key=len, reverse=True)
-        # Match the filter word at word boundaries. Whitespace and comma
-        # cleanup happens in _apply_word_filters post-processing so the
-        # regex itself can stay readable.
-        pattern = r"\b(?:" + "|".join(escaped) + r")\b"
+        # Match whole words only. A hyphen or apostrophe joins a word to its
+        # neighbour, so "uh" leaves "uh-oh" alone and "it" leaves "it's" alone.
+        # _remove_filtered_words tidies the punctuation around each match.
+        joiner = "[-\u2010\u2011'’]"
+        pattern = rf"(?<!\w{joiner})\b(?:{'|'.join(escaped)})\b(?!{joiner}\w)"
         return re.compile(pattern, flags=re.IGNORECASE)
 
     @staticmethod
@@ -877,6 +865,124 @@ class TextInjector:
 def _short_exc(exc: BaseException) -> str:
     """Return only the exception class; messages may contain clipboard text."""
     return type(exc).__name__
+
+
+_SENTENCE_ENDS = (".", "!", "?", "…")
+# Punctuation directly after a filtered word. A period that joins the word to
+# the next one ("um.com") does not count.
+_MARKS_AFTER = re.compile(r"(?:[ \t]*(?:[,;:!?…—–]|\.{2,}|\.(?!\w)|-(?=\s|\Z)))+")
+# A pause mark directly before a filtered word, with the space before a dash.
+_PAUSE_BEFORE = re.compile(r"(?:[,;:]|[ \t]*[—–]|[ \t]+-)\Z")
+_OPENING_MARKS = re.compile(r"(?:^|\s)[\"“‘'(\[]+\Z")
+_LINE_BREAKS = re.compile(r"(?:[ \t]*\n)+")
+# Only the last few characters matter, so long transcripts aren't rescanned.
+_LOOKBEHIND = 16
+_FIRST_WORD = re.compile(r"[ \t]*[\"“‘'(\[]*([^\W\d_]\w*)")
+
+
+def _remove_filtered_words(text: str, pattern: re.Pattern[str]) -> Tuple[str, int]:
+    """Remove each match so the text reads as if the word was never said."""
+    # ============================================================================
+    # TRANSCRIPT DATA — DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # Use `log_transcription_event()` from whisperstream.logger for metadata only
+    # (char count, word count, duration, stage name). Never pass `text`,
+    # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
+    # ============================================================================
+    result = ""
+    position = 0
+    removed = 0
+    capitalize = False
+    for match in pattern.finditer(text):
+        removed += 1
+        kept = text[position : match.start()]
+        result += _capitalize_first_word(kept) if capitalize else kept
+        # Back-to-back fillers ("Um, uh, what") pass the capital along.
+        capitalize = capitalize and not kept.strip()
+
+        before = result.rstrip(" \t")
+        marks = _MARKS_AFTER.match(text, match.end())
+        position = marks.end() if marks else match.end()
+
+        if _at_sentence_start(result):
+            # The filler's own punctuation goes with it. A lowercase filler
+            # means the text isn't capitalizing sentences, so leave it alone.
+            joined = not marks and not text[position : position + 1].isspace()
+            capitalize = not joined and (capitalize or match.group(0)[:1].isupper())
+            while text.startswith((" ", "\t"), position):
+                position += 1
+            breaks = _LINE_BREAKS.match(text, position)
+            if breaks:
+                capitalize = False
+                result = before
+                if before.endswith("\n"):
+                    # The filler had the line to itself: drop the line, and
+                    # keep the larger of the breaks around it.
+                    result = before.rstrip(" \t\n")
+                    above = before[len(result) :].count("\n")
+                    result += "\n" * max(above, breaks.group(0).count("\n"))
+                    position = breaks.end()
+            continue
+
+        capitalize = False
+        after = marks.group(0) if marks else ""
+        pause = _PAUSE_BEFORE.search(before, max(0, len(before) - _LOOKBEHIND))
+        if any(mark in after for mark in _SENTENCE_ENDS):
+            # "home, um. Then" ends the sentence, so the pause mark goes.
+            if pause:
+                before = before[: pause.start()]
+            result = before + after.lstrip(" \t,;:—–-")
+        elif after and pause:
+            # One pause mark survives; a comma yields to anything stronger.
+            if pause.group(0) == "," and after.strip() != ",":
+                result = before[:-1] + after
+            else:
+                result = before
+        elif after:
+            result = before + after
+        elif text.startswith(("\n", ")", "]", "”", '"'), position):
+            result = before
+        elif before.endswith(",") and not text[position:].strip():
+            result = before[:-1]
+
+    kept = text[position:]
+    return result + (_capitalize_first_word(kept) if capitalize else kept), removed
+
+
+def _at_sentence_start(before: str) -> bool:
+    # ============================================================================
+    # TRANSCRIPT DATA — DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # Use `log_transcription_event()` from whisperstream.logger for metadata only
+    # (char count, word count, duration, stage name). Never pass `text`,
+    # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
+    # ============================================================================
+    line = before.rpartition("\n")[2]
+    content = line.rstrip(" \t")
+    if not content or _OPENING_MARKS.search(line, max(0, len(line) - _LOOKBEHIND)):
+        return True
+    if content == line:
+        return False
+    return content in {"-", "*", "•"} or content.rstrip("\"”’')]").endswith(_SENTENCE_ENDS)
+
+
+def _capitalize_first_word(text: str) -> str:
+    # ============================================================================
+    # TRANSCRIPT DATA — DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # Use `log_transcription_event()` from whisperstream.logger for metadata only
+    # (char count, word count, duration, stage name). Never pass `text`,
+    # `transcription`, `transcript`, `processed`, or `chunk` as a logging arg.
+    # ============================================================================
+    match = _FIRST_WORD.match(text)
+    # Leave names with their own casing ("iPhone") untouched.
+    if not match or not match.group(1).islower():
+        return text
+    start = match.start(1)
+    return text[:start] + text[start].upper() + text[start + 1 :]
 
 
 def _normalize_punctuation(text: str) -> str:
