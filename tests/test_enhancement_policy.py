@@ -145,3 +145,33 @@ def test_prepared_policy_rechecks_current_recipient_consent_and_key(tmp_path, mo
             assert await enhancer.enhance(raw) == raw
     asyncio.run(run())
     assert captures == []
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai", "anthropic", "ollama", "custom"])
+def test_chat_reminder_follows_only_the_built_in_chat_prompt(provider):
+    from whisperstream.enhancement_prompts import (
+        CHAT_PROMPT, CHAT_PROMPT_REMINDER, CODE_PROMPT, EMAIL_PROMPT, MEETING_NOTES_PROMPT,
+        chat_prompt_reminder,
+    )
+    from whisperstream.vocabulary import VOCABULARY_INSTRUCTIONS
+
+    assert chat_prompt_reminder(provider, CHAT_PROMPT) == f"\n\n{CHAT_PROMPT_REMINDER}"
+    assert chat_prompt_reminder(provider, CHAT_PROMPT + VOCABULARY_INSTRUCTIONS)
+    for prompt in (CODE_PROMPT, EMAIL_PROMPT, MEETING_NOTES_PROMPT, "Synthetic custom prompt", ""):
+        assert chat_prompt_reminder(provider, prompt) == ""
+    assert chat_prompt_reminder("local", CHAT_PROMPT) == ""
+
+
+@pytest.mark.parametrize("profile_id", ["chat", "code", "email"])
+def test_built_in_profiles_ignore_the_saved_prompt(profile_id):
+    from whisperstream.enhancement_policy import BUILTIN_PROMPTS
+
+    policy = resolve_model_policy("gemini")
+    saved = {"id": profile_id, "name": "Synthetic", "prompt": "Synthetic saved prompt"}
+    assert policy.prepare(profile_id, saved).system_prompt == BUILTIN_PROMPTS[profile_id]
+
+
+@pytest.mark.parametrize("profile_id", ["custom", "meeting"])
+def test_other_profiles_keep_the_saved_prompt(profile_id):
+    saved = {"id": profile_id, "name": "Synthetic", "prompt": "Synthetic saved prompt"}
+    assert resolve_model_policy("gemini").prepare(profile_id, saved).system_prompt == "Synthetic saved prompt"

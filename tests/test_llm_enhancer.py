@@ -533,6 +533,40 @@ def test_gemini_request_uses_openai_compat_endpoint():
     assert "generativelanguage.googleapis.com" in posted_url[0]
 
 
+@pytest.mark.parametrize("provider", ["gemini", "openai", "anthropic"])
+@pytest.mark.parametrize(("profile_id", "reminded"), [("chat", True), ("email", False)])
+def test_cloud_chat_request_ends_with_the_reminder(provider, profile_id, reminded):
+    from whisperstream.enhancement_prompts import CHAT_PROMPT, CHAT_PROMPT_REMINDER, EMAIL_PROMPT
+    from whisperstream.llm_enhancer import LLMEnhancer
+
+    enhancer = LLMEnhancer(make_config(
+        enhancement_enabled=True, enhancement_provider=provider, enhancement_api_key="synthetic-key",
+        default_profile_id=profile_id,
+        profiles=[
+            {"id": "chat", "name": "Chat", "prompt": CHAT_PROMPT},
+            {"id": "email", "name": "Email", "prompt": EMAIL_PROMPT},
+        ],
+    ))
+    bodies = []
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {
+        "content": [{"type": "text", "text": "cleaned"}], "stop_reason": "end_turn",
+        "choices": [{"message": {"content": "cleaned"}}],
+    }
+
+    async def capture_post(url, *args, **kwargs):
+        bodies.append(kwargs["json"])
+        return response
+
+    with patch.object(enhancer._get_client(), "post", side_effect=capture_post):
+        asyncio.run(enhancer.enhance("raw transcription text here"))
+
+    fenced = "<TRANSCRIPT>raw transcription text here</TRANSCRIPT>"
+    expected = f"{fenced}\n\n{CHAT_PROMPT_REMINDER}" if reminded else fenced
+    assert bodies[0]["messages"][-1]["content"] == expected
+
+
 def test_ollama_request_uses_configured_endpoint():
     """Ollama provider posts to the configured endpoint."""
     from whisperstream.llm_enhancer import LLMEnhancer

@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Mapping
 
 from .enhancement_prompts import (
-    CHAT_PROMPT, CODE_PROMPT, GEMMA_LOCAL_CHAT_PROMPT, LOCAL_EMAIL_PROMPT,
+    CHAT_PROMPT, CODE_PROMPT, EMAIL_PROMPT, GEMMA_LOCAL_CHAT_PROMPT, LOCAL_EMAIL_PROMPT,
     LOCAL_CODE_PROMPT, LOCAL_CHAT_PROMPT, STREAM_MINI_PROMPT_KEYS,
     ServingContract,
     resolve_registered_system_prompt, resolve_serving_contract,
@@ -21,6 +21,8 @@ from .output_guard import GuardContract
 
 MEETING_MODE = "meeting"
 _CLEANUP_MODES = frozenset({"chat", "code", "email"})
+# Built-in profile id -> its prompt. The Meeting notes style stays user-editable.
+BUILTIN_PROMPTS: dict[str, str] = {"chat": CHAT_PROMPT, "code": CODE_PROMPT, "email": EMAIL_PROMPT}
 
 
 def profile_mode_for(profile_id: str, profile: Mapping[str, object] | None) -> str:
@@ -129,7 +131,9 @@ class EnhancementModelPolicy:
         prompt_key = self.prompt_key
         serving_contract = self.serving_contract
         profile_prompt = profile.get("prompt") if profile is not None else ""
-        system_prompt = profile_prompt or CHAT_PROMPT
+        # Built-in profiles always run the current prompt; the copy saved with
+        # them in config.toml is ignored, so prompt updates reach every install.
+        system_prompt = BUILTIN_PROMPTS.get(pid) or profile_prompt or CHAT_PROMPT
         profile_mode = profile_mode_for(pid, profile)
         contract = GuardContract("unknown", "unknown", check_structure=False)
 
