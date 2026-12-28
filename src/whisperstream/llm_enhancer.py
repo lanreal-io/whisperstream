@@ -88,6 +88,7 @@ from .enhancement_prompts import (
     format_user_content,
     _student_prompt_for_mode,
     resolve_registered_system_prompt,
+    chat_prompt_reminder,
     format_registered_user_content,
     local_generation_options,
 )
@@ -1189,7 +1190,7 @@ class LLMEnhancer:
                     "role": "user",
                     "content": request_policy.user_content(
                         text, profile_mode=profile_mode,
-                    ) + vocabulary_section(vocabulary or []),
+                    ) + chat_prompt_reminder(provider, system_prompt) + vocabulary_section(vocabulary or []),
                 },
             ],
         }
@@ -1300,7 +1301,7 @@ class LLMEnhancer:
         )
         user_content = request_policy.user_content(
             text, profile_mode=profile_mode,
-        ) + vocabulary_section(vocabulary or [])
+        ) + chat_prompt_reminder("openai", system_prompt) + vocabulary_section(vocabulary or [])
         payload = build_payload(model, system_prompt, user_content, thinking=thinking_options(cfg, self._thinking_purpose))
         client = self._get_client()
         return await self._chatgpt_request(lambda token: stream_response(client, token, payload))
@@ -1334,7 +1335,11 @@ class LLMEnhancer:
             "messages": [
                 {
                     "role": "user",
-                    "content": format_user_content(text, serving_contract) + vocabulary_section(vocabulary or []),
+                    "content": (
+                        format_user_content(text, serving_contract)
+                        + chat_prompt_reminder("anthropic", system_prompt)
+                        + vocabulary_section(vocabulary or [])
+                    ),
                 }
             ],
         }
