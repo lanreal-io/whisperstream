@@ -487,6 +487,76 @@ class TestTextInjectorFilters(unittest.TestCase):
             "Hello there\n\nSecond thought.",
         )
 
+    def _assert_filtered(self, cases):
+        injector = self._create_injector(word_filters=["um", "uh", "er"])
+        for spoken, expected in cases.items():
+            with self.subTest(spoken=spoken):
+                self.assertEqual(injector.process(spoken), expected)
+
+    def test_filter_at_sentence_start_takes_its_punctuation(self):
+        self._assert_filtered(
+            {
+                "It failed last time. Um, what if we retry?": "It failed last time. What if we retry?",
+                "Is that right? Um, I think so.": "Is that right? I think so.",
+                "It works in the app. Um yeah.": "It works in the app. Yeah.",
+                "First line.\nUm, second line.": "First line.\nSecond line.",
+                "Um, let's go.": "Let's go.",
+                "Um, uh, what if we retry?": "What if we retry?",
+                'She said, "Um, no."': 'She said, "No."',
+                "- Um, milk\n- Uh, eggs": "- Milk\n- Eggs",
+            }
+        )
+
+    def test_filter_as_its_own_sentence_disappears(self):
+        self._assert_filtered(
+            {
+                "I went home. Um. Then I slept.": "I went home. Then I slept.",
+                "Um. Then I slept.": "Then I slept.",
+                "I slept. Um.": "I slept.",
+                "Um.": "",
+                "First.\nUm.\nSecond.": "First.\nSecond.",
+                "First.\n\nUm.\n\nSecond.": "First.\n\nSecond.",
+            }
+        )
+
+    def test_filter_capitalizes_only_when_the_filler_was_capitalized(self):
+        self._assert_filtered(
+            {
+                "it failed. um, what if": "it failed. what if",
+                "I was... um, thinking.": "I was... thinking.",
+                "Um, iPhone sales rose.": "iPhone sales rose.",
+            }
+        )
+
+    def test_filter_leaves_joined_words_whole(self):
+        injector = self._create_injector(word_filters=["uh", "um", "it", "uh-huh"])
+        for spoken, expected in {
+            "Uh-oh, it's late.": "Uh-oh, it's late.",
+            "Nuh-uh. It’s fine.": "Nuh-uh. It’s fine.",
+            "A drum-um-tum beat": "A drum-um-tum beat",
+            # Quotes and spaced hyphens don't join words.
+            "Say 'um' twice": "Say '' twice",
+            "Well - uh - maybe": "Well - maybe",
+            # A hyphenated filter still matches in full.
+            "Uh-huh, that works.": "That works.",
+        }.items():
+            with self.subTest(spoken=spoken):
+                self.assertEqual(injector.process(spoken), expected)
+
+    def test_filter_mid_sentence_leaves_one_punctuation_mark(self):
+        self._assert_filtered(
+            {
+                "I need, um... a minute.": "I need... a minute.",
+                "I went home, um. Uh, then I slept.": "I went home. Then I slept.",
+                "Is it that, um?": "Is it that?",
+                "It was; um, fine.": "It was; fine.",
+                "I was — um, thinking.": "I was — thinking.",
+                "I went home, um": "I went home",
+                "Hi Dana, um\nThanks": "Hi Dana,\nThanks",
+                "It was, um, fine.": "It was, fine.",
+            }
+        )
+
 
 class TestTextInjectorPasteLast(unittest.TestCase):
     """Tests for last_transcript storage and paste_last functionality."""
