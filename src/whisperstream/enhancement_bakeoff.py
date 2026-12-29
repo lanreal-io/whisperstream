@@ -390,7 +390,7 @@ class ProductionBakeoffPairExecutor:
             "batched"
             if self._config.enhancement_chunked_cleanup
             and enhancer.will_enhance(raw_text)
-            and len(raw_text.split()) > target_words
+            and len(raw_text.split()) > chunk_plan.split_above_words
             else "whole"
         )
         runtime = resident.metadata

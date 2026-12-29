@@ -1856,7 +1856,10 @@ export function Enhancement({
                     description={
                       config.enhancement_chunk_plan_custom
                         ? "Dictations longer than this are split, keeping sentences together. Your setting applies to every model."
-                        : "Dictations longer than this are split, keeping sentences together. Matches your cleanup model until you change it."
+                        : (config.enhancement_split_above_words ?? 0) >
+                            (config.enhancement_words_per_chunk ?? 120)
+                          ? `Dictations over ${config.enhancement_split_above_words} words are split into chunks this size, keeping sentences together. Matches your cleanup model until you change it.`
+                          : "Dictations longer than this are split, keeping sentences together. Matches your cleanup model until you change it."
                     }
                     descriptionId="enhancement-words-per-chunk-help"
                     inline
