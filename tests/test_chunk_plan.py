@@ -8,7 +8,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN, STANDARD_CHUNK_PLAN
+from whisperstream.cleanup_chunker import (
+    CLOUD_CHUNK_PLAN,
+    FINETUNED_CHUNK_PLAN,
+    STANDARD_CHUNK_PLAN,
+)
 from whisperstream.config_manager import (
     ConfigManager,
     WhisperstreamConfig,
@@ -48,9 +52,13 @@ def test_catalog_metadata_selects_the_plan():
             WhisperstreamConfig(
                 enhancement_provider="gemini", enhancement_local_model=FINETUNED_ID
             ),
-            STANDARD_CHUNK_PLAN,
+            CLOUD_CHUNK_PLAN,
         ),
+        (WhisperstreamConfig(enhancement_provider="openai"), CLOUD_CHUNK_PLAN),
+        (WhisperstreamConfig(enhancement_provider="anthropic"), CLOUD_CHUNK_PLAN),
         (WhisperstreamConfig(enhancement_provider="ollama"), STANDARD_CHUNK_PLAN),
+        (WhisperstreamConfig(enhancement_provider="custom"), STANDARD_CHUNK_PLAN),
+        (WhisperstreamConfig(enhancement_provider="chatgpt"), STANDARD_CHUNK_PLAN),
     ],
 )
 def test_automatic_plan_follows_the_effective_model(config, expected):
@@ -95,6 +103,26 @@ def test_client_payload_reports_the_effective_plan():
     payload = ConfigManager.client_dict(_local(GENERAL_LOCAL_ID))
     assert payload["enhancement_words_per_chunk"] == 120
     assert payload["enhancement_limit_first_chunk"] is True
+    assert payload["enhancement_split_above_words"] == 120
+
+    payload = ConfigManager.client_dict(WhisperstreamConfig(enhancement_provider="gemini"))
+    assert payload["enhancement_words_per_chunk"] == 120
+    assert payload["enhancement_split_above_words"] == 300
+
+
+def test_cloud_plan_cleans_up_to_300_words_in_one_request():
+    assert CLOUD_CHUNK_PLAN.split_above_words == 300
+    assert STANDARD_CHUNK_PLAN.split_above_words == STANDARD_CHUNK_PLAN.target_words
+    assert FINETUNED_CHUNK_PLAN.split_above_words == FINETUNED_CHUNK_PLAN.target_words
+
+
+def test_user_set_plan_splits_at_the_users_chunk_size_on_cloud():
+    config = WhisperstreamConfig(
+        enhancement_provider="gemini",
+        enhancement_words_per_chunk=200,
+        enhancement_chunk_plan_custom=True,
+    )
+    assert cleanup_chunk_plan(config).split_above_words == 200
 
 
 class TestApplyChunkPlanEdit:

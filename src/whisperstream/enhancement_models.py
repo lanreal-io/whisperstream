@@ -219,22 +219,32 @@ def chunk_plan_for_model(entry: Mapping[str, object] | None) -> "ChunkPlan":
     return STANDARD_CHUNK_PLAN
 
 
+#: Cloud providers whose default plan cleans shorter dictations in one request.
+_ONE_REQUEST_PROVIDERS = frozenset({"gemini", "openai", "anthropic"})
+
+
 def default_cleanup_chunk_plan(config: object) -> "ChunkPlan":
     """Return the chunk plan the config's effective cleanup model defaults to.
 
     Uses the dispatch provider (Lockdown forces Local), so the plan always
-    follows the model that will actually clean the text. Cloud, Ollama and
-    Custom providers use the standard plan.
+    follows the model that will actually clean the text. Gemini, OpenAI and
+    Anthropic clean up to 300 words in one request; Ollama, Custom and Sign in
+    with ChatGPT use the standard plan.
     """
-    from .cleanup_chunker import STANDARD_CHUNK_PLAN
+    from .cleanup_chunker import CLOUD_CHUNK_PLAN, STANDARD_CHUNK_PLAN
 
     effective_provider = getattr(config, "effective_provider", None)
-    provider = (
-        effective_provider()
-        if callable(effective_provider)
-        else getattr(config, "enhancement_provider", "")
-    )
-    if str(provider or "").lower() != "local":
+    provider = str(
+        (
+            effective_provider()
+            if callable(effective_provider)
+            else getattr(config, "enhancement_provider", "")
+        )
+        or ""
+    ).lower()
+    if provider in _ONE_REQUEST_PROVIDERS:
+        return CLOUD_CHUNK_PLAN
+    if provider != "local":
         return STANDARD_CHUNK_PLAN
     model_id = getattr(config, "enhancement_local_model", "")
     return chunk_plan_for_model(

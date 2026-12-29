@@ -2195,6 +2195,8 @@ class ConfigManager:
         effective_plan = cleanup_chunk_plan(config)
         payload["enhancement_words_per_chunk"] = effective_plan.target_words
         payload["enhancement_limit_first_chunk"] = effective_plan.limit_first_chunk
+        # Response-only: dictations up to this length are cleaned in one request.
+        payload["enhancement_split_above_words"] = effective_plan.split_above_words
         if platform.system() == "Darwin":
             # This response-only discriminator is authoritative even while
             # capability discovery or device enumeration is unavailable.

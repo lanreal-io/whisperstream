@@ -5628,11 +5628,12 @@ class WhisperstreamServer:
 
                     plan = cleanup_chunk_plan(cfg)
                     target_words = plan.target_words
+                    split_above_words = plan.split_above_words
                     mode = (
                         "batched"
                         if bool(getattr(cfg, "enhancement_chunked_cleanup", True))
                         and enhancer.will_enhance(raw_text)
-                        and len(raw_text.split()) > target_words
+                        and len(raw_text.split()) > split_above_words
                         else "whole"
                     )
 

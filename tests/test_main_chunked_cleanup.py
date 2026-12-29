@@ -133,6 +133,41 @@ def test_long_enhanced_dictation_takes_chunked_path():
     app.review_state.record_session.assert_called_once()
 
 
+def _words(n: int) -> str:
+    # Ten-word sentences, so the chunker has boundaries to split on.
+    sentence = "One two three four five six seven eight nine ten."
+    return " ".join([sentence] * (n // 10))
+
+
+@pytest.fixture
+def cloud_consent():
+    # Cloud cleanup needs a recorded consent; these tests are about routing.
+    with patch(
+        "whisperstream.enhancement_security.enhancement_is_admitted", return_value=True
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("cloud_consent")
+@pytest.mark.parametrize("provider", ["gemini", "openai", "anthropic"])
+def test_cloud_cleans_up_to_300_words_in_one_request(provider):
+    app = _make_app(provider=provider)
+    app._enhance_then_inject(_words(300), 1.5)
+    app.llm_enhancer.enhance_with_outcome.assert_called_once()
+    app.llm_enhancer.enhance_chunk_with_outcome.assert_not_called()
+
+
+@pytest.mark.usefixtures("cloud_consent")
+def test_cloud_splits_longer_dictations_with_the_standard_plan():
+    app = _make_app(provider="gemini")
+    text = _words(310)
+    app._enhance_then_inject(text, 1.5)
+    app.llm_enhancer.enhance_with_outcome.assert_not_called()
+    assert app.llm_enhancer.enhance_chunk_with_outcome.call_count == len(
+        _expected_chunks(text)
+    )
+
+
 def test_chunked_cleanup_logs_time_to_first_paste():
     app = _make_app(will_enhance=True)
     expected = _expected_chunks(LONG_TEXT)

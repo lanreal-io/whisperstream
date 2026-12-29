@@ -287,6 +287,8 @@ export interface AppConfig {
   enhancement_words_per_chunk?: number;
   /** Effective first-chunk cap (60 words). Follows the active model unless user-set. */
   enhancement_limit_first_chunk?: boolean;
+  /** Response-only: dictations up to this many words are cleaned in one request. */
+  enhancement_split_above_words?: number;
   /** True once the user set the chunk values; they then apply to every model.
    *  Saving either value sets it server-side; send false to follow the model again. */
   enhancement_chunk_plan_custom?: boolean;

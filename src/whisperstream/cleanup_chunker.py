@@ -31,10 +31,19 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 
 @dataclass(frozen=True, slots=True)
 class ChunkPlan:
-    """Target chunk size plus whether the first chunk is capped short."""
+    """Target chunk size, whether the first chunk is capped short, and the
+    length up to which a dictation is cleaned in one request."""
 
     target_words: int
     limit_first_chunk: bool
+    # Dictations up to this many words go in one request; 0 means the chunk
+    # target is also the point where splitting starts.
+    whole_up_to_words: int = 0
+
+    @property
+    def split_above_words(self) -> int:
+        """Word count above which a dictation is cleaned in chunks."""
+        return max(self.target_words, self.whole_up_to_words)
 
 
 # Production cleanup plans. Keep these values here, beside the sentence
@@ -46,6 +55,14 @@ class ChunkPlan:
 # cleanup task (owner decision, December 2026 chunk-size sweep: level with 300
 # on quality, and Stream-1's largest chunk fits the 5 s timeout on Apple M5).
 STANDARD_CHUNK_PLAN = ChunkPlan(target_words=120, limit_first_chunk=True)
+# Gemini, OpenAI and Anthropic: dictations up to 300 words go in one request,
+# longer ones split with the standard plan (owner decision, December 2026: one
+# request was no worse on quality, finished sooner, and the first text came
+# 0.15 s later on Flash-Lite and 0.5 s later on GPT-6 Luna; 99% of the owner's
+# dictations are under 300 words).
+CLOUD_CHUNK_PLAN = ChunkPlan(
+    target_words=120, limit_first_chunk=True, whole_up_to_words=300
+)
 FINETUNED_CHUNK_PLAN = ChunkPlan(target_words=150, limit_first_chunk=False)
 # Size of the optional shorter first chunk (enhancement_limit_first_chunk).
 PRODUCTION_FIRST_TARGET_WORDS = 60

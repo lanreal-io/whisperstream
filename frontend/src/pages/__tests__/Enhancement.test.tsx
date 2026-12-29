@@ -2860,6 +2860,19 @@ describe("Enhancement advanced timeout and chunk controls", () => {
     });
   });
 
+  it("names the one-request limit when the model's plan has one", () => {
+    renderEnhancement({
+      enhancement_words_per_chunk: 120,
+      enhancement_split_above_words: 300,
+      enhancement_chunk_plan_custom: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+
+    expect(
+      screen.getByText(/Dictations over 300 words are split into chunks this size/),
+    ).toBeInTheDocument();
+  });
+
   it("shows the model's plan and no reset while automatic", () => {
     renderEnhancement({
       enhancement_words_per_chunk: 300,

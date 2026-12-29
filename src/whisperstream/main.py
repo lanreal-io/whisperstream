@@ -4954,7 +4954,7 @@ class WhisperstreamApp:
             and not compose_owned
             and self.config.enhancement_chunked_cleanup
             and enhancement_will_run
-            and len(text.split()) > cleanup_chunk_plan(self.config).target_words
+            and len(text.split()) > cleanup_chunk_plan(self.config).split_above_words
         ):
             with self._normal_evaluation_scope() as evaluation_acquired:
                 if evaluation_acquired:
