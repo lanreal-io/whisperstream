@@ -150,6 +150,34 @@ _DEFAULT_POWER_MODE_MAP: Dict[str, str] = {
 }
 
 
+# Tuning settings that follow the code default until the user changes them.
+# config.toml stores every value, so without this a new default never reaches
+# existing installs. A setting here takes the code default on load unless its
+# name is in ``user_set``; saving a value that differs from the code default
+# adds it there (_mark_user_set). Only tuning values belong here. Models and providers,
+# shortcuts, user content, privacy/consent/security settings, opt-in features,
+# personal preferences and server-written state never follow (owner,
+# 2026-12-29). input_style and the chunk plan keep their own flags.
+FOLLOWS_DEFAULT_FIELDS: tuple[str, ...] = (
+    "model_timeout",
+    "enhancement_local_idle_timeout",
+    "enhancement_timeout_seconds",
+    "toggle_safety_timeout",
+    "onnx_providers",
+    "threads",
+    "always_on_pause_s",
+    "always_on_chunk_s",
+    "clipboard_clear_delay",
+    "keystroke_delay_ms",
+    "claude_reply_grace_seconds",
+    "claude_reply_queue_delay_seconds",
+    "agent_speech_idle_timeout_seconds",
+    "enhancement_safeguards_enabled",
+    "enhancement_chunked_cleanup",
+    "meeting_diarizer",
+)
+
+
 def get_app_dir() -> Path:
     """Return the application data directory.
 
@@ -713,6 +741,9 @@ class WhisperstreamConfig:
     # dedups order-preserving. Offer ids are case-sensitive and stored verbatim.
     dismissed_offer_ids: List[str] = field(default_factory=list)
     shown_offer_ids: List[str] = field(default_factory=list)
+    # Following settings (FOLLOWS_DEFAULT_FIELDS) the user changed. Server-owned:
+    # save adds names, client config payloads can neither see nor change it.
+    user_set: List[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(
@@ -737,6 +768,11 @@ class WhisperstreamConfig:
 
         merged["dismissed_offer_ids"] = normalize_offer_ids(merged.get("dismissed_offer_ids", []))
         merged["shown_offer_ids"] = normalize_offer_ids(merged.get("shown_offer_ids", []))
+        raw_user_set = merged.get("user_set", [])
+        merged["user_set"] = (
+            [name for name in FOLLOWS_DEFAULT_FIELDS if name in raw_user_set]
+            if isinstance(raw_user_set, list) else []
+        )
         replacements_raw = merged.get("word_replacements", {}) or {}
         merged["word_replacements"] = {
             str(k).lower(): str(v)
@@ -2022,6 +2058,73 @@ def apply_chunk_plan_edit(
     new_config.enhancement_chunk_plan_custom = True
 
 
+def _default_config() -> WhisperstreamConfig:
+    """Code defaults that following settings track (patched in tests)."""
+    return WhisperstreamConfig()
+
+
+# Following-setting defaults when ``user_set`` launched (2026-12-29). A file
+# written before then has no ``user_set``; its values are classified against
+# this frozen table, not the current defaults, so a later default change cannot
+# turn an untouched launch-era value into a user choice. Never edit it when a
+# default changes. Settings added to FOLLOWS_DEFAULT_FIELDS later need no entry.
+_FOLLOWING_LAUNCH_DEFAULTS: Dict[str, Any] = {
+    "model_timeout": 0.0,
+    "enhancement_local_idle_timeout": 600.0,
+    "enhancement_timeout_seconds": 5.0,
+    "toggle_safety_timeout": 1800.0,
+    "onnx_providers": "cpu",
+    "threads": None,
+    "always_on_pause_s": 1.5,
+    "always_on_chunk_s": 10.0,
+    "clipboard_clear_delay": 0.75,
+    "keystroke_delay_ms": 0,
+    "claude_reply_grace_seconds": 6,
+    "claude_reply_queue_delay_seconds": 2,
+    "agent_speech_idle_timeout_seconds": 1800,
+    "enhancement_safeguards_enabled": True,
+    "enhancement_chunked_cleanup": True,
+    "meeting_diarizer": "auto",
+}
+
+
+def _apply_following_defaults(config: WhisperstreamConfig, data: Mapping[str, Any]) -> None:
+    """Reset following settings the user never changed to the code default.
+
+    A file without ``user_set`` predates it and is classified first: a value
+    that differs from its launch-era default counts as user-set. Values are
+    compared after from_dict normalization (``threads`` is stored as ``""``,
+    ints and floats mix). Runs only on the disk load path and never rewrites
+    the file; the next save records the result.
+    """
+    defaults = _default_config()
+    if "user_set" not in data:
+        config.user_set = [
+            name for name in FOLLOWS_DEFAULT_FIELDS
+            if getattr(config, name)
+            != _FOLLOWING_LAUNCH_DEFAULTS.get(name, getattr(defaults, name))
+        ]
+    for name in FOLLOWS_DEFAULT_FIELDS:
+        if name not in config.user_set:
+            setattr(config, name, getattr(defaults, name))
+
+
+def _mark_user_set(config: WhisperstreamConfig) -> None:
+    """Record following settings whose value is no longer the code default.
+
+    Load resets every unmarked following setting to the default, so a value
+    that differs at save time was set on purpose (a settings change or other
+    code). Marks are sticky; a client cannot clear them.
+    """
+    defaults = _default_config()
+    marked = set(config.user_set)
+    marked.update(
+        name for name in FOLLOWS_DEFAULT_FIELDS
+        if getattr(config, name) != getattr(defaults, name)
+    )
+    config.user_set = [name for name in FOLLOWS_DEFAULT_FIELDS if name in marked]
+
+
 def _new_install_config() -> WhisperstreamConfig:
     """Build the existing fresh-install defaults without reading user state."""
     config = WhisperstreamConfig()
@@ -2172,6 +2275,7 @@ class ConfigManager:
             # become part of a Windows config merely because a client supplied
             # a newer cross-platform payload.
             merged.pop("audio_input_device_label", None)
+        merged["user_set"] = list(current.user_set)
         for field_name in _API_KEY_FIELDS:
             if (
                 field_name not in merged
@@ -2188,6 +2292,7 @@ class ConfigManager:
         """Return a plaintext-free client payload with fixed presence markers."""
 
         payload = config.to_dict()
+        payload.pop("user_set", None)  # server-owned bookkeeping
         # Report the plan that will run: while automatic, the stored values are
         # ignored and the active model's default applies.
         from .enhancement_models import cleanup_chunk_plan  # noqa: PLC0415
@@ -2376,6 +2481,8 @@ class ConfigManager:
                     protected_secret_store=self._protected_secret_store,
                 )
             )
+            if not use_fresh_config:
+                _apply_following_defaults(config, data or {})
         except Exception:
             if not (managed_lockdown or managed_history_disabled):
                 raise
@@ -2483,6 +2590,7 @@ class ConfigManager:
         except ValueError as exc:
             _log_validation_warning(exc)
             raise
+        _mark_user_set(config)
         lines: list[str] = []
         data = config.to_dict()
         if platform.system() != "Darwin":
@@ -2498,6 +2606,7 @@ class ConfigManager:
         # toml_value (which raises TypeError on a list); emitted as inline arrays.
         dismissed_offer_ids = data.pop("dismissed_offer_ids", [])
         shown_offer_ids = data.pop("shown_offer_ids", [])
+        user_set = data.pop("user_set", [])
         word_replacements = data.pop("word_replacements", {})
         saved_models = data.pop("enhancement_saved_models", {})
         thinking_levels = data.pop("enhancement_thinking_levels", {})
@@ -2528,6 +2637,7 @@ class ConfigManager:
         lines.append(f"word_filters = {toml_inline_array(word_filters)}")
         lines.append(f"dismissed_offer_ids = {toml_inline_array(dismissed_offer_ids)}")
         lines.append(f"shown_offer_ids = {toml_inline_array(shown_offer_ids)}")
+        lines.append(f"user_set = {toml_inline_array(user_set)}")
 
         # Emit even when empty so deletion never retriggers upgrade seeding.
         lines.append("\n[enhancement_saved_models]")
