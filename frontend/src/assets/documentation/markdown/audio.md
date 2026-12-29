@@ -15,11 +15,11 @@ Selecting a microphone in Whisperstream does not change the system default for o
 
 To confirm the selection, make a short recording and review the completed transcript. If the result is empty or unclear, check that the intended microphone is connected and working in Windows, then try another input.
 
-If no inputs appear, allow microphone access for desktop apps in Windows privacy settings and reconnect the device. Then select **Quit** from the Whisperstream tray menu and start Whisperstream again. On a Mac, check **Home > Permissions**, or turn on Whisperstream in **System Settings > Privacy & Security > Microphone**.
+If no inputs appear, allow microphone access for desktop apps in Windows privacy settings and reconnect the device. Then right-click the Whisperstream tray icon, select **Quit**, and start Whisperstream again. On a Mac, check **Home > Permissions**, or turn on Whisperstream in **System Settings > Privacy & Security > Microphone**.
 
 ## Choose where audio plays
 
-Recording chimes use the Windows default output that was active when chime playback started, normally when Whisperstream launched. To use another speaker or headset, change the Windows default output. If the chimes continue playing through the previous device, select **Quit** from the Whisperstream tray menu and start Whisperstream again.
+Recording chimes use the Windows default output that was active when chime playback started, normally when Whisperstream launched. To use another speaker or headset, change the Windows default output. If the chimes continue playing through the previous device, right-click the Whisperstream tray icon, select **Quit**, and start Whisperstream again.
 
 Input and output are separate. Selecting a microphone in Whisperstream does not select where chimes or other Windows audio play.
 

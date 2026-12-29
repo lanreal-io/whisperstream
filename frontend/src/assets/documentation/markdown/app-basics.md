@@ -10,7 +10,9 @@ Whisperstream stays available from the Windows notification area, or the menu ba
 |---|---|
 | Close the Whisperstream window | Hides the window and keeps Whisperstream running. |
 | Select the Whisperstream tray icon | Opens the window, or brings it to the front. |
-| Select **Quit** from the tray menu | Stops Whisperstream and its dictation shortcuts. |
+| Right-click the tray icon, then select **Quit** | Stops Whisperstream and its dictation shortcuts. |
+
+If you don't see the tray icon, select the arrow near the clock to show hidden icons.
 
 After selecting **Quit**, use the Start menu or desktop shortcut to start an installed app again. For a source checkout, restart its launcher.
 
