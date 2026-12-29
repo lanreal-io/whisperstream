@@ -46,6 +46,7 @@ from .chunking import (
 )
 from .cleanup_chunker import (
     STANDARD_CHUNK_PLAN as _STANDARD_CHUNK_PLAN,
+    join_cleaned_chunks,
     production_cleanup_chunks,
 )
 from .enhancement_models import cleanup_chunk_plan
@@ -320,7 +321,7 @@ async def run_transcript_evaluation(
         cleaned_chunks.append(
             await enhancer.enhance_chunk(chunk, profile_id=profile_id)
         )
-    return " ".join(cleaned_chunks), len(chunks)
+    return join_cleaned_chunks(cleaned_chunks), len(chunks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -5189,6 +5190,7 @@ class WhisperstreamApp:
         )
 
         enhance_start = time.perf_counter()
+        first_paste_ms = 0
         last_idx = len(chunks) - 1
         batch_outcome: DeliveryOutcome | None = None
         on_timeout, on_error = self._enhancement_outcome_observers(context)
@@ -5238,6 +5240,8 @@ class WhisperstreamApp:
                         last=(i == last_idx),
                         input_style=input_style,
                     )
+                if i == 0:
+                    first_paste_ms = int((time.perf_counter() - enhance_start) * 1000)
                 if batch_outcome.status in {
                     DeliveryStatus.FAILED,
                     DeliveryStatus.BLOCKED,
@@ -5269,7 +5273,10 @@ class WhisperstreamApp:
                 self._broadcast_acceptance_blocked()
             return batch_outcome
         self.logger.info(
-            "chunked cleanup done chunks=%d enhance_ms=%d", len(chunks), enhance_ms
+            "chunked cleanup done chunks=%d enhance_ms=%d first_paste_ms=%d",
+            len(chunks),
+            enhance_ms,
+            first_paste_ms,
         )
 
         # Capture the pre-enhancement original now that the chunk loop is done.

@@ -843,6 +843,24 @@ class TestTextInjectorPasteChunk(unittest.TestCase):
     @patch("whisperstream.text_injector._Timer")
     @patch("whisperstream.text_injector.pyperclip")
     @patch("whisperstream.text_injector.time.sleep")
+    def test_list_crossing_a_chunk_keeps_its_line_breaks(
+        self, mock_sleep, mock_pyperclip, mock_timer_cls
+    ):
+        """A list item that starts a chunk goes on its own line, and prose
+        after a list's last item starts a new paragraph."""
+        injector = self._create_injector(clipboard_behavior=False)
+
+        injector.paste_chunk("Two things:\n1. Bio.", first=True, last=False)
+        injector.paste_chunk("2. Prices.", first=False, last=False)
+        injector.paste_chunk("Thanks.", first=False, last=True)
+
+        copied = [c.args[0] for c in mock_pyperclip.copy.call_args_list]
+        self.assertEqual(copied, ["Two things:\n1. Bio.", "\n2. Prices.", "\n\nThanks."])
+        self.assertEqual(injector.last_transcript, "Two things:\n1. Bio.\n2. Prices.\n\nThanks.")
+
+    @patch("whisperstream.text_injector._Timer")
+    @patch("whisperstream.text_injector.pyperclip")
+    @patch("whisperstream.text_injector.time.sleep")
     def test_each_chunk_sends_shift_insert(
         self, mock_sleep, mock_pyperclip, mock_timer_cls
     ):

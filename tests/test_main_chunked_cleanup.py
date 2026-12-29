@@ -133,6 +133,21 @@ def test_long_enhanced_dictation_takes_chunked_path():
     app.review_state.record_session.assert_called_once()
 
 
+def test_chunked_cleanup_logs_time_to_first_paste():
+    app = _make_app(will_enhance=True)
+    expected = _expected_chunks(LONG_TEXT)
+
+    app._enhance_then_inject(LONG_TEXT, 1.5)
+
+    done = [c for c in app.logger.info.call_args_list
+            if c.args and c.args[0].startswith("chunked cleanup done")]
+    assert len(done) == 1
+    fmt, chunks, enhance_ms, first_paste_ms = done[0].args
+    assert "first_paste_ms=%d" in fmt
+    assert chunks == len(expected)
+    assert 0 <= first_paste_ms <= enhance_ms
+
+
 def test_finetuned_model_uses_its_own_plan():
     from whisperstream.cleanup_chunker import FINETUNED_CHUNK_PLAN
 

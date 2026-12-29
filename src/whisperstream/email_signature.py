@@ -21,6 +21,9 @@ _CLOSING_PHRASES = frozenset({
     "best", "best regards", "regards", "kind regards", "warm regards",
     "warmly", "all the best", "cheers", "talk soon", "sincerely",
     "take care", "cordially", "respectfully", "yours truly", "yours",
+    "yours sincerely", "yours faithfully", "sincerely yours", "best wishes",
+    "warm wishes", "all best", "with thanks", "speak soon", "see you soon",
+    "thanks a lot", "thank you so much", "love",
 })
 
 
@@ -71,18 +74,12 @@ def ends_with_signoff(text: str) -> bool:
     After right-stripping, split on blank lines and require the final block
     to be SHORT in both dimensions (at most _SIGNOFF_MAX_LINES lines, each at
     most _SIGNOFF_MAX_LINE_CHARS chars). A longer paragraph or a multi-line
-    list never matches, so it still gets signed. Two recognized shapes:
-
-    - **Greeting + body + sign-off (>= 3 blocks):** a short trailing block
-      sitting after a real body is a sign-off regardless of its wording
-      (e.g. "Hi Sam,\n\n...\n\nThanks,\nAlex", or a bare name).
-
-    - **No greeting (2 blocks):** the trailing block counts as a sign-off
-      ONLY when its first line is, on its own, a known closing phrase
-      (e.g. "...looks off.\n\nThanks,\nAlex"). This closes the 2-block
-      double-sign gap. A short body line that merely begins with a closing
-      word ("Hi Sam,\n\nThanks for the update.") is NOT a closing phrase by
-      exact match, so it still gets signed.
+    list never matches, so it still gets signed. The short block is a
+    sign-off when its first line is, on its own, a known closing phrase
+    ("Thanks,\nAlex", "Yours sincerely,\nRuth Okafor"), when it is a bare
+    name ("Alex Chen"), or when a line ending in a comma sits above a name
+    ("Love you lots,\nMum"). A short last body paragraph ("Thanks for the
+    update.") is none of these, so it still gets signed even after a greeting.
 
     A single block (no blank-line separator) is the body itself -> signed.
     """
@@ -96,11 +93,18 @@ def ends_with_signoff(text: str) -> bool:
         return False
     if not all(len(line.strip()) <= _SIGNOFF_MAX_LINE_CHARS for line in lines):
         return False
-    # >= 3 blocks: greeting + body + short trailing block -> sign-off.
-    if len(blocks) >= 3:
-        return True
-    # 2 blocks (no greeting): a sign-off is either a leading closing phrase
-    # ("Thanks,\nAlex") OR a name-shaped trailing block (a bare dictated name
-    # like "Alex" / "Alex Chen"). The name-shape check closes the bare-name
-    # double-sign gap.
-    return _is_closing_phrase_line(lines[0]) or _is_signoff_name_block(final_block)
+    # The short trailing block is a sign-off when it opens with a known closing
+    # phrase ("Thanks,\nAlex"), is a bare name ("Alex Chen"), or is a closing
+    # line ending in a comma above a name ("Love you lots,\nMum"). A short last
+    # body paragraph ("Thanks for the update.") is none of these, however many
+    # blocks come before it, so the email still gets signed.
+    named = [ln for ln in lines if ln.strip()]
+    return (
+        _is_closing_phrase_line(lines[0])
+        or _is_signoff_name_block(final_block)
+        or (
+            len(named) >= 2
+            and named[0].rstrip().endswith(",")
+            and _is_signoff_name_block(named[-1])
+        )
+    )
