@@ -172,6 +172,8 @@ def register_config_routes(
         new_config.claude_reply_hint_dictated_replies = (
             current_hint_replies if isinstance(current_hint_replies, int) else 0
         )
+        # Server-authored user_set marks (save adds them); clients cannot write them.
+        new_config.user_set = list(getattr(current_config(), "user_set", []))
         # Server-authored connection evidence; clients cannot write it.
         current_record = getattr(current_config(), "claude_connected_plugin_version", "")
         new_config.claude_connected_plugin_version = (
