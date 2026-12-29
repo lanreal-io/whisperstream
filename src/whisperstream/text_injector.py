@@ -10,6 +10,7 @@ from dataclasses import dataclass, field as dataclass_field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Tuple
 
+from .cleanup_chunker import chunk_separator
 from .delivery_contract import (
     DeliveryFailure as ContractDeliveryFailure,
     DeliveryReceipt,
@@ -696,7 +697,8 @@ class TextInjector:
                 return DeliveryOutcome.failed(ContractDeliveryFailure.NATIVE_ERROR)
             if generation is not None and generation != self._batch_generation:
                 return DeliveryOutcome.failed(ContractDeliveryFailure.NATIVE_ERROR)
-            piece = f" {processed}"
+            previous = self._batch_accum[-1] if self._batch_accum else ""
+            piece = chunk_separator(previous, processed) + processed
 
         assert self._batch_token is not None
         completed_before = len(self._batch_accum)

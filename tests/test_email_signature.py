@@ -117,6 +117,26 @@ def test_existing_single_line_signoff_not_double_signed():
     assert out == text
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dear Ms Pike,\n\nPlease find the report attached.\n\nYours sincerely,\nRuth Okafor",
+        "Please find the report attached.\n\nYours sincerely,\nRuth Okafor",
+        "Hi Mum,\n\nSee you on Sunday.\n\nLove you lots,\nJo",
+    ],
+)
+def test_dictated_closings_are_not_double_signed(text):
+    app = _make_app(signature="Best,\nAlex")
+    assert app._apply_email_signature(text, "email") == text
+
+
+def test_short_last_body_paragraph_is_still_signed():
+    # A short final sentence after a greeting and body is body text, not a sign-off.
+    app = _make_app(signature="Best,\nAlex")
+    text = "Hi Sam,\n\nThe numbers all match now.\n\nThanks for the update."
+    assert app._apply_email_signature(text, "email") == text + "\n\nBest,\nAlex"
+
+
 # ---------------------------------------------------------------------------
 # boundary: a LONG final paragraph after a blank line is NOT a sign-off ->
 # it still gets signed.

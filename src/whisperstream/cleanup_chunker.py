@@ -143,3 +143,37 @@ def production_cleanup_chunks(
         ),
         min_tail_words=max(1, target_words // 3),
     )
+
+
+_LIST_ITEM = re.compile(r"^\s*(?:\d{1,3}[.)]|[-*\u2022])\s")
+
+
+def chunk_separator(previous: str, following: str) -> str:
+    """Return the text that goes between two cleaned chunks.
+
+    Chunks are cut at sentence boundaries, so most joins continue a paragraph
+    with a space. A numbered or bulleted list can cross a boundary: the next
+    item goes on its own line, and prose after a list's last item starts a new
+    paragraph. Text that already ends or starts with a line break is joined
+    as is.
+    """
+    # TRANSCRIPT DATA - DO NOT LOG.
+    if not previous or not following:
+        return ""
+    if previous[-1] in "\r\n" or following[0] in "\r\n":
+        return ""
+    if _LIST_ITEM.match(following):
+        return "\n"
+    last_line = previous.rstrip().rsplit("\n", 1)[-1]
+    if _LIST_ITEM.match(last_line):
+        return "\n\n"
+    return " "
+
+
+def join_cleaned_chunks(chunks: List[str]) -> str:
+    """Join cleaned chunks the way chunked delivery pastes them."""
+    # TRANSCRIPT DATA - DO NOT LOG.
+    joined = ""
+    for chunk in chunks:
+        joined += chunk_separator(joined, chunk) + chunk
+    return joined

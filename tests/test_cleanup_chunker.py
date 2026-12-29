@@ -6,6 +6,8 @@ import re
 from whisperstream.cleanup_chunker import (
     _split_sentences,
     chunk_for_cleanup,
+    chunk_separator,
+    join_cleaned_chunks,
     production_cleanup_chunks,
 )
 
@@ -227,3 +229,29 @@ def test_derived_tail_threshold_scales_with_small_target():
     chunks = chunk_for_cleanup(text, target_words=20)
 
     assert [_wc(chunk) for chunk in chunks] == [20, 20, 10]
+
+
+def test_prose_chunks_join_with_a_space():
+    assert chunk_separator("We met on Monday.", "It went well.") == " "
+
+
+def test_list_items_across_chunks_keep_their_lines():
+    assert chunk_separator("Steps:\n1. Count the stock.", "2. Check it.") == "\n"
+    assert chunk_separator("Please do this.", "- Bring the keys.") == "\n"
+    assert chunk_separator("1. Count.\n2. Check it.", "Thanks for helping.") == "\n\n"
+
+
+def test_existing_line_breaks_are_kept_as_is():
+    assert chunk_separator("Hi Sam,\n", "Thanks for the note.") == ""
+    assert chunk_separator("All done.", "\nBest,\nAna") == ""
+
+
+def test_numbers_in_prose_are_not_list_items():
+    assert chunk_separator("The total came to 4,200.", "2,000 of it is labour.") == " "
+    assert chunk_separator("We need 3 rooms.", "3pm works for me.") == " "
+
+
+def test_join_cleaned_chunks_matches_paste_order():
+    assert join_cleaned_chunks(["Hi.\n1. A.", "2. B.", "Bye."]) == "Hi.\n1. A.\n2. B.\n\nBye."
+    assert join_cleaned_chunks(["one", "two"]) == "one two"
+
