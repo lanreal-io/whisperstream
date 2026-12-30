@@ -8,9 +8,12 @@ from whisperstream.meetings.model import MeetingPayload, Speaker, TimedWord, Tur
 from whisperstream.meetings.speakers import (
     YOU_LABEL,
     apply_you_label,
+    assign_words,
     carry_over_names,
     merge_speakers,
+    next_speaker_id,
     reassign_turn,
+    replace_words,
     rename_speaker,
     suggest_names,
     undo_merge,
@@ -133,6 +136,65 @@ def test_reassign_moves_only_that_turn():
 
     assert [t.speaker_id for t in moved.turns] == ["A", "B", "B"]
     assert moved.speakers == p.speakers
+
+
+def words_turn(speaker_id: str, texts: list[str], start: float = 0.0) -> Turn:
+    words = tuple(
+        TimedWord(text=t, start=start + i, end=start + i + 0.5, channel="mic")
+        for i, t in enumerate(texts)
+    )
+    return Turn(speaker_id=speaker_id, start=start, end=start + len(texts), words=words)
+
+
+def texts(p: MeetingPayload) -> list[tuple[str, str]]:
+    return [(t.speaker_id, t.text) for t in p.turns]
+
+
+def test_assign_words_splits_a_turn_and_undo_restores_it():
+    original = words_turn("A", ["a", "b", "c", "d", "e"])
+    p = payload([Speaker("A"), Speaker("B")], [original, words_turn("B", ["x"], start=10)])
+
+    moved, where = assign_words(p, 0, 1, 2, "B")
+
+    assert texts(moved) == [("A", "a"), ("B", "b c"), ("A", "d e"), ("B", "x")]
+    assert (where.turn_index, where.first_word, where.last_word) == (1, 0, 1)
+    assert (moved.turns[1].start, moved.turns[1].end) == (1.0, 2.5)
+    assert (moved.turns[0].start, moved.turns[2].end) == (0.0, 5.0)
+
+    restored, back = assign_words(moved, where.turn_index, where.first_word, where.last_word, "A")
+    assert restored.turns == p.turns
+    assert (back.turn_index, back.first_word, back.last_word) == (0, 1, 2)
+
+
+def test_assign_words_joins_an_adjacent_turn_of_the_same_speaker():
+    p = payload(
+        [Speaker("A"), Speaker("B")],
+        [words_turn("A", ["a", "b", "c"]), words_turn("B", ["x", "y"], start=3)],
+    )
+
+    moved, where = assign_words(p, 0, 1, 2, "B")
+
+    assert texts(moved) == [("A", "a"), ("B", "b c x y")]
+    assert (where.turn_index, where.first_word, where.last_word) == (1, 0, 1)
+    assert moved.turns[1].end == p.turns[1].end
+
+    tail, where = assign_words(p, 1, 0, 0, "A")
+    assert texts(tail) == [("A", "a b c x"), ("B", "y")]
+    assert (where.turn_index, where.first_word, where.last_word) == (0, 3, 3)
+
+
+def test_assign_words_validates_range_and_speaker():
+    p = payload([Speaker("A")], [words_turn("A", ["a", "b"])])
+    for args in [(1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 2)]:
+        with pytest.raises(IndexError):
+            assign_words(p, *args, "A")
+    with pytest.raises(KeyError):
+        assign_words(p, 0, 0, 0, "Z")
+
+
+def test_next_speaker_id_is_above_every_used_final_id():
+    assert next_speaker_id(["s1", "s4", "mic", "computer"]) == "s5"
+    assert next_speaker_id(["mic"]) == "s1"
 
 
 def test_reassign_validates_turn_and_speaker():
@@ -262,3 +324,46 @@ def test_unnamed_speaker_label_comes_from_its_id_not_its_position():
     assert speaker_label("computer", 1) == "Speaker 2"
     names = speaker_names((Speaker("s3"), Speaker("s1", "  Priya "), Speaker("s4", "")))
     assert names == {"s3": "Speaker 3", "s1": "Priya", "s4": "Speaker 4"}
+
+
+def test_replace_words_shares_the_replaced_span_and_undo_restores_it():
+    original = words_turn("A", ["we", "gonna", "ship"])
+    p = payload([Speaker("A")], [original])
+
+    edited, where, old = replace_words(p, 0, 1, 1, text="going to")
+
+    assert texts(edited) == [("A", "we going to ship")]
+    assert (where.first_word, where.last_word) == (1, 2)
+    new = edited.turns[0].words[1:3]
+    # "going" (5 chars) and "to" (2 chars) split gonna's 1.0-1.5 span by length.
+    assert (new[0].start, new[1].end) == (1.0, 1.5)
+    assert new[0].end == pytest.approx(1.0 + 0.5 * 5 / 7, abs=1e-3)
+    assert [w.text for w in old] == ["gonna"]
+
+    restored, _, _ = replace_words(edited, 0, where.first_word, where.last_word, words=old)
+    assert restored.turns == p.turns
+
+
+def test_replace_words_merges_deletes_and_reinserts():
+    p = payload([Speaker("A")], [words_turn("A", ["eighty", "five", "people"])])
+
+    merged, where, _ = replace_words(p, 0, 0, 1, text="85")
+    assert texts(merged) == [("A", "85 people")]
+    assert (merged.turns[0].words[0].start, merged.turns[0].words[0].end) == (0.0, 1.5)
+
+    deleted, gone, old = replace_words(p, 0, 2, 2, text="  ")
+    assert texts(deleted) == [("A", "eighty five")]
+    assert (gone.first_word, gone.last_word) == (2, 1)
+    # Undo of a deletion inserts the exact words back.
+    back, _, _ = replace_words(deleted, 0, gone.first_word, gone.last_word, words=old)
+    assert back.turns == p.turns
+
+
+def test_replace_words_refuses_an_empty_turn_and_bad_ranges():
+    p = payload([Speaker("A")], [words_turn("A", ["one", "two"])])
+    with pytest.raises(ValueError):
+        replace_words(p, 0, 0, 1, text="")
+    with pytest.raises(IndexError):
+        replace_words(p, 0, 1, 5, text="x")
+    with pytest.raises(IndexError):
+        replace_words(p, 3, 0, 0, text="x")

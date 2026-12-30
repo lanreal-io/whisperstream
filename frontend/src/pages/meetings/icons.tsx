@@ -87,6 +87,19 @@ export const SwapGlyph = (p: P) => (
     <path d="M10 9.5h4.5M12.5 7.5l2 2-2 2" />
   </Svg>
 );
+/** Split a turn: a cut line between two outward chevrons. */
+export const SplitGlyph = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 2.5v11" />
+    <path d="M5 5.5 2.5 8 5 10.5M11 5.5l2.5 2.5-2.5 2.5" />
+  </Svg>
+);
+export const EditTextGlyph = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 4.5h6M2.5 8h4.5M2.5 11.5h3.5" />
+    <path d="M12 3.5v9M10.5 3.5h3M10.5 12.5h3" />
+  </Svg>
+);
 export const ExportGlyph = (p: P) => (
   <Svg {...p}>
     <path d="M8 2v8M5 5l3-3 3 3" />
