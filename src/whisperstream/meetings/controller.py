@@ -83,8 +83,11 @@ from .records import (
 from .segment_writer import CHANNELS, SAMPLE_RATE, MeetingAudio
 from .speakers import (
     apply_you_label,
+    assign_words,
     carry_over_names,
     merge_speakers,
+    next_speaker_id,
+    replace_words,
     reassign_turn,
     rename_speaker,
     suggest_names,
@@ -1112,6 +1115,104 @@ class MeetingController:
                 raise MeetingControllerError("undo_unavailable") from exc
             merged = [m for m in merged if m is not item]
             self._save_payload(store, meeting_id, result, merged, turns=True)
+
+    def assign_words(
+        self, meeting_id: str, turn_index: int, first_word: int, last_word: int,
+        speaker_id: str | None,
+    ) -> dict[str, Any]:
+        """Move a range of one turn's words to a speaker; ``None`` makes a new one.
+
+        Returns where the moved words now sit and who had them, so the caller
+        can undo by sending that range back to the previous speaker.
+        """
+        # MEETING DATA - DO NOT LOG.
+        store = self._require_store()
+        with self._edit_lock:
+            record = self._require_record(store, meeting_id)
+            self._require_editable_turns(record)
+            payload = payload_from_record(record, provisional=False)
+            _active, merged = split_stored_speakers(record.get("speakers") or [])
+            if not 0 <= turn_index < len(payload.turns):
+                raise MeetingControllerError("unknown_turn", 404)
+            previous = payload.turns[turn_index].speaker_id
+            if speaker_id is None:
+                speaker_id = next_speaker_id(
+                    [s.id for s in payload.speakers] + [m["id"] for m in merged]
+                )
+                payload = MeetingPayload(
+                    speakers=(*payload.speakers, Speaker(speaker_id, None, False)),
+                    turns=payload.turns,
+                )
+            elif not payload.has_speaker(speaker_id):
+                # Undo of a move that emptied a speaker restores it, as for
+                # whole-turn reassignment.
+                retired = next(
+                    (m for m in merged if is_retired_record(m) and m["id"] == speaker_id), None
+                )
+                if retired is not None:
+                    speaker, index = speaker_from_retired(retired)
+                    speakers = list(payload.speakers)
+                    speakers.insert(min(index, len(speakers)), speaker)
+                    payload = MeetingPayload(speakers=tuple(speakers), turns=payload.turns)
+            try:
+                result, where = assign_words(payload, turn_index, first_word, last_word, speaker_id)
+            except IndexError as exc:
+                raise MeetingControllerError("unknown_word", 404) from exc
+            except KeyError as exc:
+                raise MeetingControllerError("unknown_speaker", 404) from exc
+            self._save_payload(store, meeting_id, result, merged, turns=True)
+            return {
+                "speaker_id": speaker_id,
+                "previous_speaker_id": previous,
+                "turn_index": where.turn_index,
+                "first_word": where.first_word,
+                "last_word": where.last_word,
+            }
+
+    def replace_words(
+        self, meeting_id: str, turn_index: int, first_word: int, last_word: int,
+        text: str | None = None, words: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Correct a range of one turn's words with typed text or exact words.
+
+        Returns where the new words sit and the words they replaced, so the
+        caller can undo by sending those words back over the new range.
+        """
+        # MEETING DATA - DO NOT LOG.
+        store = self._require_store()
+        with self._edit_lock:
+            record = self._require_record(store, meeting_id)
+            self._require_editable_turns(record)
+            payload = payload_from_record(record, provisional=False)
+            _active, merged = split_stored_speakers(record.get("speakers") or [])
+            exact = None
+            if words is not None:
+                try:
+                    exact = [
+                        TimedWord(str(w["text"]), float(w["start"]), float(w["end"]), str(w["channel"]))
+                        for w in words
+                    ]
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise MeetingControllerError("invalid_words", 400) from exc
+            if not 0 <= turn_index < len(payload.turns):
+                raise MeetingControllerError("unknown_turn", 404)
+            try:
+                result, where, old = replace_words(
+                    payload, turn_index, first_word, last_word, text=text, words=exact
+                )
+            except IndexError as exc:
+                raise MeetingControllerError("unknown_word", 404) from exc
+            except ValueError as exc:
+                raise MeetingControllerError("empty_turn", 400) from exc
+            self._save_payload(store, meeting_id, result, merged, turns=True)
+            return {
+                "turn_index": where.turn_index,
+                "first_word": where.first_word,
+                "last_word": where.last_word,
+                "previous_words": [
+                    {"text": w.text, "start": w.start, "end": w.end, "channel": w.channel} for w in old
+                ],
+            }
 
     def reassign_turn(self, meeting_id: str, turn_index: int, speaker_id: str) -> None:
         store = self._require_store()

@@ -5,7 +5,8 @@ stable; names live only on ``Speaker.display_name``.
 
 - Rename is global and allowed while labels are provisional.
 - Merge relabels the source's turns to the target and returns an undo record.
-- Reassignment moves a single turn.
+- Reassignment moves a single turn; word assignment moves a range of words
+  inside one turn, splitting it.
 - Name carry-over gives each live name to the final speaker it overlaps most;
   when several names claim one final speaker, the one with most overlap wins.
 - "You" labels the microphone speaker only when one diarized speaker dominates
@@ -19,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
-from whisperstream.meetings.model import MIC, MeetingPayload, Speaker, Turn
+from whisperstream.meetings.model import MIC, MeetingPayload, Speaker, TimedWord, Turn
 
 YOU_LABEL = "You"
 # Share of microphone speech one speaker must hold to be labelled You. Below
@@ -125,6 +126,136 @@ def reassign_turn(payload: MeetingPayload, turn_index: int, speaker_id: str) -> 
     turns = list(payload.turns)
     turns[turn_index] = replace(turns[turn_index], speaker_id=speaker_id)
     return replace(payload, turns=tuple(turns))
+
+
+@dataclass(frozen=True, slots=True)
+class WordRange:
+    """Where a range of words sits after an edit: a turn and inclusive word offsets."""
+
+    turn_index: int
+    first_word: int
+    last_word: int
+
+
+def _span(speaker_id: str, words: Sequence, start: float | None = None,
+          end: float | None = None) -> Turn:
+    return Turn(
+        speaker_id=speaker_id,
+        start=words[0].start if start is None else start,
+        end=words[-1].end if end is None else end,
+        words=tuple(words),
+    )
+
+
+def assign_words(
+    payload: MeetingPayload, turn_index: int, first_word: int, last_word: int, speaker_id: str
+) -> tuple[MeetingPayload, WordRange]:
+    """Give words ``first_word..last_word`` of one turn to ``speaker_id``.
+
+    The turn splits into up to three turns (before, moved, after). The moved
+    words then join an adjacent turn of the same speaker, so giving them back
+    to the original speaker restores the original turn. Returns the new payload
+    and where the moved words now sit, which is what an Undo sends back.
+    """
+    # MEETING DATA - DO NOT LOG.
+    if not 0 <= turn_index < len(payload.turns):
+        raise IndexError(turn_index)
+    payload.speaker(speaker_id)
+    turn = payload.turns[turn_index]
+    if not 0 <= first_word <= last_word < len(turn.words):
+        raise IndexError(first_word)
+    before = turn.words[:first_word]
+    moved = turn.words[first_word:last_word + 1]
+    after = turn.words[last_word + 1:]
+    pieces: list[Turn] = []
+    if before:
+        pieces.append(_span(turn.speaker_id, before, start=turn.start))
+    moved_at = turn_index + len(pieces)
+    pieces.append(_span(
+        speaker_id, moved,
+        start=turn.start if not before else None,
+        end=turn.end if not after else None,
+    ))
+    if after:
+        pieces.append(_span(turn.speaker_id, after, end=turn.end))
+    turns = [*payload.turns[:turn_index], *pieces, *payload.turns[turn_index + 1:]]
+
+    offset = 0
+    if moved_at > 0 and turns[moved_at - 1].speaker_id == speaker_id:
+        prev = turns[moved_at - 1]
+        offset = len(prev.words)
+        turns[moved_at - 1:moved_at + 1] = [
+            Turn(speaker_id, prev.start, turns[moved_at].end, prev.words + turns[moved_at].words)
+        ]
+        moved_at -= 1
+    if moved_at + 1 < len(turns) and turns[moved_at + 1].speaker_id == speaker_id:
+        cur, nxt = turns[moved_at], turns[moved_at + 1]
+        turns[moved_at:moved_at + 2] = [Turn(speaker_id, cur.start, nxt.end, cur.words + nxt.words)]
+    where = WordRange(moved_at, offset, offset + len(moved) - 1)
+    return replace(payload, turns=tuple(turns)), where
+
+
+def replace_words(
+    payload: MeetingPayload,
+    turn_index: int,
+    first_word: int,
+    last_word: int,
+    text: str | None = None,
+    words: Sequence[TimedWord] | None = None,
+) -> tuple[MeetingPayload, WordRange, tuple[TimedWord, ...]]:
+    """Replace words ``first_word..last_word`` of one turn.
+
+    Give either ``text`` or exact ``words``. Typed text is split on whitespace
+    and the new words share the replaced range's time span, sliced by length,
+    so one word can become two and two can become one. ``last_word`` may be
+    ``first_word - 1`` to insert at ``first_word`` (how Undo restores deleted
+    words). Empty text deletes the range. A turn can't lose all its words.
+    Returns the new payload, where the new words sit, and the replaced words,
+    which an Undo sends back as ``words``.
+    """
+    # MEETING DATA - DO NOT LOG.
+    if not 0 <= turn_index < len(payload.turns):
+        raise IndexError(turn_index)
+    turn = payload.turns[turn_index]
+    if not (0 <= first_word <= len(turn.words) and first_word - 1 <= last_word < len(turn.words)):
+        raise IndexError(first_word)
+    old = turn.words[first_word:last_word + 1]
+    if words is None:
+        tokens = (text or "").split()
+        if old:
+            start, end, channel = old[0].start, old[-1].end, old[0].channel
+        else:
+            neighbour = turn.words[first_word - 1] if first_word > 0 else turn.words[first_word]
+            at = neighbour.end if first_word > 0 else neighbour.start
+            start, end, channel = at, at, neighbour.channel
+        weights = [max(len(t), 1) for t in tokens]
+        total = sum(weights) or 1
+        new: list[TimedWord] = []
+        cursor = start
+        for token, weight in zip(tokens, weights):
+            nxt = cursor + (end - start) * weight / total
+            new.append(TimedWord(token, round(cursor, 3), round(nxt, 3), channel))
+            cursor = nxt
+        if new:
+            new[-1] = replace(new[-1], end=end)
+    else:
+        new = list(words)
+    kept = (*turn.words[:first_word], *new, *turn.words[last_word + 1:])
+    if not kept:
+        raise ValueError("empty_turn")
+    edited = Turn(turn.speaker_id, turn.start, turn.end, kept)
+    turns = (*payload.turns[:turn_index], edited, *payload.turns[turn_index + 1:])
+    where = WordRange(turn_index, first_word, first_word + len(new) - 1)
+    return replace(payload, turns=turns), where, tuple(old)
+
+
+def next_speaker_id(used_ids: Iterable[str]) -> str:
+    """A fresh final speaker id (``sN``) above every id already used."""
+    highest = 0
+    for speaker_id in used_ids:
+        if len(speaker_id) > 1 and speaker_id[0] == "s" and speaker_id[1:].isdigit():
+            highest = max(highest, int(speaker_id[1:]))
+    return f"s{highest + 1}"
 
 
 # ---------------------------------------------------------------- final pass

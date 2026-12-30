@@ -629,6 +629,63 @@ def test_undo_of_reassign_restores_emptied_speaker_with_name(harness, store, rea
     assert exc.value.code == "unknown_speaker"
 
 
+def test_assign_words_to_a_new_speaker_and_undo(harness, store, ready_meeting):
+    from whisperstream.meetings.controller import MeetingControllerError
+
+    c = harness.controller
+    before = store.get_meeting(ready_meeting)
+    first = before["turns"][0]
+    assert len(first["words"]) >= 2
+    last = len(first["words"]) - 1
+
+    result = c.assign_words(ready_meeting, 0, 1, last, None)
+    assert result == {
+        "speaker_id": "s3", "previous_speaker_id": first["speaker_id"],
+        "turn_index": 1, "first_word": 0, "last_word": last - 1,
+    }
+    record = store.get_meeting(ready_meeting)
+    assert [t["speaker_id"] for t in record["turns"]][:2] == [first["speaker_id"], "s3"]
+    assert {"id": "s3", "display_name": None, "provisional": False} in record["speakers"]
+
+    # Undo: send the moved range back. The new speaker is emptied and retired.
+    c.assign_words(ready_meeting, 1, 0, last - 1, first["speaker_id"])
+    record = store.get_meeting(ready_meeting)
+    assert record["turns"] == before["turns"]
+    assert [s["id"] for s in record["speakers"] if "retired" not in s] == ["s1", "s2"]
+    # The next new speaker does not reuse the retired id.
+    assert c.assign_words(ready_meeting, 0, 0, 0, None)["speaker_id"] == "s4"
+
+    with pytest.raises(MeetingControllerError) as exc:
+        c.assign_words(ready_meeting, 0, 5, 1, "s1")
+    assert exc.value.code == "unknown_word"
+    with pytest.raises(MeetingControllerError) as exc:
+        c.assign_words(ready_meeting, 99, 0, 0, "s1")
+    assert exc.value.code == "unknown_turn"
+
+
+def test_replace_words_corrects_and_undo_restores(harness, store, ready_meeting):
+    from whisperstream.meetings.controller import MeetingControllerError
+
+    c = harness.controller
+    before = store.get_meeting(ready_meeting)
+    result = c.replace_words(ready_meeting, 0, 0, 0, text="Hello there")
+    assert (result["turn_index"], result["first_word"], result["last_word"]) == (0, 0, 1)
+    assert result["previous_words"] == [before["turns"][0]["words"][0]]
+    record = store.get_meeting(ready_meeting)
+    assert [w["text"] for w in record["turns"][0]["words"][:2]] == ["Hello", "there"]
+
+    c.replace_words(ready_meeting, 0, 0, 1, words=result["previous_words"])
+    assert store.get_meeting(ready_meeting)["turns"] == before["turns"]
+
+    last = len(before["turns"][0]["words"]) - 1
+    with pytest.raises(MeetingControllerError) as exc:
+        c.replace_words(ready_meeting, 0, 0, last, text="")
+    assert exc.value.code == "empty_turn"
+    with pytest.raises(MeetingControllerError) as exc:
+        c.replace_words(ready_meeting, 0, 0, 0, words=[{"text": "x"}])
+    assert exc.value.code == "invalid_words"
+
+
 def test_retired_record_does_not_shadow_merge_undo(harness, store, ready_meeting):
     from whisperstream.meetings.controller import MeetingControllerError
 
@@ -813,6 +870,23 @@ def test_api_edit_routes(api, ready_meeting):
     body = exported.text
     assert body.startswith("# Renamed") and "## Transcript" in body and "**Speaker 2** [0:00]" in body
     assert "—" not in body
+
+    # Assign words (after the export, which checks the original speakers).
+    assigned = client.post(
+        f"{base}/speakers/assign-words", json={"turn_index": 0, "first_word": 0, "last_word": 0}
+    )
+    assert assigned.status_code == 200 and assigned.json()["speaker_id"].startswith("s")
+    assert client.post(
+        f"{base}/speakers/assign-words",
+        json={"turn_index": 0, "first_word": 3, "last_word": 1, "speaker_id": "s1"},
+    ).status_code == 404
+    replaced = client.post(
+        f"{base}/turns/replace-words", json={"turn_index": 0, "first_word": 0, "last_word": 0, "text": "Hi"}
+    )
+    assert replaced.status_code == 200 and replaced.json()["previous_words"]
+    assert client.post(
+        f"{base}/turns/replace-words", json={"turn_index": 0, "first_word": 9, "last_word": 9, "text": "x"}
+    ).status_code == 404
 
     # Without a notes service (no server composition) drafting is unavailable.
     assert client.post(f"{base}/draft-notes").status_code == 503

@@ -416,6 +416,60 @@ export function reassignTurn(id: string, turnIndex: number, speakerId: string): 
   return postJSON(`/api/meetings/${enc(id)}/speakers/reassign`, { turn_index: turnIndex, speaker_id: speakerId });
 }
 
+/** Where moved words sit after an assign-words edit, and who had them before.
+ *  Sending the same range back to ``previous_speaker_id`` undoes the edit. */
+export interface AssignWordsResult {
+  speaker_id: string;
+  previous_speaker_id: string;
+  turn_index: number;
+  first_word: number;
+  last_word: number;
+}
+
+/** Give words ``firstWord..lastWord`` (inclusive) of one turn to a speaker,
+ *  splitting the turn. ``speakerId`` null creates a new unnamed speaker. */
+export function assignWords(
+  id: string,
+  turnIndex: number,
+  firstWord: number,
+  lastWord: number,
+  speakerId: string | null,
+): Promise<AssignWordsResult> {
+  return postJSON<AssignWordsResult>(`/api/meetings/${enc(id)}/speakers/assign-words`, {
+    turn_index: turnIndex,
+    first_word: firstWord,
+    last_word: lastWord,
+    speaker_id: speakerId,
+  });
+}
+
+/** Where corrected words sit after a replace-words edit, and the words they
+ *  replaced. Sending those words back over the same range undoes the edit. */
+export interface ReplaceWordsResult {
+  turn_index: number;
+  first_word: number;
+  /** ``first_word - 1`` when the edit deleted the range. */
+  last_word: number;
+  previous_words: MeetingWord[];
+}
+
+/** Replace words ``firstWord..lastWord`` (inclusive) of one turn with typed
+ *  text (empty deletes them) or, for Undo, with exact timed words. */
+export function replaceWords(
+  id: string,
+  turnIndex: number,
+  firstWord: number,
+  lastWord: number,
+  replacement: { text: string } | { words: MeetingWord[] },
+): Promise<ReplaceWordsResult> {
+  return postJSON<ReplaceWordsResult>(`/api/meetings/${enc(id)}/turns/replace-words`, {
+    turn_index: turnIndex,
+    first_word: firstWord,
+    last_word: lastWord,
+    ...replacement,
+  });
+}
+
 export async function speakerSuggestions(id: string, query = ""): Promise<string[]> {
   const res = await request<{ names?: unknown }>(
     `/api/meetings/${enc(id)}/speaker-suggestions?q=${enc(query)}`,

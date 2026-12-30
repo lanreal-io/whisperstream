@@ -83,6 +83,25 @@ class ReassignBody(BaseModel):
     speaker_id: str
 
 
+class AssignWordsBody(BaseModel):
+    turn_index: int
+    first_word: int
+    last_word: int
+    # None creates a new unnamed speaker.
+    speaker_id: Optional[str] = None
+
+
+class ReplaceWordsBody(BaseModel):
+    turn_index: int
+    first_word: int
+    # first_word - 1 inserts (Undo of a deletion).
+    last_word: int
+    # Typed correction; empty deletes the range.
+    text: Optional[str] = None
+    # Exact words with times, used by Undo instead of text.
+    words: Optional[list[dict[str, Any]]] = None
+
+
 class DraftNotesBody(BaseModel):
     profile_id: Optional[str] = None
     overwrite_edited: Optional[bool] = None
@@ -555,6 +574,28 @@ def register_meeting_routes(
     async def reassign_turn(meeting_id: str, body: ReassignBody, request: Request):
         return await run_edit(
             request, lambda c: c.reassign_turn(meeting_id, body.turn_index, body.speaker_id), meeting_id
+        )
+
+    @api.post("/api/meetings/{meeting_id}/speakers/assign-words")
+    async def assign_words(meeting_id: str, body: AssignWordsBody, request: Request):
+        return await run_edit(
+            request,
+            lambda c: c.assign_words(
+                meeting_id, body.turn_index, body.first_word, body.last_word, body.speaker_id
+            ),
+            meeting_id,
+        )
+
+    @api.post("/api/meetings/{meeting_id}/turns/replace-words")
+    async def replace_words(meeting_id: str, body: ReplaceWordsBody, request: Request):
+        # MEETING DATA - DO NOT LOG (text, words).
+        return await run_edit(
+            request,
+            lambda c: c.replace_words(
+                meeting_id, body.turn_index, body.first_word, body.last_word,
+                text=body.text, words=body.words,
+            ),
+            meeting_id,
         )
 
     @api.get("/api/meetings/{meeting_id}/speaker-suggestions")
