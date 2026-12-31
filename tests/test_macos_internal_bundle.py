@@ -8,6 +8,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -233,7 +234,7 @@ def test_frontend_prebuild_dependency_closure_is_staged(tmp_path) -> None:
     )
     for relative in manifest["inputs"]:
         assert (source_root / relative).is_file(), relative
-    for relative in build_script.FRONTEND_BUILD_SCRIPTS:
+    for relative in build_script.FRONTEND_BUILD_INPUTS:
         assert (source_root / relative).is_file(), relative
     index = source_root / ".local-dependencies/sherpa-onnx"
     assert not index.exists()
@@ -245,6 +246,46 @@ def test_frontend_prebuild_dependency_closure_is_staged(tmp_path) -> None:
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+_FRONTEND_IMPORT = re.compile(
+    r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.{1,2}/[^"'?#]+)""",
+)
+_FRONTEND_RESOLVE_SUFFIXES = (
+    "", ".ts", ".tsx", ".js", ".mjs", ".json",
+    "/index.ts", "/index.tsx", "/index.js",
+)
+
+
+def test_every_frontend_import_outside_frontend_is_staged() -> None:
+    """`tsc -b` and Vite in the staged tree must resolve every relative import.
+
+    The Mac builder copies an allowlist, not the checkout, so a frontend source
+    or test that imports a file outside frontend/ (a shared fixture, a script)
+    breaks the packaged build unless FRONTEND_BUILD_INPUTS stages it.
+    """
+    selected = set(build_script._selected_source_paths())
+    frontend = REPO_ROOT / "frontend"
+    sources = [
+        path
+        for pattern in ("src/**/*.ts", "src/**/*.tsx", "*.ts", "*.mts")
+        for path in frontend.glob(pattern)
+        if "node_modules" not in path.parts
+    ]
+    assert sources
+    unstaged = []
+    for source in sources:
+        for specifier in _FRONTEND_IMPORT.findall(source.read_text(encoding="utf-8")):
+            target = (source.parent / specifier).resolve()
+            if target.is_relative_to(frontend):
+                continue
+            base = target.relative_to(REPO_ROOT).as_posix()
+            if not any(base + suffix in selected for suffix in _FRONTEND_RESOLVE_SUFFIXES):
+                unstaged.append(f"{source.relative_to(REPO_ROOT).as_posix()} -> {specifier}")
+    assert not unstaged, (
+        "Frontend imports files the Mac builder does not stage; add them to "
+        f"FRONTEND_BUILD_INPUTS in scripts/build_macos_internal.py: {unstaged}"
+    )
 
 
 def test_platform_stage_is_tracked_allowlist_without_windows_or_user_artifacts() -> None:

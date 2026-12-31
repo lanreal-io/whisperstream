@@ -182,12 +182,16 @@ SOURCE_ROOT_FILES = {
     "uv.lock",
     "whisperstream_entry.py",
 }
-# Frontend prebuild verifies committed documentation and generates legal PDFs.
-# Its fingerprinted inputs are staged individually, not the whole website.
-FRONTEND_BUILD_SCRIPTS = {
+# Files outside frontend/ that the frontend build reads, staged individually
+# rather than whole directories: prebuild scripts (offline docs check, legal
+# PDFs) and modules or fixtures that frontend sources import, which `tsc -b`
+# type-checks along with the tests. A test fails when a frontend import
+# resolves outside this staged set.
+FRONTEND_BUILD_INPUTS = {
     "scripts/check-offline-docs.mjs",
     "scripts/generate-legal-pdfs.py",
     "scripts/local-test-resources.ts",
+    "tests/fixtures/meeting_turn_grouping.json",
 }
 EXACT_UNTRACKED_BUILD_INPUTS = {"src-tauri/Info.macos-internal.plist"}
 EXCLUDED_PREFIXES = (
@@ -656,7 +660,7 @@ def _selected_source_paths() -> list[str]:
             encoding="utf-8"
         )
     )
-    frontend_inputs = FRONTEND_BUILD_SCRIPTS | set(manifest["inputs"])
+    frontend_inputs = FRONTEND_BUILD_INPUTS | set(manifest["inputs"])
     if any(Path(relative).is_absolute() or ".." in Path(relative).parts for relative in frontend_inputs):
         raise MacInternalBuildError("unsafe frontend build input path")
     selected: list[str] = []
