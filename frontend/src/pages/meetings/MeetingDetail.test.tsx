@@ -7,6 +7,7 @@ import type { MeetingRecord, MeetingStateSnapshot } from "../../lib/api/meetings
 import { saveBlob } from "../../lib/saveBlob";
 import { parseAppSocketEvent, type AppEvent } from "../../lib/socket/events";
 import { MeetingDetail, menuSubtitle } from "./MeetingDetail";
+import { splitSpan } from "./TranscriptTurns";
 import { notesHtml, notesMarkdown, transcriptPlainText } from "./meetingClipboard";
 import { firstSummary, formatMeetingLength, renderNoteText, speakerNames, storeNoteText } from "./meetingFormat";
 
@@ -23,7 +24,8 @@ vi.mock("../../lib/api/meetings", async (loadOriginal) => {
     undoMerge: vi.fn(),
     reassignTurn: vi.fn(),
     assignWords: vi.fn(),
-    replaceWords: vi.fn(),
+    editTurn: vi.fn(),
+    undoEditTurn: vi.fn(),
     speakerSuggestions: vi.fn(),
     fetchMeetingFile: vi.fn(),
     deleteMeeting: vi.fn(),
@@ -186,6 +188,9 @@ describe("Notes", () => {
         onDeleted={vi.fn()}
       />,
     );
+    // With no notes the meeting opens on its transcript; Notes holds the offer.
+    expect(screen.getByRole("tab", { name: "Transcript" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
     expect(screen.getByText("Draft notes for this meeting")).toBeTruthy();
     // One clear action: no automatic-drafting or parts footnotes.
     expect(screen.queryByText(/Automatic drafting is off/)).toBeNull();
@@ -365,7 +370,7 @@ describe("Copy and export", () => {
     expect(text).toContain("Meeting: Onboarding flow review");
     expect(text).toContain("Priya [00:14]\nI would push for November");
     // The reply goes in Your notes: the editor opens ready for the paste.
-    expect(await screen.findByText("Prompt copied. Paste it into your AI, then paste its reply here.")).toBeTruthy();
+    expect(await screen.findByText("Prompt copied. Paste it into any AI, then paste the notes it writes here.")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Your notes" })).toBeTruthy();
     expect(onToast).not.toHaveBeenCalled();
   });
@@ -386,8 +391,9 @@ describe("Copy and export", () => {
         onDeleted={vi.fn()}
       />,
     );
-    expect(screen.getByText(/Prefer another AI\?/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Copy a prompt with the transcript" }));
+    // No notes: the meeting opens on its transcript; the offer is on Notes.
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy AI prompt" }));
     await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
     expect(clipboard.writeText.mock.calls[0][0] as string).toContain("Style preferences. They shape the wording only, never the sections above:\nKeep points short.");
   });
@@ -478,8 +484,8 @@ describe("Speaker editing", () => {
     mocked.reassignTurn.mockResolvedValue({ ok: true });
     const { onToast } = setup();
     openTranscript();
-    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, change speaker" }));
-    const menu = await screen.findByRole("menu", { name: "Who said this?" });
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+    const menu = await screen.findByRole("menu", { name: "Assign speaker" });
     expect(within(menu).getByText("Current")).toBeTruthy();
     fireEvent.click(within(menu).getByText("Priya"));
     await waitFor(() => expect(mocked.reassignTurn).toHaveBeenCalledWith("m1", 2, "s2"));
@@ -488,121 +494,135 @@ describe("Speaker editing", () => {
     await waitFor(() => expect(mocked.reassignTurn).toHaveBeenLastCalledWith("m1", 2, "s3"));
   });
 
-  it("splits from Edit mode: the selected words go to another speaker, with undo", async () => {
-    mocked.assignWords.mockResolvedValue({
-      speaker_id: "s1", previous_speaker_id: "s2", turn_index: 2, first_word: 0, last_word: 1,
-    });
+  const editField = () => screen.getByRole("textbox", { name: "Turn text" }) as HTMLTextAreaElement;
+  const setCaret = (field: HTMLTextAreaElement, start: number, end = start) => {
+    field.setSelectionRange(start, end);
+    fireEvent.select(field);
+  };
+
+  it("edits a turn as text, saves with Enter and undoes the whole edit", async () => {
+    const result = { turn_index: 1, previous_words: [], split: null };
+    mocked.editTurn.mockResolvedValue(result);
+    mocked.undoEditTurn.mockResolvedValue({ ok: true });
     const { onToast } = setup();
     openTranscript();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[1]);
-    expect(screen.getByTestId("edit-hint").textContent).toBe("Select a word to fix it. Split gives words to another speaker.");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[1]);
+    const field = editField();
+    expect(field.value).toBe("I would push for November");
+    expect(document.activeElement).toBe(field);
+    expect(within(screen.getByTestId("edit-actions")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Split", "Cancel", "Save"]);
+    fireEvent.change(field, { target: { value: "I do want to push for November" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(mocked.editTurn).toHaveBeenCalledWith("m1", 1, "I do want to push for November"));
+    const toast = (await waitFor(() => onToast.mock.calls.find((c) => c[0].message === "Text updated")!))[0];
+    expect(screen.queryByRole("textbox", { name: "Turn text" })).toBeNull();
+    toast.undo();
+    await waitFor(() => expect(mocked.undoEditTurn).toHaveBeenCalledWith("m1", result));
+  });
+
+  it("splits from the cursor to the end of the turn, saving the edit with it", async () => {
+    const result = {
+      turn_index: 1, previous_words: [],
+      split: { speaker_id: "s3", previous_speaker_id: "s2", turn_index: 2, first_word: 0, last_word: 2, count: 3 },
+    };
+    mocked.editTurn.mockResolvedValue(result);
+    mocked.undoEditTurn.mockResolvedValue({ ok: true });
+    const { onToast } = setup();
+    openTranscript();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[1]);
+    const field = editField();
+    // The caret starts at the end, where there is nothing to split.
     expect((screen.getByRole("button", { name: "Split" }) as HTMLButtonElement).disabled).toBe(true);
-    const words = screen.getByRole("group", { name: /^Words from Priya/ });
-    fireEvent.click(within(words).getByRole("button", { name: "push" }));
-    fireEvent.click(within(words).getByRole("button", { name: "for" }), { shiftKey: true });
-    expect(screen.getByTestId("edit-hint").textContent).toBe("Type to replace them. Enter or Split gives them to another speaker.");
+    fireEvent.change(field, { target: { value: "I'd push for November" } });
+    setCaret(field, "I'd ".length);
     fireEvent.click(screen.getByRole("button", { name: "Split" }));
-    const menu = await screen.findByRole("menu", { name: "Who said this?" });
-    expect(within(menu).getByText("Changes 2 highlighted words.")).toBeTruthy();
-    fireEvent.click(within(menu).getByText("You"));
-    await waitFor(() => expect(mocked.assignWords).toHaveBeenCalledWith("m1", 1, 2, 3, "s1"));
-    const toast = onToast.mock.calls.find((c) => c[0].message === "2 words moved to You")![0];
-    expect(screen.queryByTestId("edit-hint")).toBeNull();
+    const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+    expect(within(menu).getByText("To 3 highlighted words")).toBeTruthy();
+    expect(screen.getByTestId("split-preview").querySelector("mark")!.textContent).toBe("push for November");
+    fireEvent.click(within(menu).getByText("Speaker 3"));
+    await waitFor(() =>
+      expect(mocked.editTurn).toHaveBeenCalledWith("m1", 1, "I'd push for November", { start: 4, end: 4, speakerId: "s3" }),
+    );
+    const toast = (await waitFor(() => onToast.mock.calls.find((c) => c[0].message === "3 words moved to Speaker 3")!))[0];
     toast.undo();
-    await waitFor(() => expect(mocked.assignWords).toHaveBeenLastCalledWith("m1", 2, 0, 1, "s2"));
+    await waitFor(() => expect(mocked.undoEditTurn).toHaveBeenCalledWith("m1", result));
   });
 
-  it("splits from one selected word to the end of the turn with Enter", async () => {
-    mocked.assignWords.mockResolvedValue({
-      speaker_id: "s3", previous_speaker_id: "s2", turn_index: 2, first_word: 0, last_word: 2,
+  it("splits a selection to a new speaker, and closing the menu keeps the draft", async () => {
+    mocked.editTurn.mockResolvedValue({
+      turn_index: 1, previous_words: [],
+      split: { speaker_id: "s4", previous_speaker_id: "s2", turn_index: 2, first_word: 0, last_word: 1, count: 2 },
     });
     setup();
     openTranscript();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[1]);
-    const words = screen.getByRole("group", { name: /^Words from Priya/ });
-    const push = within(words).getByRole("button", { name: "push" });
-    fireEvent.click(push);
-    fireEvent.keyDown(push, { key: "Enter" });
-    const menu = await screen.findByRole("menu", { name: "Who said this?" });
-    expect(within(menu).getByText("Changes 3 highlighted words.")).toBeTruthy();
-    fireEvent.click(within(menu).getByText("Speaker 3"));
-    await waitFor(() => expect(mocked.assignWords).toHaveBeenCalledWith("m1", 1, 2, 4, "s3"));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[1]);
+    setCaret(editField(), "I would p".length, "I would push fo".length);
+    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    let menu = await screen.findByRole("menu", { name: "Assign speaker" });
+    expect(within(menu).getByText("To 2 highlighted words")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(editField().value).toBe("I would push for November");
+    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    menu = await screen.findByRole("menu", { name: "Assign speaker" });
+    fireEvent.click(within(menu).getByText("New speaker"));
+    // An empty name still confirms: the new speaker is just unnamed.
+    fireEvent.keyDown(within(menu).getByRole("textbox", { name: "Name for the new speaker" }), { key: "Enter" });
+    await waitFor(() =>
+      expect(mocked.editTurn).toHaveBeenCalledWith("m1", 1, "I would push for November", { start: 9, end: 15, speakerId: null }),
+    );
+    expect(mocked.renameSpeaker).not.toHaveBeenCalled();
   });
 
-  it("corrects words in Edit mode and undoes with the original words", async () => {
-    const previous = [{ text: "would", start: 15, end: 15.4, channel: "computer" }];
-    mocked.replaceWords.mockResolvedValue({ turn_index: 1, first_word: 1, last_word: 2, previous_words: previous });
-    const { onToast } = setup();
-    openTranscript();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[1]);
-    const words = screen.getByRole("group", { name: /^Words from Priya/ });
-    const would = within(words).getByRole("button", { name: "would" });
-    fireEvent.click(would);
-    // Typing replaces the selection, starting from the typed character.
-    fireEvent.keyDown(would, { key: "d" });
-    const field = screen.getByRole("textbox", { name: "Replace selected words" }) as HTMLInputElement;
-    expect(field.value).toBe("d");
-    fireEvent.change(field, { target: { value: "do want" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(mocked.replaceWords).toHaveBeenCalledWith("m1", 1, 1, 1, { text: "do want" }));
-    const toast = onToast.mock.calls.find((c) => c[0].message === "Text updated")![0];
-    toast.undo();
-    await waitFor(() => expect(mocked.replaceWords).toHaveBeenLastCalledWith("m1", 1, 1, 2, { words: previous }));
-  });
-
-  it("focuses a clicked word so the keyboard works where clicks don't focus buttons (WebKit)", () => {
+  it("refuses to empty a turn and leaves unchanged text without saving", async () => {
     setup();
     openTranscript();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[1]);
-    const words = screen.getByRole("group", { name: /^Words from Priya/ });
-    const would = within(words).getByRole("button", { name: "would" });
-    // fireEvent.click, like WebKit, moves no focus by itself.
-    fireEvent.click(would);
-    expect(document.activeElement).toBe(would);
-    fireEvent.keyDown(document.activeElement!, { key: "F2" });
-    expect(screen.getByRole("textbox", { name: "Replace selected words" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[1]);
+    fireEvent.change(editField(), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert").textContent).toBe("A turn needs at least one word. Type some, or press Esc to keep the original.");
+    fireEvent.change(editField(), { target: { value: "I would  push for November " } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.keyDown(editField(), { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: "Turn text" })).toBeNull();
+    expect(mocked.editTurn).not.toHaveBeenCalled();
   });
 
-  it("deletes selected words and refuses to empty a turn", async () => {
-    mocked.replaceWords.mockResolvedValue({ turn_index: 1, first_word: 0, last_word: -1, previous_words: [] });
-    const { onToast } = setup();
-    openTranscript();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[1]);
-    const words = screen.getByRole("group", { name: /^Words from Priya/ });
-    fireEvent.click(within(words).getByRole("button", { name: "I" }));
-    fireEvent.keyDown(within(words).getByRole("button", { name: "I" }), { key: "Backspace" });
-    await waitFor(() => expect(mocked.replaceWords).toHaveBeenCalledWith("m1", 1, 0, 0, { text: "" }));
-    expect(onToast.mock.calls.some((c) => c[0].message === "1 word deleted")).toBe(true);
-
-    fireEvent.click(within(words).getByRole("button", { name: "I" }));
-    fireEvent.click(within(words).getByRole("button", { name: "November" }), { shiftKey: true });
-    fireEvent.doubleClick(within(words).getByRole("button", { name: "November" }));
-    const field = screen.getByRole("textbox", { name: "Replace selected words" });
-    fireEvent.change(field, { target: { value: "" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect(screen.getByRole("alert").textContent).toBe("A turn needs at least one word. Type a replacement or press Esc.");
-    expect(mocked.replaceWords).toHaveBeenCalledTimes(1);
+  it("maps a cursor or selection to the words a split moves", () => {
+    const text = "one two three";
+    expect(splitSpan(text, 0, 0)).toEqual({ from: 0, to: 13, count: 3 });
+    expect(splitSpan(text, 5, 5)).toEqual({ from: 4, to: 13, count: 2 });
+    expect(splitSpan(text, 9, 5)).toEqual({ from: 4, to: 13, count: 2 });
+    expect(splitSpan(text, 4, 7)).toEqual({ from: 4, to: 7, count: 1 });
+    expect(splitSpan(text, 13, 13)).toBeNull();
   });
 
-  it("renames a speaker inline from the pencil beside its name", async () => {
+  it("renames a speaker from the pencil on its row in the speaker menu", async () => {
     mocked.renameSpeaker.mockResolvedValue({ ok: true });
     setup();
     openTranscript();
-    fireEvent.click(screen.getByRole("button", { name: "Rename Speaker 3" }));
-    const field = screen.getByRole("textbox", { name: "Name for Speaker 3" });
+    // The turn itself carries no Rename pencil; the name opens the menu.
+    expect(within(screen.getAllByTestId("turn-speaker")[2]).queryByRole("button", { name: /^Rename/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+    const menu = screen.getByRole("menu", { name: "Assign speaker" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Rename Speaker 3" }));
+    const field = within(menu).getByRole("textbox", { name: "Name for Speaker 3" });
     expect((field as HTMLInputElement).placeholder).toBe("Add a name");
     fireEvent.change(field, { target: { value: "Daniel" } });
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(mocked.renameSpeaker).toHaveBeenCalledWith("m1", "s3", "Daniel"));
+    // The menu stays open to pick a speaker; the row shows the name again.
+    expect(screen.getByRole("menu", { name: "Assign speaker" })).toBeTruthy();
+    expect(mocked.assignWords).not.toHaveBeenCalled();
   });
 
-  it("hides the Rename pencil in Edit mode, where the name changes the speaker", () => {
+  it("offers Rename in the speaker menu in Edit mode too", () => {
     setup();
     openTranscript();
-    expect(screen.getByRole("button", { name: "Rename Speaker 3" })).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[2]);
-    expect(screen.queryByRole("button", { name: "Rename Speaker 3" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Speaker 3, change speaker" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[2]);
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+    const menu = screen.getByRole("menu", { name: "Assign speaker" });
+    expect(within(menu).getByRole("button", { name: "Rename Speaker 3" })).toBeTruthy();
   });
 
   it("moves a whole turn to a new speaker from the speaker name", async () => {
@@ -611,15 +631,52 @@ describe("Speaker editing", () => {
     });
     const { onToast } = setup();
     openTranscript();
-    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, change speaker" }));
-    const menu = await screen.findByRole("menu", { name: "Who said this?" });
-    expect(within(menu).getByText("Changes this turn only.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+    const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+    expect(within(menu).getByText("To this turn only")).toBeTruthy();
     fireEvent.click(within(menu).getByText("New speaker"));
+    fireEvent.click(within(menu).getByRole("button", { name: "Add" }));
     await waitFor(() => expect(mocked.assignWords).toHaveBeenCalledWith("m1", 2, 0, 5, null));
     await waitFor(() => expect(onToast.mock.calls.some((c) => c[0].message === "Turn moved to Speaker 4")).toBe(true));
   });
 
-  it("offers Change speaker for selected words", async () => {
+  it("names a new speaker before moving the turn to it", async () => {
+    mocked.assignWords.mockResolvedValue({
+      speaker_id: "s4", previous_speaker_id: "s3", turn_index: 2, first_word: 0, last_word: 5,
+    });
+    mocked.renameSpeaker.mockResolvedValue({ ok: true });
+    const { onToast } = setup();
+    openTranscript();
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+    const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+    fireEvent.click(within(menu).getByText("New speaker"));
+    const field = within(menu).getByRole("textbox", { name: "Name for the new speaker" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "  Maya  " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(mocked.assignWords).toHaveBeenCalledWith("m1", 2, 0, 5, null));
+    await waitFor(() => expect(mocked.renameSpeaker).toHaveBeenCalledWith("m1", "s4", "Maya"));
+    await waitFor(() => expect(onToast.mock.calls.some((c) => c[0].message === "Turn moved to Maya")).toBe(true));
+  });
+
+  it("leaves New speaker on Esc or blur without creating a speaker", () => {
+    setup();
+    openTranscript();
+    fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+    const menu = screen.getByRole("menu", { name: "Assign speaker" });
+    fireEvent.click(within(menu).getByText("New speaker"));
+    fireEvent.change(within(menu).getByRole("textbox", { name: "Name for the new speaker" }), { target: { value: "Maya" } });
+    fireEvent.keyDown(within(menu).getByRole("textbox", { name: "Name for the new speaker" }), { key: "Escape" });
+    expect(screen.getByRole("menu", { name: "Assign speaker" })).toBeTruthy();
+    expect(within(menu).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(menu).getByText("New speaker"));
+    fireEvent.blur(within(menu).getByRole("textbox", { name: "Name for the new speaker" }));
+    expect(within(menu).getByText("New speaker")).toBeTruthy();
+    expect(mocked.assignWords).not.toHaveBeenCalled();
+    expect(mocked.renameSpeaker).not.toHaveBeenCalled();
+  });
+
+  it("offers Assign speaker for selected words", async () => {
     mocked.assignWords.mockResolvedValue({
       speaker_id: "s3", previous_speaker_id: "s2", turn_index: 2, first_word: 0, last_word: 1,
     });
@@ -636,36 +693,61 @@ describe("Speaker editing", () => {
     sel.addRange(range);
     fireEvent.mouseUp(para);
     fireEvent.click(await screen.findByTestId("selection-change-speaker"));
-    const menu = await screen.findByRole("menu", { name: "Who said this?" });
-    expect(within(menu).getByText("Changes 2 highlighted words.")).toBeTruthy();
+    const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+    expect(within(menu).getByText("To 2 highlighted words")).toBeTruthy();
     fireEvent.click(within(menu).getByText("Speaker 3"));
     await waitFor(() => expect(mocked.assignWords).toHaveBeenCalledWith("m1", 1, 2, 3, "s3"));
   });
 
-  it("leaves Edit mode on Esc and Done, but Esc in the field only closes the field", () => {
+  it("ignores the second click of a double-click on Edit, which lands on Save", () => {
     setup();
     openTranscript();
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[0]);
-    expect(screen.getByTestId("edit-hint")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("edit-hint")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[1]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Turn text" }), { target: { value: "Changed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }), { detail: 2 });
+    expect(mocked.editTurn).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Turn text" })).toBeTruthy();
+  });
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[0]);
-    const words = screen.getByRole("group", { name: /^Words from You/ });
-    fireEvent.doubleClick(within(words).getByRole("button", { name: "Okay" }));
-    fireEvent.click(within(words).getByRole("button", { name: "Okay" }));
-    fireEvent.doubleClick(within(words).getByRole("button", { name: "Okay" }));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Replace selected words" }), { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Replace selected words" })).toBeNull();
-    expect(screen.getByTestId("edit-hint")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.queryByTestId("edit-hint")).toBeNull();
+  it("gives Play, Copy and Edit tooltips, and names each turn by its time", () => {
+    setup();
+    openTranscript();
+    expect(screen.getAllByRole("button", { name: /^Copy turn at \d/ }).length).toBeGreaterThan(1);
+    expect(screen.getAllByRole("button", { name: /^Edit turn at \d/ }).length).toBeGreaterThan(1);
+    const row = screen.getAllByTestId("turn-speaker")[1].closest("[data-turn-index]") as HTMLElement;
+    const tips = Array.from(row.querySelectorAll('[role="tooltip"]')).map((t) => t.textContent);
+    expect(tips).toEqual(expect.arrayContaining(["Play", "Copy", "Edit"]));
+  });
+
+  it("shows no tooltip on Save or Cancel", () => {
+    setup();
+    openTranscript();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[1]);
+    const actions = screen.getByTestId("edit-actions");
+    const tips = Array.from(actions.querySelectorAll('[role="tooltip"]')).map((t) => t.textContent);
+    expect(tips.some((t) => /Save|Cancel/.test(t ?? ""))).toBe(false);
+    expect(within(actions).getByRole("button", { name: "Save" }).getAttribute("aria-keyshortcuts")).toBe("Enter");
+  });
+
+  it("leaves Edit mode on Esc and Cancel without saving", () => {
+    setup();
+    openTranscript();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[0]);
+    fireEvent.change(editField(), { target: { value: "changed" } });
+    fireEvent.keyDown(editField(), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Turn text" })).toBeNull();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit turn/ })[0]);
+    expect(editField().value).toBe("Okay everyone is here");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Turn text" })).toBeNull();
+    expect(mocked.editTurn).not.toHaveBeenCalled();
   });
 
   it("counts highlighted words in the menu subtitle", () => {
-    expect(menuSubtitle(null)).toBe("Changes this turn only.");
-    expect(menuSubtitle(1)).toBe("Changes 1 highlighted word.");
-    expect(menuSubtitle(4)).toBe("Changes 4 highlighted words.");
+    expect(menuSubtitle(null)).toBe("To this turn only");
+    expect(menuSubtitle(1)).toBe("To 1 highlighted word");
+    expect(menuSubtitle(4)).toBe("To 4 highlighted words");
   });
 
   it("undoes a reassignment that emptied a speaker and keeps its name", async () => {
@@ -679,8 +761,8 @@ describe("Speaker editing", () => {
     });
     const { onToast, onRefresh, rerender } = setup(named);
     openTranscript();
-    fireEvent.click(screen.getByRole("button", { name: "Daniel, change speaker" }));
-    fireEvent.click(within(await screen.findByRole("menu", { name: "Who said this?" })).getByText("Priya"));
+    fireEvent.click(screen.getByRole("button", { name: "Daniel, assign speaker" }));
+    fireEvent.click(within(await screen.findByRole("menu", { name: "Assign speaker" })).getByText("Priya"));
     await waitFor(() => expect(mocked.reassignTurn).toHaveBeenCalledWith("m1", 2, "s2"));
 
     // The backend retires Daniel: the refreshed record no longer lists him.
@@ -726,10 +808,10 @@ describe("Speaker editing", () => {
       processing: { meeting_id: "m1", step: "saving", progress: null, queued: 0 },
     });
     openTranscript();
-    for (const b of screen.getAllByRole("button", { name: "Edit turn" })) {
+    for (const b of screen.getAllByRole("button", { name: /^Edit turn/ })) {
       expect((b as HTMLButtonElement).disabled).toBe(true);
     }
-    expect(screen.queryByRole("button", { name: /change speaker$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /assign speaker$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Rename Speaker/ })).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: /^Speaker 3/ })[0]);
     const pop = await screen.findByRole("dialog", { name: "Speaker 3" });
@@ -987,8 +1069,8 @@ describe("Speaker labels and empty speakers", () => {
     expect(screen.getByText(/· 3 speakers/)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
     expect(screen.queryByRole("button", { name: /^Speaker 4/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "You, change speaker" }));
-    const menu = await screen.findByRole("menu", { name: "Who said this?" });
+    fireEvent.click(screen.getByRole("button", { name: "You, assign speaker" }));
+    const menu = await screen.findByRole("menu", { name: "Assign speaker" });
     expect(within(menu).queryByText("Speaker 4")).toBeNull();
   });
 });
@@ -1266,9 +1348,17 @@ describe("Don't draft notes", () => {
 
   it("puts the Your notes card where Draft notes was", () => {
     const { onOpenSettings } = renderOff(record({ sections: [], notes_status: "none", profile_id: null, notes: "" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
     expect(screen.getByText("Add your own notes")).toBeTruthy();
     expect(screen.queryByText("Draft notes for this meeting")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Draft notes/ })).toBeNull();
+    // Copy AI prompt sits beside Add notes, before it, as an equal choice.
+    const card = screen.getByTestId("your-notes-empty");
+    const pair = within(card).getAllByRole("button").map((b) => b.textContent);
+    expect(pair).toEqual(["Copy AI prompt", "Add notes"]);
+    const copy = within(card).getByRole("button", { name: "Copy AI prompt" });
+    const add = within(card).getByRole("button", { name: "Add notes" });
+    expect(copy.closest("div.flex")).toBe(add.closest("div.flex"));
     const line = screen.getByTestId("notes-drafting-off");
     expect(line.textContent).toContain("Notes drafting is off.");
     fireEvent.click(within(line).getByRole("button", { name: "Change in Meeting settings" }));

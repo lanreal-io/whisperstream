@@ -22,7 +22,8 @@ import {
   patchMeeting,
   assignWords,
   reassignTurn,
-  replaceWords,
+  editTurn,
+  undoEditTurn,
   speakerSuggestions,
   recordNotesConsent,
   renameSpeaker,
@@ -37,7 +38,7 @@ import {
 import { errorType } from "../../lib/logCapture";
 import { saveBlob } from "../../lib/saveBlob";
 import type { AppEvent } from "../../lib/socket/events";
-import { ExportGlyph, NoteGlyph, SwapGlyph, TrashGlyph, WaveGlyph } from "./icons";
+import { ExportGlyph, NoteGlyph, PencilGlyph, SwapGlyph, TrashGlyph, WaveGlyph } from "./icons";
 import { EditableTitle } from "./EditableTitle";
 import { aiNotesPrompt } from "./aiPrompt";
 import { copyRich, hasDraftedNotes, notesHtml, notesMarkdown, transcriptPlainText } from "./meetingClipboard";
@@ -66,7 +67,7 @@ import { NoSpeechCard, NotesView, type NotesBannerContent, type NotesProblem } f
 import { currentChoiceView, notesMode, suggestionDismissId, useNotesModelFlow } from "./notesModel";
 import { BackLink } from "./ProcessingView";
 import { SpeakerCard, SpeakerFilterPill, SpeakerRow } from "./SpeakerRename";
-import { EMPTY_TURN_ERROR, TranscriptTurns, type TurnEdit } from "./TranscriptTurns";
+import { ASSIGN_SPEAKER, EMPTY_TURN_ERROR, RenameField, TranscriptTurns, splitSpan, type TurnEdit } from "./TranscriptTurns";
 import { Banner, MenuItem, SpeakerDot, popSurface, smallButton, useDismiss, type ToastState } from "./ui";
 
 // Finished meeting: Notes (default) and Transcript tabs, speaker rename /
@@ -148,7 +149,19 @@ export function MeetingDetail({
 }: MeetingDetailProps) {
   const id = record.id;
   const loadAudioUrl = useCallback(() => meetingPlaybackUrl(id), [id]);
-  const [view, setView] = useState<"notes" | "transcript">("notes");
+  // A meeting with no notes yet (none drafted, none written, none being
+  // drafted, no failed draft to explain) opens on its transcript rather than
+  // an empty notes page.
+  const startView = (r: MeetingRecord): "notes" | "transcript" =>
+    hasDraftedNotes(r) || r.notes.trim() || r.notes_status === "drafting" || r.notes_status === "failed"
+      ? "notes"
+      : "transcript";
+  const [view, setView] = useState<"notes" | "transcript">(() => startView(record));
+  const [viewFor, setViewFor] = useState(id);
+  if (viewFor !== id) {
+    setViewFor(id);
+    setView(startView(record));
+  }
   const [profiles, setProfiles] = useState<NotesProfile[] | null>(null);
   const [notesModel, setNotesModel] = useState<NotesModelInfo | null>(null);
   const [suggestionBusy, setSuggestionBusy] = useState(false);
@@ -168,10 +181,16 @@ export function MeetingDetail({
   const [mergeSource, setMergeSource] = useState<string | null>(null);
   // Change-speaker menu. ``range`` (inclusive word indices) means it changes
   // those words only; without it, the whole turn.
-  const [reassign, setReassign] = useState<{ index: number; anchor: HTMLElement; range?: [number, number] } | null>(null);
+  const [reassign, setReassign] = useState<{
+    index: number;
+    anchor: HTMLElement;
+    range?: [number, number];
+    /** A split of the edited text at these offsets (Edit mode). */
+    split?: { text: string; start: number; end: number; count: number };
+  } | null>(null);
   const [edit, setEdit] = useState<TurnEdit | null>(null);
   const [nameSuggestions, setNameSuggestions] = useState<string[]>([]);
-  // Selected text in a turn: a small Change speaker pill over it.
+  // Selected text in a turn: a small Assign speaker pill over it.
   const [pill, setPill] = useState<{ index: number; range: [number, number]; rect: DOMRect } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [seek, setSeek] = useState<{ seconds: number; nonce: number; play?: boolean } | null>(null);
@@ -566,7 +585,7 @@ export function MeetingDetail({
 
   /** Move a range of a turn's words (or, with ``whole``, the whole turn) to a
    *  speaker; null makes a new one. Undo sends the moved range back. */
-  const doAssignWords = async (index: number, range: [number, number], speakerId: string | null, whole = false) => {
+  const doAssignWords = async (index: number, range: [number, number], speakerId: string | null, whole = false, newName?: string) => {
     setReassign(null);
     setEdit(null);
     setPill(null);
@@ -576,7 +595,8 @@ export function MeetingDetail({
     try {
       const result = await assignWords(id, index, range[0], range[1], speakerId);
       const count = range[1] - range[0] + 1;
-      const name = fallbackName(result.speaker_id);
+      const named = speakerId === null && newName ? await nameNewSpeaker(result.speaker_id, newName) : false;
+      const name = named ? newName! : fallbackName(result.speaker_id);
       onToast({
         message: whole ? `Turn moved to ${name}` : `${count} ${count === 1 ? "word" : "words"} moved to ${name}`,
         undo: () =>
@@ -593,65 +613,110 @@ export function MeetingDetail({
     }
   };
 
-  const pickSpeaker = (speakerId: string | null) => {
+  /** Name a speaker just created from New speaker. The move already landed,
+   *  so a failed rename leaves it unnamed with an error, not undone. */
+  const nameNewSpeaker = async (speakerId: string, name: string) => {
+    try {
+      await renameSpeaker(id, speakerId, name);
+      return true;
+    } catch (err) {
+      console.error(`[Meetings] name new speaker failed error_type=${errorType(err)}`);
+      onToast({ message: SAVE_FAILED });
+      return false;
+    }
+  };
+
+  const pickSpeaker = (speakerId: string | null, newName?: string) => {
     if (!reassign) return;
     const turn = record.turns[reassign.index];
     if (!turn) return;
-    if (reassign.range) return void doAssignWords(reassign.index, reassign.range, speakerId);
-    if (speakerId === null) return void doAssignWords(reassign.index, [0, turn.words.length - 1], null, true);
+    if (reassign.split) return void doEditSplit(reassign.index, reassign.split, speakerId, newName);
+    if (reassign.range) return void doAssignWords(reassign.index, reassign.range, speakerId, false, newName);
+    if (speakerId === null) return void doAssignWords(reassign.index, [0, turn.words.length - 1], null, true, newName);
     void doReassign(reassign.index, speakerId);
   };
 
-  /** Correct words in a turn; empty text deletes them. Undo puts the exact
-   *  original words back. Returns false when refused (emptying a turn). */
-  const doReplaceWords = (index: number, range: [number, number], text: string): boolean => {
+  /** Save a turn's edited text. Undo puts the exact original words back.
+   *  Edit mode stays open (with the draft) until the save lands. */
+  const doEditText = async (index: number, text: string) => {
     const turn = record.turns[index];
-    if (!turn) return false;
-    const deleting = !text.trim();
-    if (deleting && range[0] === 0 && range[1] === turn.words.length - 1) {
+    if (!turn || edit?.saving) return;
+    if (!text.trim()) {
       setEdit((e) => (e ? { ...e, error: EMPTY_TURN_ERROR } : e));
-      return false;
+      return;
     }
-    setEdit((e) => (e ? { ...e, start: null, end: null, field: false, seed: undefined, error: null } : e));
-    void (async () => {
-      try {
-        const result = await replaceWords(id, index, range[0], range[1], { text });
-        const count = range[1] - range[0] + 1;
-        onToast({
-          message: deleting ? `${count} ${count === 1 ? "word" : "words"} deleted` : "Text updated",
-          undo: () =>
-            void replaceWords(id, result.turn_index, result.first_word, result.last_word, { words: result.previous_words })
-              .then(onRefresh)
-              .catch(() => onToast({ message: SAVE_FAILED })),
-        });
-        await onRefresh();
-      } catch (err) {
-        console.error(`[Meetings] replace words failed error_type=${errorType(err)}`);
-        onToast({ message: SAVE_FAILED });
-      }
-    })();
-    return true;
+    if (text.split(/\s+/).filter(Boolean).join(" ") === turnText(turn)) {
+      setEdit(null);
+      return;
+    }
+    setEdit((e) => (e ? { ...e, saving: true, error: null } : e));
+    try {
+      const result = await editTurn(id, index, text);
+      setEdit(null);
+      onToast({
+        message: "Text updated",
+        undo: () => void undoEditTurn(id, result).then(onRefresh).catch(() => onToast({ message: SAVE_FAILED })),
+      });
+      await onRefresh();
+    } catch (err) {
+      console.error(`[Meetings] edit turn failed error_type=${errorType(err)}`);
+      setEdit((e) => (e ? { ...e, saving: false } : e));
+      onToast({ message: SAVE_FAILED });
+    }
   };
 
-  const editRange = (e: TurnEdit | null): [number, number] | null =>
-    e && e.start != null ? [e.start, e.end ?? e.start] : null;
+  /** Save the edited text and give the words at the split to a speaker (null
+   *  makes a new one), in one step with one Undo. */
+  const doEditSplit = async (
+    index: number,
+    split: { text: string; start: number; end: number },
+    speakerId: string | null,
+    newName?: string,
+  ) => {
+    setReassign(null);
+    const turn = record.turns[index];
+    if (!turn) return;
+    // Picking the turn's own speaker splits nothing; the text still saves.
+    if (turn.speaker_id === speakerId) return void doEditText(index, split.text);
+    setEdit((e) => (e ? { ...e, saving: true, error: null } : e));
+    try {
+      const result = await editTurn(id, index, split.text, { start: split.start, end: split.end, speakerId });
+      setEdit(null);
+      const moved = result.split;
+      const named = moved && speakerId === null && newName ? await nameNewSpeaker(moved.speaker_id, newName) : false;
+      if (moved) {
+        onToast({
+          message: `${moved.count} ${moved.count === 1 ? "word" : "words"} moved to ${named ? newName : fallbackName(moved.speaker_id)}`,
+          undo: () => void undoEditTurn(id, result).then(onRefresh).catch(() => onToast({ message: SAVE_FAILED })),
+        });
+      }
+      await onRefresh();
+      if (moved) {
+        setFlash(moved.turn_index);
+        setTimeout(() => setFlash((f) => (f === moved.turn_index ? null : f)), 1400);
+      }
+    } catch (err) {
+      console.error(`[Meetings] split turn failed error_type=${errorType(err)}`);
+      setEdit((e) => (e ? { ...e, saving: false } : e));
+      onToast({ message: SAVE_FAILED });
+    }
+  };
 
-  /** Split from Edit mode: the selected range, or from the one selected word
-   *  to the end of the turn, goes to the speaker picked in the menu. */
-  const editSplit = (anchor: HTMLElement) => {
-    const range = editRange(edit);
-    if (!edit || !range) return;
-    const last = record.turns[edit.index].words.length - 1;
-    const span: [number, number] = edit.end == null ? [range[0], last] : range;
-    setEdit({ ...edit, start: span[0], end: span[1] });
-    setReassign({ index: edit.index, anchor, range: span });
+  /** Split from Edit mode: the speaker menu opens at the Split button for the
+   *  words the cursor or selection marks. */
+  const editSplit = (text: string, start: number, end: number, anchor: HTMLElement) => {
+    if (!edit) return;
+    if (!text.trim()) return void setEdit({ ...edit, error: EMPTY_TURN_ERROR });
+    const span = splitSpan(text, start, end);
+    if (!span) return;
+    setReassign({ index: edit.index, anchor, split: { text, start, end, count: span.count } });
   };
 
   // Esc leaves Edit mode (an open field or the menu handles Esc first).
   useEffect(() => {
     if (!edit) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !reassign && !edit.field) setEdit(null);
+      if (e.key === "Escape" && !reassign && !edit.saving) setEdit(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -968,43 +1033,22 @@ export function MeetingDetail({
                 setReassign(null);
                 setPill(null);
                 window.getSelection?.()?.removeAllRanges();
-                setEdit({ index: i, start: null, end: null, field: false });
+                setEdit({ index: i });
               },
-              onEditSelect: (i, word, extend) => {
-                if (!edit || edit.index !== i || edit.field) return;
-                if (extend && edit.start != null) {
-                  const lo = Math.min(edit.start, word);
-                  const hi = Math.max(edit.end ?? edit.start, word);
-                  setEdit({ ...edit, start: lo, end: hi, error: null });
-                } else {
-                  setEdit({ ...edit, start: word, end: null, error: null });
-                }
+              onEditSave: (text) => {
+                if (edit) void doEditText(edit.index, text);
               },
-              onEditOpenField: (seed) => {
-                if (!edit || edit.start == null) return;
-                setEdit({ ...edit, field: true, seed, error: null });
-              },
-              onEditCommit: (text) => {
-                const range = editRange(edit);
-                if (!edit || !range) return false;
-                return doReplaceWords(edit.index, range, text);
-              },
-              onEditCancelField: () => setEdit((e) => (e ? { ...e, field: false, seed: undefined, error: null } : e)),
-              onEditDelete: () => {
-                const range = editRange(edit);
-                if (edit && range) doReplaceWords(edit.index, range, "");
-              },
-              onEditSplit: editSplit,
-              onEditDone: () => {
+              onEditCancel: () => {
                 setReassign(null);
                 setEdit(null);
               },
+              onEditChange: () => setEdit((e) => (e?.error ? { ...e, error: null } : e)),
+              onEditSplit: editSplit,
+              onEditSplitAnchor: (anchor) => setReassign((r) => (r?.split ? { ...r, anchor } : r)),
               onSelectWords: (i, first, last, rect) => setPill({ index: i, range: [first, last], rect }),
-              edit,
-              rename: {
-                current: Object.fromEntries(record.speakers.map((s) => [s.id, s.display_name ?? ""])),
-                suggestions: nameSuggestions,
-                onSave: (speakerId, name) => void doRename(speakerId, name),
+              edit: edit && {
+                ...edit,
+                pending: reassign?.split && reassign.index === edit.index ? reassign.split : null,
               },
               reassignDisabled: busy,
               openIndex: reassign?.index ?? null,
@@ -1052,7 +1096,7 @@ export function MeetingDetail({
           style={{ ...popSurface, left: pill.rect.left, top: Math.max(8, pill.rect.top - 34) }}
         >
           <SwapGlyph size={12} />
-          Change speaker
+          {ASSIGN_SPEAKER}
         </button>
       )}
 
@@ -1061,10 +1105,15 @@ export function MeetingDetail({
           anchor={reassign.anchor}
           align="left"
           current={record.turns[reassign.index]?.speaker_id ?? ""}
-          wordCount={reassign.range ? reassign.range[1] - reassign.range[0] + 1 : null}
+          wordCount={reassign.split ? reassign.split.count : reassign.range ? reassign.range[1] - reassign.range[0] + 1 : null}
           speakers={speakers.map((s) => s.id)}
           names={names}
           tints={tints}
+          rename={{
+            current: Object.fromEntries(record.speakers.map((s) => [s.id, s.display_name ?? ""])),
+            suggestions: nameSuggestions.filter((n) => !Object.values(names).includes(n)).slice(0, 3),
+            onSave: (speakerId, name) => void doRename(speakerId, name),
+          }}
           onPick={pickSpeaker}
           onClose={() => {
             setReassign(null);
@@ -1178,8 +1227,9 @@ function ExportButton({
 }
 
 export function menuSubtitle(wordCount: number | null): string {
-  if (wordCount == null) return "Changes this turn only.";
-  return wordCount === 1 ? "Changes 1 highlighted word." : `Changes ${wordCount} highlighted words.`;
+  // Reads on from the title: "Assign speaker / To this turn only".
+  if (wordCount == null) return "To this turn only";
+  return wordCount === 1 ? "To 1 highlighted word" : `To ${wordCount} highlighted words`;
 }
 
 function ReassignMenu({
@@ -1190,6 +1240,7 @@ function ReassignMenu({
   speakers,
   names,
   tints,
+  rename,
   onPick,
   onClose,
 }: {
@@ -1201,30 +1252,89 @@ function ReassignMenu({
   speakers: string[];
   names: Record<string, string>;
   tints: Record<string, number>;
-  /** A speaker id, or null for a new speaker. */
-  onPick: (speakerId: string | null) => void;
+  /** Rename a speaker from the pencil on its row (shown on hover or focus). */
+  rename?: { current: Record<string, string>; suggestions: string[]; onSave: (speakerId: string, name: string) => void };
+  /** A speaker id, or null for a new speaker with an optional name. */
+  onPick: (speakerId: string | null, name?: string) => void;
   onClose: () => void;
 }) {
   const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
   const panelRef = useRef<HTMLDivElement>(null);
   useDismiss(true, [anchorRef, panelRef], onClose);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
   return (
     <AnchoredPopover anchorRef={anchorRef} align={align} width={240} gap={6}>
-      <div ref={panelRef} role="menu" aria-label="Who said this?" aria-describedby="reassign-menu-subtitle" className="p-2" style={popSurface}>
-        <div className="text-[13px] font-medium text-slate px-2 pt-1">Who said this?</div>
+      <div ref={panelRef} role="menu" aria-label={ASSIGN_SPEAKER} aria-describedby="reassign-menu-subtitle" className="p-2" style={popSurface}>
+        <div className="text-[13px] font-medium text-slate px-2 pt-1">{ASSIGN_SPEAKER}</div>
         <div id="reassign-menu-subtitle" className="text-[11px] text-steel px-2 pb-1.5">{menuSubtitle(wordCount)}</div>
-        {speakers.map((sid) => (
-          <MenuItem key={sid} role="menuitemradio" selected={sid === current} onClick={() => onPick(sid)} style={spkVar(tints[sid] ?? 1)}>
-            <SpeakerDot />
-            {names[sid]}
-            {sid === current && <span className="ml-auto text-[11px] text-steel">Current</span>}
-          </MenuItem>
-        ))}
+        {speakers.map((sid) =>
+          renaming === sid && rename ? (
+            // Renaming keeps the row: its dot and height stay, the name becomes a field.
+            <div key={sid} className="flex items-start gap-2 px-2 py-1" style={spkVar(tints[sid] ?? 1)}>
+              {/* Centred on the field's 24px line, not the suggestions below it. */}
+              <span className="h-6 flex items-center"><SpeakerDot /></span>
+              <RenameField
+                name={names[sid]}
+                current={rename.current[sid] ?? ""}
+                suggestions={rename.suggestions}
+                onSave={(value) => {
+                  setRenaming(null);
+                  rename.onSave(sid, value);
+                }}
+                onCancel={() => setRenaming(null)}
+              />
+            </div>
+          ) : (
+            <div key={sid} className="group/row relative" data-testid="speaker-menu-row">
+              <MenuItem role="menuitemradio" selected={sid === current} onClick={() => onPick(sid)} style={spkVar(tints[sid] ?? 1)}>
+                <SpeakerDot />
+                <span className="min-w-0 truncate">{names[sid]}</span>
+                {sid === current && <span className={`ml-auto text-[11px] text-steel ${rename ? "mr-6" : ""}`}>Current</span>}
+              </MenuItem>
+              {rename && (
+                // Out of the row's flow, so rows keep the menu's spacing; shown
+                // while the row is hovered or the pencil has keyboard focus.
+                <span className="absolute right-1 top-1/2 -translate-y-1/2 flex opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <HoverTooltip content={`Rename ${names[sid]}`} side="auto" width="w-max">
+                    <button
+                      type="button"
+                      aria-label={`Rename ${names[sid]}`}
+                      onClick={() => setRenaming(sid)}
+                      className="w-6 h-6 rounded-full inline-flex items-center justify-center text-steel cursor-pointer hover:bg-[var(--surface-hover)] hover:text-slate"
+                    >
+                      <PencilGlyph size={13} />
+                    </button>
+                  </HoverTooltip>
+                </span>
+              )}
+            </div>
+          ),
+        )}
         <div className="my-1 mx-2 h-px bg-[var(--border-hairline-steel)]" />
-        <MenuItem onClick={() => onPick(null)}>
-          <span aria-hidden className="w-2 text-center text-steel">+</span>
-          New speaker
-        </MenuItem>
+        {naming ? (
+          // New speaker becomes a name field in place; Enter or Add confirms,
+          // with or without a name, and Esc returns to the menu.
+          <div className="flex items-start gap-2 px-2 py-1">
+            <span aria-hidden className="h-6 w-2 flex items-center justify-center text-steel">+</span>
+            <RenameField
+              newSpeaker
+              name=""
+              current=""
+              suggestions={rename?.suggestions ?? []}
+              onSave={(value) => {
+                setNaming(false);
+                onPick(null, value || undefined);
+              }}
+              onCancel={() => setNaming(false)}
+            />
+          </div>
+        ) : (
+          <MenuItem onClick={() => (rename ? setNaming(true) : onPick(null))}>
+            <span aria-hidden className="w-2 text-center text-steel">+</span>
+            New speaker
+          </MenuItem>
+        )}
       </div>
     </AnchoredPopover>
   );

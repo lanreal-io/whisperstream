@@ -7,6 +7,9 @@ stable; names live only on ``Speaker.display_name``.
 - Merge relabels the source's turns to the target and returns an undo record.
 - Reassignment moves a single turn; word assignment moves a range of words
   inside one turn, splitting it.
+- A turn's text can be edited freely: words that still match keep their
+  times, changed words share the span they replace by length, and the turn
+  keeps its start and end.
 - Name carry-over gives each live name to the final speaker it overlaps most;
   when several names claim one final speaker, the one with most overlap wins.
 - "You" labels the microphone speaker only when one diarized speaker dominates
@@ -17,12 +20,15 @@ Display names are user content: never log them.
 
 from __future__ import annotations
 
+import difflib
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from whisperstream.meetings.model import MIC, MeetingPayload, Speaker, TimedWord, Turn
 
 YOU_LABEL = "You"
+_TOKEN = re.compile(r"\S+")
 # Share of microphone speech one speaker must hold to be labelled You. Below
 # it the microphone is treated as shared (several people in the room).
 YOU_DOMINANCE = 0.8
@@ -246,16 +252,7 @@ def replace_words(
             neighbour = turn.words[first_word - 1] if first_word > 0 else turn.words[first_word]
             at = neighbour.end if first_word > 0 else neighbour.start
             start, end, channel = at, at, neighbour.channel
-        weights = [max(len(t), 1) for t in tokens]
-        total = sum(weights) or 1
-        new: list[TimedWord] = []
-        cursor = start
-        for token, weight in zip(tokens, weights):
-            nxt = cursor + (end - start) * weight / total
-            new.append(TimedWord(token, round(cursor, 3), round(nxt, 3), channel))
-            cursor = nxt
-        if new:
-            new[-1] = replace(new[-1], end=end)
+        new = _shared_span(tokens, start, end, channel)
     else:
         new = list(words)
     kept = (*turn.words[:first_word], *new, *turn.words[last_word + 1:])
@@ -265,6 +262,90 @@ def replace_words(
     turns = (*payload.turns[:turn_index], edited, *payload.turns[turn_index + 1:])
     where = WordRange(turn_index, first_word, first_word + len(new) - 1)
     return replace(payload, turns=turns), where, tuple(old)
+
+
+def _shared_span(tokens: Sequence[str], start: float, end: float, channel: str) -> list[TimedWord]:
+    """Words for ``tokens`` sharing ``start..end`` by character length."""
+    weights = [max(len(t), 1) for t in tokens]
+    total = sum(weights) or 1
+    new: list[TimedWord] = []
+    cursor = start
+    for token, weight in zip(tokens, weights):
+        nxt = cursor + (end - start) * weight / total
+        new.append(TimedWord(token, round(cursor, 3), round(nxt, 3), channel))
+        cursor = nxt
+    if new:
+        new[-1] = replace(new[-1], end=end)
+    return new
+
+
+def align_text(turn: Turn, text: str) -> tuple[TimedWord, ...]:
+    """Timed words for a turn whose text was edited to ``text``.
+
+    The text is split on whitespace and compared with the turn's words. Words
+    that still match keep their exact times. A run of changed words shares
+    the time of the words it replaces by length; inserted words share the gap
+    between their neighbours. Words stay in time order.
+    """
+    # MEETING DATA - DO NOT LOG.
+    tokens = text.split()
+    old = turn.words
+    matcher = difflib.SequenceMatcher(None, [w.text for w in old], tokens, autojunk=False)
+    new: list[TimedWord] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            new.extend(old[i1:i2])
+        elif tag in ("replace", "insert"):
+            if i2 > i1:
+                start, end, channel = old[i1].start, old[i2 - 1].end, old[i1].channel
+            else:
+                before = new[-1] if new else None
+                after = old[i1] if i1 < len(old) else None
+                start = before.end if before else min(turn.start, after.start) if after else turn.start
+                end = max(after.start if after else turn.end, start)
+                channel = (before or after).channel if (before or after) else "mic"
+            new.extend(_shared_span(tokens[j1:j2], start, end, channel))
+    return tuple(new)
+
+
+def edit_turn_text(
+    payload: MeetingPayload, turn_index: int, text: str
+) -> tuple[MeetingPayload, tuple[TimedWord, ...]]:
+    """Replace one turn's text, keeping its start, end and matching word times.
+
+    Returns the new payload and the turn's previous words, which an Undo sends
+    back. A turn can't lose all its words.
+    """
+    # MEETING DATA - DO NOT LOG.
+    if not 0 <= turn_index < len(payload.turns):
+        raise IndexError(turn_index)
+    turn = payload.turns[turn_index]
+    words = align_text(turn, text)
+    if not words:
+        raise ValueError("empty_turn")
+    edited = Turn(turn.speaker_id, turn.start, turn.end, words)
+    turns = (*payload.turns[:turn_index], edited, *payload.turns[turn_index + 1:])
+    return replace(payload, turns=turns), turn.words
+
+
+def words_at(text: str, start: int, end: int) -> tuple[int, int]:
+    """Inclusive word indices of ``text`` that a split at ``start..end`` moves.
+
+    Words are ``text`` split on whitespace. A selection (``end > start``)
+    moves the words it touches. A cursor (``end == start``) moves the words
+    from the cursor to the end; a cursor inside a word moves that word too.
+    """
+    spans = [(m.start(), m.end()) for m in _TOKEN.finditer(text)]
+    lo, hi = min(start, end), max(start, end)
+    if lo == hi:
+        first = next((i for i, (_s, e) in enumerate(spans) if e > lo), None)
+        if first is None:
+            raise ValueError("nothing_to_split")
+        return first, len(spans) - 1
+    hit = [i for i, (s, e) in enumerate(spans) if s < hi and e > lo]
+    if not hit:
+        raise ValueError("nothing_to_split")
+    return hit[0], hit[-1]
 
 
 def next_speaker_id(used_ids: Iterable[str]) -> str:

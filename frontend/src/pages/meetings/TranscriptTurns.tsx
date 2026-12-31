@@ -1,25 +1,25 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { CopyGlyph } from "../../components/CopyGlyph";
 import { HoverTooltip } from "../../components/HoverTooltip";
+import { PrimaryButton } from "../../components/PrimaryButton";
+import { SecondaryButton } from "../../components/SecondaryButton";
 import type { MeetingTurn } from "../../lib/api/meetings";
 import { ChevronGlyph, PencilGlyph, PlayOutlineGlyph, SplitGlyph } from "./icons";
-import { formatClock, spkInk, spkVar, turnText } from "./meetingFormat";
+import { formatClock, spkFill, spkInk, spkVar, turnText } from "./meetingFormat";
 import { BUSY_EDIT_HINT } from "./SpeakerRename";
-import { SourceTag, inputSurface } from "./ui";
+import { SourceTag } from "./ui";
 
 // Speaker-headings transcript: a coloured rail per turn and the speaker's name
 // on every turn. Transcript text: never log it.
 
-/** Edit mode on one turn: the selected words (inclusive indices into its
- *  words) and whether the replacement field is open over them. */
+/** Edit mode on one turn. The draft text lives in the editor. */
 export interface TurnEdit {
   index: number;
-  start: number | null;
-  end: number | null;
-  field: boolean;
-  /** A typed character that opened the field; it replaces the selection. */
-  seed?: string;
   error?: string | null;
+  /** A save or split is in flight. */
+  saving?: boolean;
+  /** The speaker menu is open for a split of the draft at these offsets. */
+  pending?: { start: number; end: number } | null;
 }
 
 export interface TurnActions {
@@ -35,34 +35,49 @@ export interface TurnActions {
   openIndex?: number | null;
   /** Edit mode, if a turn is in it. */
   edit?: TurnEdit | null;
-  /** A word was clicked in Edit mode; ``extend`` is a shift-click. */
-  onEditSelect?: (index: number, word: number, extend: boolean) => void;
-  onEditOpenField?: (seed?: string) => void;
-  /** Save a correction; false when refused (the field stays open). */
-  onEditCommit?: (text: string) => boolean;
-  onEditCancelField?: () => void;
-  onEditDelete?: () => void;
-  /** Split the selection off to another speaker; the anchor is the turn row. */
-  onEditSplit?: (anchor: HTMLElement) => void;
-  onEditDone?: () => void;
+  /** Save the edited text of the turn in Edit mode. */
+  onEditSave?: (text: string) => void;
+  /** Leave Edit mode without saving. */
+  onEditCancel?: () => void;
+  /** The draft changed (clears an error). */
+  onEditChange?: () => void;
+  /** Split the draft at character offsets (equal for a cursor); the anchor
+   *  is the Split button until the preview shows the words that move. */
+  onEditSplit?: (text: string, start: number, end: number, anchor: HTMLElement) => void;
+  /** The preview's first moving word, where the speaker menu should sit. */
+  onEditSplitAnchor?: (anchor: HTMLElement) => void;
   /** Text selected inside one turn, as inclusive word indices and the
    *  selection's viewport rectangle. */
   onSelectWords?: (index: number, first: number, last: number, rect: DOMRect) => void;
   /** Inline rename from the pencil beside a turn's name. ``current`` maps
    *  speaker ids to their stored name ('' when unnamed). */
-  rename?: { current: Record<string, string>; suggestions: string[]; onSave: (speakerId: string, name: string) => void };
 }
 
-export const EDIT_TURN_LABEL = "Edit turn";
-export const EDIT_HINT_EMPTY = "Select a word to fix it. Split gives words to another speaker.";
-export const editHintSelected = (count: number) =>
-  count === 1
-    ? "Type to replace it. Enter or Split gives it to another speaker."
-    : "Type to replace them. Enter or Split gives them to another speaker.";
-export const SPLIT_TIP = "Give to another speaker";
-export const SPLIT_DISABLED_TIP = "Select words first";
-export const REPLACE_FIELD_LABEL = "Replace selected words";
-export const EMPTY_TURN_ERROR = "A turn needs at least one word. Type a replacement or press Esc.";
+export const EDIT_TIP = "Edit";
+export const ASSIGN_SPEAKER = "Assign speaker";
+export const EDIT_FIELD_LABEL = "Turn text";
+export const SPLIT_CURSOR_TIP = "Move the rest of this turn, from the cursor, to another speaker";
+export const SPLIT_SELECTION_TIP = "Move the selected words to another speaker";
+export const SPLIT_DISABLED_TIP = "Put the cursor where the other speaker starts, or select their words";
+export const EMPTY_TURN_ERROR = "A turn needs at least one word. Type some, or press Esc to keep the original.";
+
+
+/** The words of ``text`` a split at ``start..end`` moves, as a character
+ *  span and a word count, or null when nothing would move. A selection moves
+ *  the words it touches; a cursor moves the words from the cursor to the end
+ *  (a cursor inside a word moves that word too). The backend applies the
+ *  same rule. */
+export function splitSpan(text: string, start: number, end: number): { from: number; to: number; count: number } | null {
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  const words = [...text.matchAll(/\S+/g)].map((m) => [m.index!, m.index! + m[0].length] as const);
+  const first = words.findIndex(([, e]) => e > lo);
+  const hit = lo === hi
+    ? (first === -1 ? [] : words.slice(first))
+    : words.filter(([s, e]) => s < hi && e > lo);
+  if (!hit.length) return null;
+  return { from: hit[0][0], to: hit[hit.length - 1][1], count: hit.length };
+}
 
 /** Words covered by a text selection inside one turn's paragraph, or null.
  *  The paragraph's text is the words joined by single spaces. */
@@ -123,7 +138,6 @@ export const NOT_IDENTIFIED_LABEL = "Not identified yet";
 
 export function TranscriptTurns({ turns, names, tints, provisional, typing, actions, onNameClick, flashIndex, dim, pending, pendingIdentifying = true, only }: TranscriptTurnsProps) {
   const [hover, setHover] = useState<number | null>(null);
-  const [renaming, setRenaming] = useState<number | null>(null);
   const edit = actions?.edit ?? null;
   let previous = -1;
   return (
@@ -141,39 +155,6 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
         const dimmed = edit != null && !editing;
         const name = names[t.speaker_id] ?? t.speaker_id;
         const canChange = !!actions && !actions.reassignDisabled;
-        const sel: [number, number] | null =
-          editing && edit.start != null ? [edit.start, edit.end ?? edit.start] : null;
-        const selCount = sel ? sel[1] - sel[0] + 1 : 0;
-        const rowOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-turn-index]") ?? el;
-        // The menu opens at the first highlighted word, beside the text it
-        // changes; the whole row can be taller than the window, which pushed
-        // the menu above the turn, far from the selection.
-        const splitAnchor = (el: HTMLElement) => {
-          const row = rowOf(el);
-          return (sel && row.querySelector<HTMLElement>(`[data-word-index="${sel[0]}"]`)) || row;
-        };
-        const onWordsKey = (e: ReactKeyboardEvent<HTMLElement>) => {
-          if (!editing || edit.field || !sel || e.ctrlKey || e.metaKey || e.altKey) return;
-          if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
-            // Shift+Arrow extends the selection a word at a time.
-            e.preventDefault();
-            const to = e.key === "ArrowRight" ? Math.min(sel[1] + 1, t.words.length - 1) : Math.max(sel[0] - 1, 0);
-            actions?.onEditSelect?.(i, to, true);
-            e.currentTarget.querySelector<HTMLElement>(`[data-word-index="${to}"]`)?.focus();
-          } else if (e.key === "Enter") {
-            e.preventDefault();
-            actions?.onEditSplit?.(splitAnchor(e.currentTarget));
-          } else if (e.key === "F2") {
-            e.preventDefault();
-            actions?.onEditOpenField?.();
-          } else if (e.key === "Backspace" || e.key === "Delete") {
-            e.preventDefault();
-            actions?.onEditDelete?.();
-          } else if (e.key.length === 1 && e.key !== " ") {
-            e.preventDefault();
-            actions?.onEditOpenField?.(e.key);
-          }
-        };
         return (
           <div
             key={`${t.speaker_id}-${t.start}-${i}`}
@@ -202,7 +183,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
               {formatClock(t.start)}
             </div>
             <div
-              className="relative py-0.5 pl-3 rounded-r-[10px] transition-[background] duration-300"
+              className={`relative pl-3 pt-0.5 rounded-r-[10px] transition-[background] duration-300 ${editing ? "pb-2" : "pb-0.5"}`}
               style={{
                 paddingRight: actions && !editing ? 88 : 12,
                 borderLeft: "2px solid color-mix(in srgb, var(--c) 45%, transparent)",
@@ -213,7 +194,6 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                     : hover === i && !edit
                       ? "color-mix(in srgb, var(--c) 6%, transparent)"
                       : undefined,
-                boxShadow: editing ? "inset 0 0 0 1px color-mix(in srgb, var(--color-frost) 30%, transparent)" : undefined,
               }}
             >
               {first && source !== undefined && (
@@ -229,140 +209,55 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                 </span>
               )}
               {source === undefined && (
-                <span className="group/name flex items-center gap-1 mt-0.5 mb-[3px] min-h-[19px]" data-testid="turn-speaker">
-                  {renaming === i && actions?.rename ? (
-                    <RenameField
-                      name={name}
-                      current={actions.rename.current[t.speaker_id] ?? ""}
-                      suggestions={actions.rename.suggestions.filter((n) => !Object.values(names).includes(n)).slice(0, 3)}
-                      onSave={(value) => {
-                        setRenaming(null);
-                        actions.rename?.onSave(t.speaker_id, value);
-                      }}
-                      onCancel={() => setRenaming(null)}
-                    />
-                  ) : (
-                    <>
+                <span className="group/name flex items-center gap-1 h-6" data-testid="turn-speaker">
+                  {(() => {
+                    // At rest the plain name; on row hover or focus, the
+                    // speaker chip's tint pill with a chevron; in Edit mode the
+                    // pill gets an edge, like a dropdown trigger.
+                    const pill = canChange && (editing || (hover === i && !edit));
+                    const button = (
                       <button
                         type="button"
-                        aria-label={canChange ? `${name}, change speaker` : undefined}
-                        title={canChange ? "Change speaker" : undefined}
+                        aria-label={canChange ? `${name}, ${ASSIGN_SPEAKER.toLowerCase()}` : onNameClick ? `${name}, speaker details` : undefined}
+                        aria-haspopup={canChange ? "menu" : undefined}
+                        aria-expanded={canChange ? actions.openIndex === i : undefined}
                         onClick={(e) =>
                           canChange ? actions.onReassign(i, e.currentTarget) : onNameClick?.(t.speaker_id, e.currentTarget)
                         }
-                        className="inline-flex items-center gap-0.5 text-[12px] font-semibold rounded-md cursor-pointer hover:underline underline-offset-[3px]"
-                        style={{ color: spkInk }}
+                        className={`inline-flex items-center gap-0.5 h-6 text-[12px] font-semibold rounded-full cursor-pointer transition-colors ${canChange ? "-ml-1.5 px-1.5 focus-visible:bg-[color-mix(in_srgb,var(--c)_var(--spk-tint),transparent)]" : "hover:underline underline-offset-[3px]"}`}
+                        style={{
+                          color: spkInk,
+                          background: pill ? spkFill : undefined,
+                          border: canChange ? `1px solid ${editing ? "var(--border-hairline-steel)" : "transparent"}` : undefined,
+                        }}
                       >
                         {name}
                         {canChange && (
-                          <ChevronGlyph size={11} className={`${editing ? "opacity-80" : "opacity-0"} group-hover/name:opacity-80 transition-opacity`} />
+                          <ChevronGlyph size={11} className={`${pill ? "opacity-80" : "opacity-0"} group-focus-within/name:opacity-80 transition-opacity`} />
                         )}
                       </button>
-                      {/* Hidden in Edit mode, where the name itself changes the speaker
-                          and the turn's own pencil is Edit. */}
-                      {actions?.rename && !actions.reassignDisabled && !editing && (
-                        <HoverTooltip content={`Rename ${name}`} side="auto" width="w-max">
-                          <button
-                            type="button"
-                            aria-label={`Rename ${name}`}
-                            onClick={() => setRenaming(i)}
-                            className="w-5 h-5 rounded-full inline-flex items-center justify-center text-steel cursor-pointer opacity-0 group-hover/name:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-hover)] hover:text-slate transition-opacity"
-                          >
-                            <PencilGlyph size={11} />
-                          </button>
-                        </HoverTooltip>
-                      )}
-                    </>
-                  )}
+                    );
+                    return canChange ? (
+                      <HoverTooltip content={actions.openIndex === i ? null : ASSIGN_SPEAKER} side="auto" width="w-max">
+                        {button}
+                      </HoverTooltip>
+                    ) : (
+                      button
+                    );
+                  })()}
                   {provisional && <SourceTag>provisional</SourceTag>}
                 </span>
               )}
-              {editing && (
-                <div className="flex items-center gap-2 mb-1 text-[11.5px] text-steel min-h-[24px]">
-                  {edit.error ? (
-                    <span role="alert" data-testid="edit-hint" className="text-[var(--color-rose-text)]">{edit.error}</span>
-                  ) : edit.field ? (
-                    <span aria-live="polite" data-testid="edit-hint">
-                      <Kbd>Enter</Kbd> saves. <Kbd>Esc</Kbd> cancels.
-                    </span>
-                  ) : (
-                    <span aria-live="polite" data-testid="edit-hint">
-                      {sel ? editHintSelected(selCount) : EDIT_HINT_EMPTY}
-                    </span>
-                  )}
-                  <span className="ml-auto flex items-center gap-1.5">
-                    <HoverTooltip content={sel ? SPLIT_TIP : SPLIT_DISABLED_TIP} side="auto" width="w-max">
-                      <button
-                        type="button"
-                        disabled={!sel || edit.field}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={(e) => actions?.onEditSplit?.(splitAnchor(e.currentTarget))}
-                        className="inline-flex items-center gap-1 text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-[var(--border-hairline-steel)] cursor-pointer hover:bg-[var(--surface-hover)] disabled:opacity-45 disabled:cursor-default"
-                      >
-                        <SplitGlyph size={12} />
-                        Split
-                      </button>
-                    </HoverTooltip>
-                    <button
-                      type="button"
-                      onClick={() => actions?.onEditDone?.()}
-                      className="text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-[var(--border-hairline-steel)] cursor-pointer hover:bg-[var(--surface-hover)]"
-                    >
-                      Done
-                    </button>
-                  </span>
-                </div>
-              )}
               {editing ? (
-                <p
-                  className="m-0 text-[13px] leading-[1.6] text-slate"
-                  role="group"
-                  aria-label={`Words from ${name} at ${formatClock(t.start)}`}
-                  onKeyDown={onWordsKey}
-                >
-                  {t.words.map((w, wi) => {
-                    const on = sel != null && wi >= sel[0] && wi <= sel[1];
-                    if (edit.field && sel && on) {
-                      if (wi !== sel[0]) return null;
-                      return (
-                        <span key={wi}>
-                          {wi > 0 && " "}
-                          <EditField
-                            initial={t.words.slice(sel[0], sel[1] + 1).map((x) => x.text).join(" ")}
-                            seed={edit.seed}
-                            onCommit={(text) => actions?.onEditCommit?.(text) ?? false}
-                            onCancel={() => actions?.onEditCancelField?.()}
-                          />
-                        </span>
-                      );
-                    }
-                    return (
-                      <span key={wi}>
-                        {wi > 0 && <span className={on && wi > sel![0] ? "bg-[color-mix(in_srgb,var(--color-frost)_22%,transparent)]" : undefined}> </span>}
-                        <button
-                          type="button"
-                          data-word-index={wi}
-                          aria-pressed={on}
-                          onClick={(e) => {
-                            // WebKit (the Mac app) doesn't focus a button on
-                            // click, so typing, F2, Enter and Delete would
-                            // never reach the group's key handler.
-                            e.currentTarget.focus();
-                            actions?.onEditSelect?.(i, wi, e.shiftKey);
-                          }}
-                          onDoubleClick={() => actions?.onEditOpenField?.()}
-                          className="inline p-0 m-0 bg-transparent text-inherit cursor-text rounded-[3px] focus-visible:outline-2"
-                          style={{
-                            font: "inherit",
-                            background: on ? "color-mix(in srgb, var(--color-frost) 22%, transparent)" : undefined,
-                          }}
-                        >
-                          {w.text}
-                        </button>
-                      </span>
-                    );
-                  })}
-                </p>
+                <TurnEditor
+                  initial={turnText(t)}
+                  edit={edit}
+                  onSave={(text) => actions?.onEditSave?.(text)}
+                  onCancel={() => actions?.onEditCancel?.()}
+                  onChange={() => actions?.onEditChange?.()}
+                  onSplit={(text, start, end, anchor) => actions?.onEditSplit?.(text, start, end, anchor)}
+                  onSplitAnchor={(anchor) => actions?.onEditSplitAnchor?.(anchor)}
+                />
               ) : (
               <p
                 className="m-0 text-[13px] leading-[1.6] text-slate select-text"
@@ -382,22 +277,22 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
               )}
               {actions && !edit && (
                 <div className={`absolute right-1 top-0.5 flex gap-0.5 transition-opacity duration-150 ${showActions ? "opacity-100" : "opacity-0 focus-within:opacity-100"}`}>
-                  <TurnIconButton label={`Play from ${formatClock(t.start)}`} onClick={() => actions.onPlay(i)}>
+                  <TurnIconButton tip="Play" label={`Play from ${formatClock(t.start)}`} onClick={() => actions.onPlay(i)}>
                     <PlayOutlineGlyph size={13} />
                   </TurnIconButton>
-                  <TurnIconButton label="Copy turn" onClick={() => actions.onCopy(i)}>
+                  <TurnIconButton tip="Copy" label={`Copy turn at ${formatClock(t.start)}`} onClick={() => actions.onCopy(i)}>
                     <CopyGlyph size={13} />
                   </TurnIconButton>
                   {actions.onEdit && t.words.length > 0 && (
-                    <HoverTooltip content={actions.reassignDisabled ? BUSY_EDIT_HINT : EDIT_TURN_LABEL} side="auto" width={actions.reassignDisabled ? "w-56" : "w-max"}>
-                      <TurnIconButton
-                        label={EDIT_TURN_LABEL}
-                        disabled={actions.reassignDisabled}
-                        onClick={() => actions.onEdit?.(i)}
-                      >
-                        <PencilGlyph size={13} />
-                      </TurnIconButton>
-                    </HoverTooltip>
+                    <TurnIconButton
+                      tip={actions.reassignDisabled ? BUSY_EDIT_HINT : EDIT_TIP}
+                      tipWidth={actions.reassignDisabled ? "w-56" : undefined}
+                      label={`Edit turn at ${formatClock(t.start)}`}
+                      disabled={actions.reassignDisabled}
+                      onClick={() => actions.onEdit?.(i)}
+                    >
+                      <PencilGlyph size={13} />
+                    </TurnIconButton>
                   )}
                 </div>
               )}
@@ -409,71 +304,167 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
   );
 }
 
-function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="font-mono text-[10px] px-1.5 rounded-[5px] border border-[var(--border-hairline-steel)]">{children}</kbd>;
-}
-
-/** Inline replacement field over the selected words. Enter saves, Esc
- *  cancels, and leaving the field saves a changed value. */
-function EditField({ initial, seed, onCommit, onCancel }: {
+/** One turn's text as an editable field, with Split, Cancel and Save.
+ *  Enter saves and Esc cancels. While the speaker menu is open for a split,
+ *  the text shows with the words that move highlighted. */
+function TurnEditor({ initial, edit, onSave, onCancel, onChange, onSplit, onSplitAnchor }: {
   initial: string;
-  seed?: string;
-  onCommit: (text: string) => boolean;
+  edit: TurnEdit;
+  onSave: (text: string) => void;
   onCancel: () => void;
+  onChange: () => void;
+  onSplit: (text: string, start: number, end: number, anchor: HTMLElement) => void;
+  onSplitAnchor: (anchor: HTMLElement) => void;
 }) {
-  const [draft, setDraft] = useState(seed ?? initial);
-  const ref = useRef<HTMLInputElement>(null);
-  const settled = useRef(false);
+  const [draft, setDraft] = useState(initial);
+  const [caret, setCaret] = useState<[number, number]>([initial.length, initial.length]);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const markRef = useRef<HTMLElement>(null);
+  const pending = edit.pending ?? null;
+  // The speaker menu moves beside the words that move, as it does for a
+  // selection outside Edit mode, instead of staying on the Split button.
+  useLayoutEffect(() => {
+    if (pending && markRef.current) onSplitAnchor(markRef.current);
+    // Once per opened menu.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending?.start, pending?.end]);
+  // Grow with the text (WebKit has no field-sizing).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    // scrollHeight leaves out the border, which border-box height includes.
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }, [draft, pending]);
+  // Focus on open and when the speaker menu closes, keeping the caret.
   useEffect(() => {
+    if (pending) return;
     const el = ref.current;
     if (!el) return;
     el.focus();
-    if (seed === undefined) el.select();
-    else el.setSelectionRange(el.value.length, el.value.length);
-    // Focus once, on open.
+    el.setSelectionRange(caret[0], caret[1]);
+    // Only on open and when the menu closes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const settle = (save: boolean) => {
-    if (settled.current) return;
-    if (save && draft !== initial) {
-      // A refused value (an emptied turn) keeps the field open.
-      if (onCommit(draft)) settled.current = true;
-      return;
-    }
-    settled.current = true;
-    onCancel();
-  };
+  }, [pending]);
+  const span = splitSpan(draft, caret[0], caret[1]);
+  const selecting = caret[0] !== caret[1];
+  const track = (el: HTMLTextAreaElement) => setCaret([el.selectionStart, el.selectionEnd]);
+  const moving = pending ? splitSpan(draft, pending.start, pending.end) : null;
   return (
-    <input
-      ref={ref}
-      aria-label={REPLACE_FIELD_LABEL}
-      value={draft}
-      size={Math.max(draft.length + 1, 3)}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          settle(true);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          settle(false);
-        }
-      }}
-      onBlur={() => settle(true)}
-      className="px-1 -mx-1 rounded-[5px] text-slate"
-      style={{ ...inputSurface, font: "inherit", lineHeight: "inherit" }}
-    />
+    <>
+      {/* On the speaker-name row, where Play, Copy and Edit sit on hover:
+          the pencil that opened Edit mode becomes these controls, and the
+          text doesn't move down. */}
+      <span className="absolute right-1 top-0.5 h-6 flex items-center gap-3" data-testid="edit-actions">
+        <HoverTooltip content={pending ? null : !span ? SPLIT_DISABLED_TIP : selecting ? SPLIT_SELECTION_TIP : SPLIT_CURSOR_TIP} side="top" width="w-max">
+          <SecondaryButton
+            type="button"
+            disabled={!span || edit.saving || !!pending}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => onSplit(draft, caret[0], caret[1], e.currentTarget)}
+            className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[12px] font-medium text-slate whitespace-nowrap disabled:opacity-45"
+          >
+            <SplitGlyph size={12} />
+            Split
+          </SecondaryButton>
+        </HoverTooltip>
+        <span className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-keyshortcuts="Escape"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onCancel}
+            className="h-6 px-2.5 rounded-full text-[12px] font-medium text-steel cursor-pointer hover:text-slate hover:bg-[var(--surface-hover)]"
+          >
+            Cancel
+          </button>
+          <PrimaryButton
+            type="button"
+            aria-keyshortcuts="Enter"
+            disabled={edit.saving}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              // Save sits where the pencil was, so the second click of a
+              // double-click on Edit lands here; it must not save.
+              if (e.detail < 2) onSave(draft);
+            }}
+            className="inline-flex items-center h-6 px-2.5 text-[12px] font-medium"
+          >
+            Save
+          </PrimaryButton>
+        </span>
+      </span>
+      {pending ? (
+        <p className="m-0 mt-1.5 -mx-1.5 px-2 py-0.5 text-[13px] leading-[1.6] text-slate whitespace-pre-wrap break-words" data-testid="split-preview">
+          {moving ? (
+            <>
+              {draft.slice(0, moving.from)}
+              <span ref={markRef} aria-hidden data-testid="split-anchor" />
+              <mark className="text-inherit rounded-[3px]" style={{ background: "color-mix(in srgb, var(--color-frost) 22%, transparent)" }}>
+                {draft.slice(moving.from, moving.to)}
+              </mark>
+              {draft.slice(moving.to)}
+            </>
+          ) : (
+            draft
+          )}
+        </p>
+      ) : (
+        <textarea
+          ref={ref}
+          aria-label={EDIT_FIELD_LABEL}
+          value={draft}
+          rows={1}
+          spellCheck
+          readOnly={edit.saving}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            track(e.target);
+            onChange();
+          }}
+          onSelect={(e) => track(e.currentTarget)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") {
+              // A turn is one paragraph: Enter saves instead of breaking the line.
+              e.preventDefault();
+              if (!edit.saving) onSave(draft);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onCancel();
+            }
+          }}
+          // As Meeting notes' edit-in-place text: a fill and the one global
+          // focus ring, no border of its own, so a single line marks the field.
+          className="block w-[calc(100%+12px)] resize-none overflow-hidden m-0 mt-1.5 -mx-1.5 px-2 py-0.5 rounded-[var(--radius-input)] text-[13px] leading-[1.6] text-slate bg-[var(--surface-control)]"
+          style={{ fontFamily: "inherit" }}
+        />
+      )}
+      {edit.error && (
+        <p role="alert" data-testid="edit-error" className="m-0 mt-1.5 text-[11.5px] text-[var(--color-rose-text)]">
+          {edit.error}
+        </p>
+      )}
+    </>
   );
 }
 
-/** Inline rename for a turn's speaker, from the pencil beside the name. */
-function RenameField({ name, current, suggestions, onSave, onCancel }: {
+/** Inline rename for a speaker, from the pencil on its row in the speaker menu. */
+export const NEW_SPEAKER_FIELD_LABEL = "Name for the new speaker";
+export const NEW_SPEAKER_PLACEHOLDER = "Name (optional)";
+export const NEW_SPEAKER_ADD = "Add";
+
+/** Rename a speaker in place, or (``newSpeaker``) name one being created:
+ *  then an empty name still confirms, an Add button confirms too, and
+ *  leaving the field cancels rather than creating a speaker by accident. */
+export function RenameField({ name, current, suggestions, onSave, onCancel, newSpeaker = false }: {
   name: string;
   current: string;
   suggestions: string[];
   onSave: (value: string) => void;
   onCancel: () => void;
+  newSpeaker?: boolean;
 }) {
   const [draft, setDraft] = useState(current);
   const ref = useRef<HTMLInputElement>(null);
@@ -486,18 +477,18 @@ function RenameField({ name, current, suggestions, onSave, onCancel }: {
     if (settled.current) return;
     settled.current = true;
     const v = value?.trim() ?? "";
+    if (newSpeaker) return value === null ? onCancel() : onSave(v);
     if (v && v !== current.trim()) onSave(v);
     else onCancel();
   };
   return (
-    <span className="flex flex-wrap items-center gap-1.5">
+    <span className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
       <input
         ref={ref}
-        aria-label={`Name for ${name}`}
-        placeholder={current ? undefined : "Add a name"}
+        aria-label={newSpeaker ? NEW_SPEAKER_FIELD_LABEL : `Name for ${name}`}
+        placeholder={newSpeaker ? NEW_SPEAKER_PLACEHOLDER : current ? undefined : "Add a name"}
         value={draft}
         maxLength={200}
-        size={Math.max(draft.length + 2, 12)}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
@@ -509,12 +500,25 @@ function RenameField({ name, current, suggestions, onSave, onCancel }: {
             settle(null);
           }
         }}
-        onBlur={() => settle(draft)}
-        className="h-[22px] px-2 rounded-full text-[12px] font-semibold text-slate placeholder:text-steel/60 placeholder:font-normal"
-        style={inputSurface}
+        onBlur={() => settle(newSpeaker ? null : draft)}
+        // The menu row's own geometry, with the turn editor's field recipe:
+        // a fill and the one global focus ring, no border.
+        className="h-6 flex-1 min-w-0 px-2 rounded-[var(--radius-input)] text-[12.5px] text-slate bg-[var(--surface-control)] placeholder:text-steel/60"
       />
+      {newSpeaker && (
+        <PrimaryButton
+          type="button"
+          // Keeps the field focused, so its blur doesn't cancel first.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => settle(draft)}
+          className="inline-flex items-center h-6 px-2.5 text-[12px] font-medium"
+        >
+          {NEW_SPEAKER_ADD}
+        </PrimaryButton>
+      )}
       {!current && suggestions.length > 0 && (
-        <>
+        // Their own line under the field, so the field keeps its width.
+        <span className="basis-full flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] text-steel">From past meetings</span>
           {suggestions.map((n) => (
             <button
@@ -527,32 +531,40 @@ function RenameField({ name, current, suggestions, onSave, onCancel }: {
               {n}
             </button>
           ))}
-        </>
+        </span>
       )}
     </span>
   );
 }
 
+/** A turn's hover action: a 24px icon button with its tooltip, so Play,
+ *  Copy and Edit stay one recipe. */
 function TurnIconButton({
+  tip,
+  tipWidth = "w-max",
   label,
   onClick,
   disabled,
   children,
 }: {
+  tip: string;
+  tipWidth?: string;
   label: string;
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className="w-6 h-6 rounded-full inline-flex items-center justify-center text-steel cursor-pointer hover:bg-[var(--surface-hover)] hover:text-slate disabled:opacity-40 disabled:cursor-default"
-    >
-      {children}
-    </button>
+    <HoverTooltip content={tip} side="auto" width={tipWidth}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center text-steel cursor-pointer hover:bg-[var(--surface-hover)] hover:text-slate disabled:opacity-40 disabled:cursor-default"
+      >
+        {children}
+      </button>
+    </HoverTooltip>
   );
 }

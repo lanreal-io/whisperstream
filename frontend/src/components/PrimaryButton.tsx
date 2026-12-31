@@ -60,6 +60,10 @@ export function PrimaryButton({
   disabled = false,
   className = "",
   children,
+  onMouseEnter,
+  onMouseLeave,
+  onMouseDown,
+  onMouseUp,
   ...rest
 }: PrimaryButtonProps) {
   const isDisabled = disabled || loading;
@@ -91,19 +95,27 @@ export function PrimaryButton({
             }
           : { background: deepFrost.idle.background, boxShadow: deepFrost.idle.boxShadow, border: deepFrost.idle.border }
       }
+      // The caller's handler runs too (e.g. preventDefault to keep focus).
       onMouseEnter={(e) => {
+        onMouseEnter?.(e);
         if (isDisabled) return;
         e.currentTarget.style.boxShadow = deepFrost.hoverShadow;
       }}
+      // The caller's handler runs too (e.g. preventDefault to keep focus).
       onMouseLeave={(e) => {
+        onMouseLeave?.(e);
         if (isDisabled) return;
         e.currentTarget.style.boxShadow = deepFrost.idle.boxShadow;
       }}
+      // The caller's handler runs too (e.g. preventDefault to keep focus).
       onMouseDown={(e) => {
+        onMouseDown?.(e);
         if (isDisabled) return;
         e.currentTarget.style.boxShadow = deepFrost.pressShadow;
       }}
+      // The caller's handler runs too (e.g. preventDefault to keep focus).
       onMouseUp={(e) => {
+        onMouseUp?.(e);
         if (isDisabled) return;
         e.currentTarget.style.boxShadow = deepFrost.hoverShadow;
       }}

@@ -78,11 +78,19 @@ interface NotesViewProps {
 }
 
 /** Quiet frost text button for "Copy a prompt" in the Notes card and bar. */
-function CopyPromptLink({ onClick, children }: { onClick: () => void; children: string }) {
+export const COPY_PROMPT_LABEL = "Copy AI prompt";
+export const COPY_PROMPT_TIP = "Copies the transcript with instructions. Paste it into any AI to get meeting notes.";
+
+/** The one "Copy AI prompt" control, wherever Notes offers it: a small
+ *  secondary button like Copy transcript, with the tooltip that explains it. */
+function CopyPromptButton({ onClick, className = smallButton }: { onClick: () => void; className?: string }) {
   return (
-    <button type="button" onClick={onClick} className="underline underline-offset-2 cursor-pointer" style={{ color: frostInk }}>
-      {children}
-    </button>
+    <HoverTooltip content={COPY_PROMPT_TIP} side="auto" width="w-60">
+      <SecondaryButton type="button" onClick={onClick} className={className}>
+        <CopyGlyph size={13} />
+        {COPY_PROMPT_LABEL}
+      </SecondaryButton>
+    </HoverTooltip>
   );
 }
 
@@ -270,8 +278,8 @@ export function NotesView(props: NotesViewProps) {
             )}
           </div>
           {copyPrompt && (
-            <div className="mt-3 text-[11.5px] text-steel">
-              Prefer another AI? <CopyPromptLink onClick={() => void copyPrompt()}>Copy a prompt with the transcript</CopyPromptLink>
+            <div className="flex justify-center mt-3">
+              <CopyPromptButton onClick={() => void copyPrompt()} />
             </div>
           )}
           {blockedTip && (
@@ -320,10 +328,8 @@ export function NotesView(props: NotesViewProps) {
             </>
           )}
         </span>
-        <span className="flex items-center gap-3 shrink-0">
-          {copyPrompt && !drafting && (
-            <CopyPromptLink onClick={() => void copyPrompt()}>Copy AI prompt</CopyPromptLink>
-          )}
+        <span className="flex items-center gap-2 shrink-0">
+          {copyPrompt && !drafting && <CopyPromptButton onClick={() => void copyPrompt()} />}
           {(changedProfile || changedModel) && !drafting && !draftingOff &&
             (blockedTip ? (
               <HoverTooltip content={blockedTip} side="bottom-left">
@@ -770,16 +776,18 @@ function UserNotes({
         <p className="text-[12.5px] text-steel max-w-[420px] mx-auto leading-relaxed">
           Write notes, or paste them from another AI. Markdown formatting is kept.
         </p>
-        <div className="flex justify-center mt-3.5">
+        {/* Two equal ways to fill this card: paste from another AI, or write. */}
+        <div className="flex justify-center items-center gap-2 mt-3.5">
+          {onCopyPrompt && (
+            <CopyPromptButton
+              onClick={() => void onCopyPrompt()}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px] font-medium text-slate whitespace-nowrap"
+            />
+          )}
           <PrimaryButton onClick={onEdit} className="inline-flex items-center gap-1.5 h-9 px-3.5 text-[13px]">
             Add notes
           </PrimaryButton>
         </div>
-        {onCopyPrompt && (
-          <div className="mt-3 text-[11.5px] text-steel">
-            Prefer another AI? <CopyPromptLink onClick={() => void onCopyPrompt()}>Copy a prompt with the transcript</CopyPromptLink>
-          </div>
-        )}
       </div>
     );
   }
@@ -828,7 +836,7 @@ function UserNotesEditor({
           <span className="shrink-0 inline-flex" style={{ color: frostInk }}>
             <CopyGlyph size={14} />
           </span>
-          <span>Prompt copied. Paste it into your AI, then paste its reply here.</span>
+          <span>Prompt copied. Paste it into any AI, then paste the notes it writes here.</span>
         </div>
       )}
       <textarea

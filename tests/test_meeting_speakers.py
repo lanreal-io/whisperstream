@@ -8,8 +8,10 @@ from whisperstream.meetings.model import MeetingPayload, Speaker, TimedWord, Tur
 from whisperstream.meetings.speakers import (
     YOU_LABEL,
     apply_you_label,
+    align_text,
     assign_words,
     carry_over_names,
+    edit_turn_text,
     merge_speakers,
     next_speaker_id,
     reassign_turn,
@@ -17,6 +19,7 @@ from whisperstream.meetings.speakers import (
     rename_speaker,
     suggest_names,
     undo_merge,
+    words_at,
 )
 
 
@@ -390,3 +393,66 @@ def test_replace_words_refuses_an_empty_turn_and_bad_ranges():
         replace_words(p, 0, 1, 5, text="x")
     with pytest.raises(IndexError):
         replace_words(p, 3, 0, 0, text="x")
+
+
+def test_align_text_keeps_matching_word_times_and_shares_changed_spans():
+    original = words_turn("A", ["we", "gonna", "ship", "it"])
+
+    words = align_text(original, "We're going to ship it today")
+
+    assert [w.text for w in words] == ["We're", "going", "to", "ship", "it", "today"]
+    # Matching words keep their exact times.
+    assert words[3:5] == original.words[2:4]
+    # "We're going to" replaces "we gonna" (0.0-1.5), shared by length.
+    assert (words[0].start, words[2].end) == (0.0, 1.5)
+    assert [w.start for w in words] == sorted(w.start for w in words)
+    # "today" is inserted after the last word, inside the turn's end.
+    assert (words[5].start, words[5].end) == (3.5, 4.0)
+
+
+def test_align_text_inserts_at_the_start_and_deletes():
+    original = words_turn("A", ["b", "c", "d"], start=1.0)
+    original = Turn("A", 0.5, original.end, original.words)
+
+    words = align_text(original, "a b d")
+
+    assert [w.text for w in words] == ["a", "b", "d"]
+    assert (words[0].start, words[0].end) == (0.5, 1.0)
+    assert words[1:] == (original.words[0], original.words[2])
+
+
+def test_edit_turn_text_keeps_turn_bounds_and_refuses_empty():
+    p = payload([Speaker("A")], [words_turn("A", ["a", "b"], start=2.0)])
+
+    edited, old = edit_turn_text(p, 0, "  a   b c\n")
+
+    assert texts(edited) == [("A", "a b c")]
+    assert (edited.turns[0].start, edited.turns[0].end) == (2.0, 4.0)
+    assert old == p.turns[0].words
+    with pytest.raises(ValueError):
+        edit_turn_text(p, 0, " \n ")
+    with pytest.raises(IndexError):
+        edit_turn_text(p, 1, "x")
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        (0, 0, (0, 2)),      # cursor at the start moves the whole turn
+        (4, 4, (1, 2)),      # cursor in the space before "two"
+        (5, 5, (1, 2)),      # cursor inside "two" moves "two" too
+        (8, 8, (2, 2)),
+        (5, 9, (1, 2)),      # selection touching two words
+        (9, 5, (1, 2)),      # backwards selection
+        (4, 7, (1, 1)),
+    ],
+)
+def test_words_at_maps_cursor_and_selection_to_words(start, end, expected):
+    assert words_at("one two three", start, end) == expected
+
+
+def test_words_at_refuses_nothing_to_move():
+    with pytest.raises(ValueError):
+        words_at("one two", 7, 7)
+    with pytest.raises(ValueError):
+        words_at("one  two", 3, 5)
