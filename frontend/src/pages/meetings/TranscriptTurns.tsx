@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { CopyGlyph } from "../../components/CopyGlyph";
 import { HoverTooltip } from "../../components/HoverTooltip";
 import { PrimaryButton } from "../../components/PrimaryButton";
@@ -7,7 +7,7 @@ import type { MeetingTurn } from "../../lib/api/meetings";
 import { ChevronGlyph, PencilGlyph, PlayOutlineGlyph, SplitGlyph } from "./icons";
 import { formatClock, spkFill, spkInk, spkVar, turnText } from "./meetingFormat";
 import { BUSY_EDIT_HINT } from "./SpeakerRename";
-import { SourceTag } from "./ui";
+import { popSurface, SourceTag } from "./ui";
 
 // Speaker-headings transcript: a coloured rail per turn and the speaker's name
 // on every turn. Transcript text: never log it.
@@ -458,21 +458,77 @@ export const NEW_SPEAKER_ADD = "Add";
 /** Rename a speaker in place, or (``newSpeaker``) name one being created:
  *  then an empty name still confirms, an Add button confirms too, and
  *  leaving the field cancels rather than creating a speaker by accident. */
-export function RenameField({ name, current, suggestions, onSave, onCancel, newSpeaker = false }: {
+export const NAME_SUGGESTIONS_CAPTION = "From past meetings";
+export const NAME_SUGGESTIONS_LABEL = "Names from past meetings";
+// Typing waits this long before asking for names, so each keystroke isn't a request.
+const SUGGEST_DEBOUNCE_MS = 120;
+// Option rows plus the caption, for deciding whether the list fits below the field.
+const SUGGEST_ROW_PX = 28;
+const SUGGEST_CAPTION_PX = 24;
+
+export function RenameField({ name, current, suggest, onSave, onCancel, newSpeaker = false }: {
   name: string;
   current: string;
-  suggestions: string[];
+  /** Past names matching a query (empty: the most recent), already ranked. */
+  suggest?: (query: string) => Promise<string[]>;
   onSave: (value: string) => void;
   onCancel: () => void;
   newSpeaker?: boolean;
 }) {
   const [draft, setDraft] = useState(current);
+  const [options, setOptions] = useState<string[]>([]);
+  const [active, setActive] = useState(-1);
+  // Esc closes the list without leaving the field; typing opens it again.
+  const [listClosed, setListClosed] = useState(false);
+  const [above, setAbove] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
+  const wrapRef = useRef<HTMLSpanElement>(null);
   const settled = useRef(false);
+  const listId = useId();
   useEffect(() => {
     ref.current?.focus();
     ref.current?.select();
   }, []);
+
+  // Ask for names as the text changes. An unchanged name, or an empty field
+  // for a speaker who already has one, offers nothing.
+  useEffect(() => {
+    const query = draft.trim();
+    const wanted = suggest && (query ? query !== current.trim() : !current.trim());
+    if (!wanted) {
+      setOptions([]);
+      return;
+    }
+    let stale = false;
+    const timer = window.setTimeout(
+      () => {
+        suggest(query)
+          .then((list) => {
+            if (!stale) setOptions(list);
+          })
+          .catch(() => {
+            if (!stale) setOptions([]);
+          });
+      },
+      query ? SUGGEST_DEBOUNCE_MS : 0,
+    );
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [draft, current, suggest]);
+
+  const open = options.length > 0 && !listClosed;
+  useEffect(() => setActive(-1), [options]);
+
+  // Below the field when it fits in the window, otherwise above it.
+  useLayoutEffect(() => {
+    if (!open || !wrapRef.current) return;
+    const r = wrapRef.current.getBoundingClientRect();
+    const need = SUGGEST_CAPTION_PX + options.length * SUGGEST_ROW_PX + 12;
+    setAbove(window.innerHeight - r.bottom < need && r.top > need);
+  }, [open, options.length]);
+
   const settle = (value: string | null) => {
     if (settled.current) return;
     settled.current = true;
@@ -481,30 +537,73 @@ export function RenameField({ name, current, suggestions, onSave, onCancel, newS
     if (v && v !== current.trim()) onSave(v);
     else onCancel();
   };
+  const optionId = (i: number) => `${listId}-${i}`;
   return (
-    <span className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
-      <input
-        ref={ref}
-        aria-label={newSpeaker ? NEW_SPEAKER_FIELD_LABEL : `Name for ${name}`}
-        placeholder={newSpeaker ? NEW_SPEAKER_PLACEHOLDER : current ? undefined : "Add a name"}
-        value={draft}
-        maxLength={200}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            settle(draft);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            settle(null);
-          }
-        }}
-        onBlur={() => settle(newSpeaker ? null : draft)}
-        // The menu row's own geometry, with the turn editor's field recipe:
-        // a fill and the one global focus ring, no border.
-        className="h-6 flex-1 min-w-0 px-2 rounded-[var(--radius-input)] text-[12.5px] text-slate bg-[var(--surface-control)] placeholder:text-steel/60"
-      />
+    <span className="flex-1 min-w-0 flex items-center gap-1.5">
+      <span ref={wrapRef} className="relative flex-1 min-w-0 flex">
+        <input
+          ref={ref}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
+          aria-label={newSpeaker ? NEW_SPEAKER_FIELD_LABEL : `Name for ${name}`}
+          placeholder={newSpeaker ? NEW_SPEAKER_PLACEHOLDER : current ? undefined : "Add a name"}
+          value={draft}
+          maxLength={200}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setListClosed(false);
+          }}
+          onKeyDown={(e) => {
+            if (open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+              e.preventDefault();
+              const n = options.length;
+              setActive((a) => (e.key === "ArrowDown" ? (a + 1) % n : a <= 0 ? n - 1 : a - 1));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              settle(open && active >= 0 ? options[active] : draft);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (open) setListClosed(true);
+              else settle(null);
+            }
+          }}
+          onBlur={() => settle(newSpeaker ? null : draft)}
+          // The menu row's own geometry, with the turn editor's field recipe:
+          // a fill and the one global focus ring, no border.
+          className="h-6 flex-1 min-w-0 px-2 rounded-[var(--radius-input)] text-[12.5px] text-slate bg-[var(--surface-control)] placeholder:text-steel/60"
+        />
+        {open && (
+          // Floats over the menu, so the menu never changes height for it.
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={NAME_SUGGESTIONS_LABEL}
+            className={`absolute left-0 right-0 z-10 p-1 ${above ? "bottom-[calc(100%+4px)]" : "top-[calc(100%+4px)]"}`}
+            style={popSurface}
+          >
+            <div aria-hidden className="text-[11px] text-steel px-2 pt-1 pb-0.5">{NAME_SUGGESTIONS_CAPTION}</div>
+            {options.map((n, i) => (
+              <div
+                key={n}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === active}
+                // Keeps the field focused, so its blur doesn't settle first.
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => settle(n)}
+                className={`h-7 px-2 flex items-center rounded-[var(--radius-input)] text-[12.5px] text-slate cursor-pointer truncate ${i === active ? "bg-[color-mix(in_srgb,var(--color-frost)_12%,transparent)]" : ""}`}
+              >
+                {n}
+              </div>
+            ))}
+          </div>
+        )}
+      </span>
       {newSpeaker && (
         <PrimaryButton
           type="button"
@@ -515,23 +614,6 @@ export function RenameField({ name, current, suggestions, onSave, onCancel, newS
         >
           {NEW_SPEAKER_ADD}
         </PrimaryButton>
-      )}
-      {!current && suggestions.length > 0 && (
-        // Their own line under the field, so the field keeps its width.
-        <span className="basis-full flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-steel">From past meetings</span>
-          {suggestions.map((n) => (
-            <button
-              key={n}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => settle(n)}
-              className="text-[11px] px-2 py-px rounded-full border border-[var(--border-hairline-steel)] text-slate cursor-pointer hover:bg-[var(--surface-hover)]"
-            >
-              {n}
-            </button>
-          ))}
-        </span>
       )}
     </span>
   );

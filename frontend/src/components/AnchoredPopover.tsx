@@ -32,6 +32,7 @@ export function AnchoredPopover({
   align = "left",
   gap = 8,
   width,
+  keepTop = false,
   children,
 }: {
   /** The trigger element the popover anchors to. */
@@ -43,10 +44,16 @@ export function AnchoredPopover({
   /** Optional fixed width (px). When set, the popover is sized to it rather
    *  than stretching to the anchor's width. */
   width?: number;
+  /** Hold the first placed top edge (relative to the anchor) while open, so
+   *  content that grows extends downward instead of pushing every row up. It
+   *  still lifts as far as needed to stay inside the window. */
+  keepTop?: boolean;
   children: ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<(() => void) | null>(null);
+  // keepTop: the placed top, as an offset from the anchor's top so it follows scrolling.
+  const heldOffset = useRef<number | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -69,7 +76,10 @@ export function AnchoredPopover({
       const spaceBelow = vh - r.bottom - gap;
       const spaceAbove = r.top - gap;
       let top: number;
-      if (menuH > 0 && menuH > spaceBelow && spaceAbove > spaceBelow) {
+      if (keepTop && heldOffset.current !== null) {
+        top = r.top + heldOffset.current;
+        if (top + menuH > vh - VIEWPORT_MARGIN) top = Math.max(VIEWPORT_MARGIN, vh - VIEWPORT_MARGIN - menuH);
+      } else if (menuH > 0 && menuH > spaceBelow && spaceAbove > spaceBelow) {
         // Flip up: bottom edge of menu sits `gap` above the anchor's top.
         top = Math.max(VIEWPORT_MARGIN, r.top - gap - menuH);
       } else {
@@ -80,6 +90,8 @@ export function AnchoredPopover({
         }
       }
 
+      // Hold the first placement made with the content's real height.
+      if (keepTop && menuH > 0 && heldOffset.current === null) heldOffset.current = top - r.top;
       setPos({ top, left, width: w });
     };
     // Measure twice: once for an initial placement, then again on the next frame
@@ -94,7 +106,7 @@ export function AnchoredPopover({
       window.removeEventListener("scroll", measure, true);
       window.removeEventListener("resize", measure);
     };
-  }, [anchorRef, align, gap, width, children]);
+  }, [anchorRef, align, gap, width, keepTop, children]);
 
   // Content that grows while open (an expanding section) re-places too, so it
   // can flip above or clamp instead of running off the window.
