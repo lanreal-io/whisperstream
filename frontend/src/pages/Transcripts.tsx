@@ -2225,22 +2225,29 @@ interface QueueItem {
 
 // Status pill tokens (LOCKED colors per design). "waiting" reuses the steel
 // pill; the labels are the LOCKED copy values.
+/** Done, Failed and Transcribing tint the pill with their hue and pull the
+ *  text toward slate, which flips per theme, so one recipe clears 4.5:1 in
+ *  Light and Dark. Fixed colour literals broke Dark (Done measured 1.27:1). */
+function tintedPill(hue: string, ink: number) {
+  return {
+    bg: `color-mix(in srgb, var(${hue}) 15%, transparent)`,
+    border: `1px solid color-mix(in srgb, var(${hue}) 38%, transparent)`,
+    color: `color-mix(in srgb, var(${hue}) ${ink}%, var(--color-slate))`,
+  };
+}
+
 const STATUS_PILL: Record<
   QueueStatus,
-  { label: string; bg: string; color: string }
+  { label: string; bg: string; color: string; border?: string }
 > = {
   waiting: {
     label: "Waiting",
     bg: "var(--surface-control)",
     color: "var(--color-steel)",
   },
-  transcribing: {
-    label: "Transcribing",
-    bg: "var(--border-accent)",
-    color: "var(--color-frost-deep)",
-  },
-  done: { label: "Done", bg: "rgba(91,175,124,0.14)", color: "#2E6B48" },
-  failed: { label: "Failed", bg: "rgba(196,139,139,0.14)", color: "#8B4545" },
+  transcribing: { label: "Transcribing", ...tintedPill("--color-frost-deep", 40) },
+  done: { label: "Done", ...tintedPill("--color-mint", 45) },
+  failed: { label: "Failed", ...tintedPill("--color-rose", 45) },
 };
 
 /** Sublabel by status (LOCKED). done -> "Added to your list"; failed -> the
@@ -2277,7 +2284,7 @@ function QueueRow({
 
       <span
         className="shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider"
-        style={{ background: pill.bg, color: pill.color }}
+        style={{ background: pill.bg, color: pill.color, border: pill.border ?? "1px solid transparent" }}
       >
         {item.status === "transcribing" && <Spinner />}
         {pill.label}
