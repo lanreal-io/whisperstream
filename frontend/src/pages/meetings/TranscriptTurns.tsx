@@ -297,7 +297,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                         disabled={!sel || edit.field}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={(e) => actions?.onEditSplit?.(splitAnchor(e.currentTarget))}
-                        className="inline-flex items-center gap-1 text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-hairline-steel cursor-pointer hover:bg-[var(--surface-hover)] disabled:opacity-45 disabled:cursor-default"
+                        className="inline-flex items-center gap-1 text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-[var(--border-hairline-steel)] cursor-pointer hover:bg-[var(--surface-hover)] disabled:opacity-45 disabled:cursor-default"
                       >
                         <SplitGlyph size={12} />
                         Split
@@ -306,7 +306,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                     <button
                       type="button"
                       onClick={() => actions?.onEditDone?.()}
-                      className="text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-hairline-steel cursor-pointer hover:bg-[var(--surface-hover)]"
+                      className="text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-[var(--border-hairline-steel)] cursor-pointer hover:bg-[var(--surface-hover)]"
                     >
                       Done
                     </button>
@@ -410,7 +410,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
 }
 
 function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="font-mono text-[10px] px-1.5 rounded-[5px] border border-hairline-steel">{children}</kbd>;
+  return <kbd className="font-mono text-[10px] px-1.5 rounded-[5px] border border-[var(--border-hairline-steel)]">{children}</kbd>;
 }
 
 /** Inline replacement field over the selected words. Enter saves, Esc
@@ -522,7 +522,7 @@ function RenameField({ name, current, suggestions, onSave, onCancel }: {
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => settle(n)}
-              className="text-[11px] px-2 py-px rounded-full border border-hairline-steel text-slate cursor-pointer hover:bg-[var(--surface-hover)]"
+              className="text-[11px] px-2 py-px rounded-full border border-[var(--border-hairline-steel)] text-slate cursor-pointer hover:bg-[var(--surface-hover)]"
             >
               {n}
             </button>
