@@ -87,9 +87,11 @@ from .speakers import (
     apply_you_label,
     assign_words,
     carry_over_names,
+    edit_turn_text,
     merge_speakers,
     next_speaker_id,
     replace_words,
+    words_at,
     reassign_turn,
     rename_speaker,
     suggest_names,
@@ -1118,6 +1120,29 @@ class MeetingController:
             merged = [m for m in merged if m is not item]
             self._save_payload(store, meeting_id, result, merged, turns=True)
 
+    @staticmethod
+    def _with_speaker(
+        payload: MeetingPayload, merged: list[dict[str, Any]], speaker_id: str | None
+    ) -> tuple[MeetingPayload, str]:
+        """Make ``speaker_id`` available for a move; ``None`` adds a new speaker.
+
+        A speaker an earlier move emptied (retired) comes back with its name
+        and position, which is how Undo of such a move restores it.
+        """
+        if speaker_id is None:
+            speaker_id = next_speaker_id([s.id for s in payload.speakers] + [m["id"] for m in merged])
+            return MeetingPayload(
+                speakers=(*payload.speakers, Speaker(speaker_id, None, False)), turns=payload.turns
+            ), speaker_id
+        if not payload.has_speaker(speaker_id):
+            retired = next((m for m in merged if is_retired_record(m) and m["id"] == speaker_id), None)
+            if retired is not None:
+                speaker, index = speaker_from_retired(retired)
+                speakers = list(payload.speakers)
+                speakers.insert(min(index, len(speakers)), speaker)
+                payload = MeetingPayload(speakers=tuple(speakers), turns=payload.turns)
+        return payload, speaker_id
+
     def assign_words(
         self, meeting_id: str, turn_index: int, first_word: int, last_word: int,
         speaker_id: str | None,
@@ -1137,25 +1162,7 @@ class MeetingController:
             if not 0 <= turn_index < len(payload.turns):
                 raise MeetingControllerError("unknown_turn", 404)
             previous = payload.turns[turn_index].speaker_id
-            if speaker_id is None:
-                speaker_id = next_speaker_id(
-                    [s.id for s in payload.speakers] + [m["id"] for m in merged]
-                )
-                payload = MeetingPayload(
-                    speakers=(*payload.speakers, Speaker(speaker_id, None, False)),
-                    turns=payload.turns,
-                )
-            elif not payload.has_speaker(speaker_id):
-                # Undo of a move that emptied a speaker restores it, as for
-                # whole-turn reassignment.
-                retired = next(
-                    (m for m in merged if is_retired_record(m) and m["id"] == speaker_id), None
-                )
-                if retired is not None:
-                    speaker, index = speaker_from_retired(retired)
-                    speakers = list(payload.speakers)
-                    speakers.insert(min(index, len(speakers)), speaker)
-                    payload = MeetingPayload(speakers=tuple(speakers), turns=payload.turns)
+            payload, speaker_id = self._with_speaker(payload, merged, speaker_id)
             try:
                 result, where = assign_words(payload, turn_index, first_word, last_word, speaker_id)
             except IndexError as exc:
@@ -1171,14 +1178,16 @@ class MeetingController:
                 "last_word": where.last_word,
             }
 
-    def replace_words(
-        self, meeting_id: str, turn_index: int, first_word: int, last_word: int,
-        text: str | None = None, words: list[dict[str, Any]] | None = None,
+    def edit_turn(
+        self, meeting_id: str, turn_index: int, text: str,
+        split: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Correct a range of one turn's words with typed text or exact words.
+        """Set one turn's text and optionally split part of it off.
 
-        Returns where the new words sit and the words they replaced, so the
-        caller can undo by sending those words back over the new range.
+        ``split`` gives character offsets into ``text`` (``start``/``end``;
+        equal for a cursor) and the speaker to give those words to (``None``
+        makes a new one). Edit and split land together and are undone
+        together: the result is what ``undo_turn_edit`` takes.
         """
         # MEETING DATA - DO NOT LOG.
         store = self._require_store()
@@ -1187,34 +1196,81 @@ class MeetingController:
             self._require_editable_turns(record)
             payload = payload_from_record(record, provisional=False)
             _active, merged = split_stored_speakers(record.get("speakers") or [])
-            exact = None
-            if words is not None:
-                try:
-                    exact = [
-                        TimedWord(str(w["text"]), float(w["start"]), float(w["end"]), str(w["channel"]))
-                        for w in words
-                    ]
-                except (KeyError, TypeError, ValueError) as exc:
-                    raise MeetingControllerError("invalid_words", 400) from exc
             if not 0 <= turn_index < len(payload.turns):
                 raise MeetingControllerError("unknown_turn", 404)
             try:
-                result, where, old = replace_words(
-                    payload, turn_index, first_word, last_word, text=text, words=exact
-                )
-            except IndexError as exc:
-                raise MeetingControllerError("unknown_word", 404) from exc
+                payload, old = edit_turn_text(payload, turn_index, text)
             except ValueError as exc:
                 raise MeetingControllerError("empty_turn", 400) from exc
-            self._save_payload(store, meeting_id, result, merged, turns=True)
-            return {
-                "turn_index": where.turn_index,
-                "first_word": where.first_word,
-                "last_word": where.last_word,
+            result: dict[str, Any] = {
+                "turn_index": turn_index,
                 "previous_words": [
                     {"text": w.text, "start": w.start, "end": w.end, "channel": w.channel} for w in old
                 ],
+                "split": None,
             }
+            if split is not None:
+                try:
+                    first, last = words_at(text, int(split["start"]), int(split["end"]))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise MeetingControllerError("nothing_to_split", 400) from exc
+                previous = payload.turns[turn_index].speaker_id
+                payload, speaker_id = self._with_speaker(payload, merged, split.get("speaker_id"))
+                try:
+                    payload, where = assign_words(payload, turn_index, first, last, speaker_id)
+                except KeyError as exc:
+                    raise MeetingControllerError("unknown_speaker", 404) from exc
+                result["split"] = {
+                    "speaker_id": speaker_id,
+                    "previous_speaker_id": previous,
+                    "turn_index": where.turn_index,
+                    "first_word": where.first_word,
+                    "last_word": where.last_word,
+                    "count": last - first + 1,
+                }
+            self._save_payload(store, meeting_id, payload, merged, turns=True)
+            return result
+
+    def undo_turn_edit(
+        self, meeting_id: str, turn_index: int, previous_words: list[dict[str, Any]],
+        split: dict[str, Any] | None = None,
+    ) -> None:
+        """Reverse ``edit_turn``: give split words back, then restore the words."""
+        # MEETING DATA - DO NOT LOG.
+        store = self._require_store()
+        with self._edit_lock:
+            record = self._require_record(store, meeting_id)
+            self._require_editable_turns(record)
+            payload = payload_from_record(record, provisional=False)
+            _active, merged = split_stored_speakers(record.get("speakers") or [])
+            try:
+                exact = [
+                    TimedWord(str(w["text"]), float(w["start"]), float(w["end"]), str(w["channel"]))
+                    for w in previous_words
+                ]
+            except (KeyError, TypeError, ValueError) as exc:
+                raise MeetingControllerError("invalid_words", 400) from exc
+            if not exact:
+                raise MeetingControllerError("invalid_words", 400)
+            try:
+                if split is not None:
+                    payload, speaker_id = self._with_speaker(
+                        payload, merged, str(split["previous_speaker_id"])
+                    )
+                    payload, where = assign_words(
+                        payload, int(split["turn_index"]), int(split["first_word"]),
+                        int(split["last_word"]), speaker_id,
+                    )
+                    turn_index = where.turn_index
+                if not 0 <= turn_index < len(payload.turns):
+                    raise IndexError(turn_index)
+                last = len(payload.turns[turn_index].words) - 1
+                payload, _where, _old = replace_words(payload, turn_index, 0, last, words=exact)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise MeetingControllerError("invalid_split", 400) from exc
+            except IndexError as exc:
+                raise MeetingControllerError("unknown_turn", 404) from exc
+            self._save_payload(store, meeting_id, payload, merged, turns=True)
 
     def reassign_turn(self, meeting_id: str, turn_index: int, speaker_id: str) -> None:
         store = self._require_store()

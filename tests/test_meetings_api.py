@@ -663,27 +663,79 @@ def test_assign_words_to_a_new_speaker_and_undo(harness, store, ready_meeting):
     assert exc.value.code == "unknown_turn"
 
 
-def test_replace_words_corrects_and_undo_restores(harness, store, ready_meeting):
+def test_edit_turn_corrects_text_and_undo_restores(harness, store, ready_meeting):
     from whisperstream.meetings.controller import MeetingControllerError
 
     c = harness.controller
     before = store.get_meeting(ready_meeting)
-    result = c.replace_words(ready_meeting, 0, 0, 0, text="Hello there")
-    assert (result["turn_index"], result["first_word"], result["last_word"]) == (0, 0, 1)
-    assert result["previous_words"] == [before["turns"][0]["words"][0]]
-    record = store.get_meeting(ready_meeting)
-    assert [w["text"] for w in record["turns"][0]["words"][:2]] == ["Hello", "there"]
+    words = before["turns"][0]["words"]
+    text = " ".join(["Hello", "there", *[w["text"] for w in words[1:]]])
 
-    c.replace_words(ready_meeting, 0, 0, 1, words=result["previous_words"])
+    result = c.edit_turn(ready_meeting, 0, text)
+
+    assert result["turn_index"] == 0 and result["split"] is None
+    assert result["previous_words"] == words
+    after = store.get_meeting(ready_meeting)["turns"][0]
+    assert [w["text"] for w in after["words"]] == text.split()
+    # Unchanged words keep their times; the turn keeps its bounds.
+    assert after["words"][2:] == words[1:]
+    assert (after["start"], after["end"]) == (before["turns"][0]["start"], before["turns"][0]["end"])
+
+    c.undo_turn_edit(ready_meeting, 0, result["previous_words"])
     assert store.get_meeting(ready_meeting)["turns"] == before["turns"]
 
-    last = len(before["turns"][0]["words"]) - 1
     with pytest.raises(MeetingControllerError) as exc:
-        c.replace_words(ready_meeting, 0, 0, last, text="")
+        c.edit_turn(ready_meeting, 0, "   ")
     assert exc.value.code == "empty_turn"
     with pytest.raises(MeetingControllerError) as exc:
-        c.replace_words(ready_meeting, 0, 0, 0, words=[{"text": "x"}])
+        c.edit_turn(ready_meeting, 99, "x")
+    assert exc.value.code == "unknown_turn"
+    with pytest.raises(MeetingControllerError) as exc:
+        c.undo_turn_edit(ready_meeting, 0, [{"text": "x"}])
     assert exc.value.code == "invalid_words"
+
+
+def test_new_speaker_can_be_named_right_after_it_is_created(harness, store, ready_meeting):
+    # New speaker in the menu assigns, then renames the id it got back.
+    c = harness.controller
+    new_id = c.assign_words(ready_meeting, 0, 0, 0, None)["speaker_id"]
+    c.rename_speaker(ready_meeting, new_id, "Maya")
+    record = store.get_meeting(ready_meeting)
+    assert {"id": new_id, "display_name": "Maya", "provisional": False} in record["speakers"]
+
+
+def test_edit_turn_splits_edited_text_to_a_new_speaker_and_undo_restores(harness, store, ready_meeting):
+    from whisperstream.meetings.controller import MeetingControllerError
+
+    c = harness.controller
+    before = store.get_meeting(ready_meeting)
+    first = before["turns"][0]
+    words = [w["text"] for w in first["words"]]
+    assert len(words) >= 2
+    text = " ".join(["Fixed", *words[1:]])
+    cursor = len("Fixed ")
+
+    result = c.edit_turn(ready_meeting, 0, text, {"start": cursor, "end": cursor, "speaker_id": None})
+
+    split = result["split"]
+    assert split["speaker_id"] == "s3" and split["previous_speaker_id"] == first["speaker_id"]
+    assert (split["turn_index"], split["first_word"], split["count"]) == (1, 0, len(words) - 1)
+    record = store.get_meeting(ready_meeting)
+    assert [w["text"] for w in record["turns"][0]["words"]] == ["Fixed"]
+    assert [w["text"] for w in record["turns"][1]["words"]] == words[1:]
+    # Split words keep their exact times.
+    assert record["turns"][1]["words"] == first["words"][1:]
+
+    c.undo_turn_edit(ready_meeting, 0, result["previous_words"], split)
+    record = store.get_meeting(ready_meeting)
+    assert record["turns"] == before["turns"]
+    assert [s["id"] for s in record["speakers"] if "retired" not in s] == ["s1", "s2"]
+
+    # A cursor after the last word has nothing to split, and nothing is saved.
+    with pytest.raises(MeetingControllerError) as exc:
+        c.edit_turn(ready_meeting, 0, "Other text", {"start": 10, "end": 10, "speaker_id": "s2"})
+    assert exc.value.code == "nothing_to_split"
+    assert store.get_meeting(ready_meeting)["turns"] == before["turns"]
 
 
 def test_retired_record_does_not_shadow_merge_undo(harness, store, ready_meeting):
@@ -880,13 +932,19 @@ def test_api_edit_routes(api, ready_meeting):
         f"{base}/speakers/assign-words",
         json={"turn_index": 0, "first_word": 3, "last_word": 1, "speaker_id": "s1"},
     ).status_code == 404
-    replaced = client.post(
-        f"{base}/turns/replace-words", json={"turn_index": 0, "first_word": 0, "last_word": 0, "text": "Hi"}
+    edited = client.post(
+        f"{base}/turns/edit", json={"turn_index": 0, "text": "Hi there", "split": {"start": 3, "end": 3}}
     )
-    assert replaced.status_code == 200 and replaced.json()["previous_words"]
-    assert client.post(
-        f"{base}/turns/replace-words", json={"turn_index": 0, "first_word": 9, "last_word": 9, "text": "x"}
-    ).status_code == 404
+    assert edited.status_code == 200
+    body = edited.json()
+    assert body["previous_words"] and body["split"]["count"] == 1
+    undone = client.post(
+        f"{base}/turns/undo-edit",
+        json={"turn_index": 0, "previous_words": body["previous_words"], "split": body["split"]},
+    )
+    assert undone.status_code == 200
+    assert client.post(f"{base}/turns/edit", json={"turn_index": 9, "text": "x"}).status_code == 404
+    assert client.post(f"{base}/turns/edit", json={"turn_index": 0, "text": " "}).status_code == 400
 
     # Without a notes service (no server composition) drafting is unavailable.
     assert client.post(f"{base}/draft-notes").status_code == 503

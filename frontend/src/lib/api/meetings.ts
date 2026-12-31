@@ -443,30 +443,47 @@ export function assignWords(
   });
 }
 
-/** Where corrected words sit after a replace-words edit, and the words they
- *  replaced. Sending those words back over the same range undoes the edit. */
-export interface ReplaceWordsResult {
+/** Where split-off words sit after an edit, and who had them. */
+export interface EditTurnSplit {
+  speaker_id: string;
+  previous_speaker_id: string;
   turn_index: number;
   first_word: number;
-  /** ``first_word - 1`` when the edit deleted the range. */
   last_word: number;
-  previous_words: MeetingWord[];
+  /** How many words moved. */
+  count: number;
 }
 
-/** Replace words ``firstWord..lastWord`` (inclusive) of one turn with typed
- *  text (empty deletes them) or, for Undo, with exact timed words. */
-export function replaceWords(
+/** An edited turn's previous words and, when it split, where the split-off
+ *  words went. Sending it back to ``undoEditTurn`` reverses both. */
+export interface EditTurnResult {
+  turn_index: number;
+  previous_words: MeetingWord[];
+  split: EditTurnSplit | null;
+}
+
+/** Set one turn's text. With ``split``, the words at those character offsets
+ *  of ``text`` (equal offsets: from the cursor to the end) go to a speaker;
+ *  ``null`` makes a new one. */
+export function editTurn(
   id: string,
   turnIndex: number,
-  firstWord: number,
-  lastWord: number,
-  replacement: { text: string } | { words: MeetingWord[] },
-): Promise<ReplaceWordsResult> {
-  return postJSON<ReplaceWordsResult>(`/api/meetings/${enc(id)}/turns/replace-words`, {
+  text: string,
+  split?: { start: number; end: number; speakerId: string | null },
+): Promise<EditTurnResult> {
+  return postJSON<EditTurnResult>(`/api/meetings/${enc(id)}/turns/edit`, {
     turn_index: turnIndex,
-    first_word: firstWord,
-    last_word: lastWord,
-    ...replacement,
+    text,
+    split: split ? { start: split.start, end: split.end, speaker_id: split.speakerId } : null,
+  });
+}
+
+/** Reverse an ``editTurn``: split-off words go back, then the old words. */
+export function undoEditTurn(id: string, result: EditTurnResult): Promise<unknown> {
+  return postJSON(`/api/meetings/${enc(id)}/turns/undo-edit`, {
+    turn_index: result.turn_index,
+    previous_words: result.previous_words,
+    split: result.split,
   });
 }
 

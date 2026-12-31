@@ -91,15 +91,32 @@ class AssignWordsBody(BaseModel):
     speaker_id: Optional[str] = None
 
 
-class ReplaceWordsBody(BaseModel):
+class SplitBody(BaseModel):
+    # Character offsets into the edited text; equal for a cursor.
+    start: int
+    end: int
+    # None creates a new unnamed speaker.
+    speaker_id: Optional[str] = None
+
+
+class EditTurnBody(BaseModel):
+    turn_index: int
+    text: str
+    split: Optional[SplitBody] = None
+
+
+class UndoSplitBody(BaseModel):
     turn_index: int
     first_word: int
-    # first_word - 1 inserts (Undo of a deletion).
     last_word: int
-    # Typed correction; empty deletes the range.
-    text: Optional[str] = None
-    # Exact words with times, used by Undo instead of text.
-    words: Optional[list[dict[str, Any]]] = None
+    previous_speaker_id: str
+
+
+class UndoEditTurnBody(BaseModel):
+    turn_index: int
+    # The turn's exact words before the edit, as the edit returned them.
+    previous_words: list[dict[str, Any]]
+    split: Optional[UndoSplitBody] = None
 
 
 class DraftNotesBody(BaseModel):
@@ -586,15 +603,21 @@ def register_meeting_routes(
             meeting_id,
         )
 
-    @api.post("/api/meetings/{meeting_id}/turns/replace-words")
-    async def replace_words(meeting_id: str, body: ReplaceWordsBody, request: Request):
-        # MEETING DATA - DO NOT LOG (text, words).
+    @api.post("/api/meetings/{meeting_id}/turns/edit")
+    async def edit_turn(meeting_id: str, body: EditTurnBody, request: Request):
+        # MEETING DATA - DO NOT LOG (text).
+        split = body.split.model_dump() if body.split else None
+        return await run_edit(
+            request, lambda c: c.edit_turn(meeting_id, body.turn_index, body.text, split), meeting_id
+        )
+
+    @api.post("/api/meetings/{meeting_id}/turns/undo-edit")
+    async def undo_turn_edit(meeting_id: str, body: UndoEditTurnBody, request: Request):
+        # MEETING DATA - DO NOT LOG (words).
+        split = body.split.model_dump() if body.split else None
         return await run_edit(
             request,
-            lambda c: c.replace_words(
-                meeting_id, body.turn_index, body.first_word, body.last_word,
-                text=body.text, words=body.words,
-            ),
+            lambda c: c.undo_turn_edit(meeting_id, body.turn_index, body.previous_words, split),
             meeting_id,
         )
 
