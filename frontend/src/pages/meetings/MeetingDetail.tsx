@@ -41,7 +41,7 @@ import { ExportGlyph, NoteGlyph, SwapGlyph, TrashGlyph, WaveGlyph } from "./icon
 import { EditableTitle } from "./EditableTitle";
 import { aiNotesPrompt } from "./aiPrompt";
 import { copyRich, hasDraftedNotes, notesHtml, notesMarkdown, transcriptPlainText } from "./meetingClipboard";
-import { DeleteAudioDialog, DeleteMeetingDialog, MergeSpeakersDialog, NotesConsentDialog, RedraftConfirmDialog } from "./MeetingDialogs";
+import { DeleteAudioDialog, DeleteMeetingDialog, MergeSpeakersDialog, NotesConsentDialog, RedraftConfirmDialog, mergedLabel } from "./MeetingDialogs";
 import {
   formatClock,
   formatMeetingLength,
@@ -529,7 +529,8 @@ export function MeetingDetail({
 
   const doMerge = async (sourceId: string, targetId: string) => {
     setMergeSource(null);
-    const targetName = names[targetId];
+    // Read before the merge: an unnamed target takes the source's name.
+    const targetName = mergedLabel(speakers.find((s) => s.id === sourceId), speakers.find((s) => s.id === targetId), names);
     try {
       await mergeSpeakers(id, sourceId, targetId);
       if (only === sourceId) setOnly(targetId);

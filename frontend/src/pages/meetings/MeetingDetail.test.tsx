@@ -455,6 +455,25 @@ describe("Speaker editing", () => {
     await waitFor(() => expect(mocked.undoMerge).toHaveBeenCalledWith("m1", "s3"));
   });
 
+  it("says a named speaker's name carries over when merged into an unnamed one", async () => {
+    mocked.mergeSpeakers.mockResolvedValue({ ok: true });
+    const { onToast } = setup();
+    openTranscript();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Priya/ })[0]);
+    const pop = await screen.findByRole("dialog", { name: "Priya" });
+    fireEvent.click(within(pop).getByRole("button", { name: "Merge into another speaker" }));
+    let dialog = await screen.findByRole("dialog", { name: "Merge Priya into You?" });
+    // Both named: the target keeps its name.
+    expect(within(dialog).getByText(/1 turn from Priya will be labelled You\./)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Merge into: You" }));
+    fireEvent.click(screen.getByRole("option", { name: "Speaker 3" }));
+    dialog = await screen.findByRole("dialog", { name: "Merge Priya into Speaker 3?" });
+    expect(within(dialog).getByText(/will join Speaker 3, and Speaker 3 will be renamed Priya\./)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Merge speakers" }));
+    await waitFor(() => expect(mocked.mergeSpeakers).toHaveBeenCalledWith("m1", "s2", "s3"));
+    expect(onToast.mock.calls.some((c) => c[0].message === "Merged into Priya")).toBe(true);
+  });
+
   it("reassigns one turn with undo", async () => {
     mocked.reassignTurn.mockResolvedValue({ ok: true });
     const { onToast } = setup();
