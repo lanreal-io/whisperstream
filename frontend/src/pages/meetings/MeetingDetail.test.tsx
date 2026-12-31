@@ -567,7 +567,7 @@ describe("Speaker editing", () => {
     menu = await screen.findByRole("menu", { name: "Assign speaker" });
     fireEvent.click(within(menu).getByText("New speaker"));
     // An empty name still confirms: the new speaker is just unnamed.
-    fireEvent.keyDown(within(menu).getByRole("textbox", { name: "Name for the new speaker" }), { key: "Enter" });
+    fireEvent.keyDown(within(menu).getByRole("combobox", { name: "Name for the new speaker" }), { key: "Enter" });
     await waitFor(() =>
       expect(mocked.editTurn).toHaveBeenCalledWith("m1", 1, "I would push for November", { start: 9, end: 15, speakerId: null }),
     );
@@ -606,7 +606,7 @@ describe("Speaker editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
     const menu = screen.getByRole("menu", { name: "Assign speaker" });
     fireEvent.click(within(menu).getByRole("button", { name: "Rename Speaker 3" }));
-    const field = within(menu).getByRole("textbox", { name: "Name for Speaker 3" });
+    const field = within(menu).getByRole("combobox", { name: "Name for Speaker 3" });
     expect((field as HTMLInputElement).placeholder).toBe("Add a name");
     fireEvent.change(field, { target: { value: "Daniel" } });
     fireEvent.keyDown(field, { key: "Enter" });
@@ -650,7 +650,7 @@ describe("Speaker editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
     const menu = await screen.findByRole("menu", { name: "Assign speaker" });
     fireEvent.click(within(menu).getByText("New speaker"));
-    const field = within(menu).getByRole("textbox", { name: "Name for the new speaker" });
+    const field = within(menu).getByRole("combobox", { name: "Name for the new speaker" });
     expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "  Maya  " } });
     fireEvent.keyDown(field, { key: "Enter" });
@@ -665,15 +665,100 @@ describe("Speaker editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
     const menu = screen.getByRole("menu", { name: "Assign speaker" });
     fireEvent.click(within(menu).getByText("New speaker"));
-    fireEvent.change(within(menu).getByRole("textbox", { name: "Name for the new speaker" }), { target: { value: "Maya" } });
-    fireEvent.keyDown(within(menu).getByRole("textbox", { name: "Name for the new speaker" }), { key: "Escape" });
+    fireEvent.change(within(menu).getByRole("combobox", { name: "Name for the new speaker" }), { target: { value: "Maya" } });
+    fireEvent.keyDown(within(menu).getByRole("combobox", { name: "Name for the new speaker" }), { key: "Escape" });
     expect(screen.getByRole("menu", { name: "Assign speaker" })).toBeTruthy();
-    expect(within(menu).queryByRole("textbox")).toBeNull();
+    expect(within(menu).queryByRole("combobox")).toBeNull();
     fireEvent.click(within(menu).getByText("New speaker"));
-    fireEvent.blur(within(menu).getByRole("textbox", { name: "Name for the new speaker" }));
+    fireEvent.blur(within(menu).getByRole("combobox", { name: "Name for the new speaker" }));
     expect(within(menu).getByText("New speaker")).toBeTruthy();
     expect(mocked.assignWords).not.toHaveBeenCalled();
     expect(mocked.renameSpeaker).not.toHaveBeenCalled();
+  });
+
+  describe("past names", () => {
+    const PAST = ["Sam Okafor", "Maya Chen", "Mark"];
+    beforeEach(() => {
+      mocked.speakerSuggestions.mockImplementation(async (_id: string, q = "") =>
+        q ? PAST.filter((n) => n.toLowerCase().startsWith(q.toLowerCase())) : PAST.slice(0, 2),
+      );
+    });
+
+    it("filters as you type and picks one with the arrow keys", async () => {
+      mocked.assignWords.mockResolvedValue({
+        speaker_id: "s4", previous_speaker_id: "s3", turn_index: 2, first_word: 0, last_word: 5,
+      });
+      mocked.renameSpeaker.mockResolvedValue({ ok: true });
+      setup();
+      openTranscript();
+      fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+      const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+      fireEvent.click(within(menu).getByText("New speaker"));
+      const field = within(menu).getByRole("combobox", { name: "Name for the new speaker" });
+      // An empty field offers the most recent names.
+      const list = await within(menu).findByRole("listbox", { name: "Names from past meetings" });
+      expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["Sam Okafor", "Maya Chen"]);
+      fireEvent.change(field, { target: { value: "Ma" } });
+      await waitFor(() =>
+        expect(within(menu).getAllByRole("option").map((o) => o.textContent)).toEqual(["Maya Chen", "Mark"]),
+      );
+      expect(mocked.speakerSuggestions).toHaveBeenCalledWith("m1", "Ma");
+      expect(field.getAttribute("aria-expanded")).toBe("true");
+      // Nothing is highlighted at first, so Enter would keep what was typed.
+      expect(within(menu).getAllByRole("option").some((o) => o.getAttribute("aria-selected") === "true")).toBe(false);
+      fireEvent.keyDown(field, { key: "ArrowDown" });
+      const first = within(menu).getAllByRole("option")[0];
+      expect(first.getAttribute("aria-selected")).toBe("true");
+      expect(field.getAttribute("aria-activedescendant")).toBe(first.id);
+      fireEvent.keyDown(field, { key: "Enter" });
+      await waitFor(() => expect(mocked.assignWords).toHaveBeenCalledWith("m1", 2, 0, 5, null));
+      await waitFor(() => expect(mocked.renameSpeaker).toHaveBeenCalledWith("m1", "s4", "Maya Chen"));
+    });
+
+    it("closes the list on the first Esc and the field on the second", async () => {
+      setup();
+      openTranscript();
+      fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+      const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+      fireEvent.click(within(menu).getByText("New speaker"));
+      const field = within(menu).getByRole("combobox", { name: "Name for the new speaker" });
+      fireEvent.change(field, { target: { value: "Ma" } });
+      await within(menu).findByRole("listbox");
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(within(menu).queryByRole("listbox")).toBeNull();
+      expect(within(menu).getByRole("combobox")).toBe(field);
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(within(menu).queryByRole("combobox")).toBeNull();
+      expect(screen.getByRole("menu", { name: "Assign speaker" })).toBeTruthy();
+      expect(mocked.assignWords).not.toHaveBeenCalled();
+    });
+
+    it("renames a speaker with a click on a past name", async () => {
+      mocked.renameSpeaker.mockResolvedValue({ ok: true });
+      setup();
+      openTranscript();
+      fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+      const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+      fireEvent.click(within(menu).getByRole("button", { name: "Rename Speaker 3" }));
+      const option = await within(menu).findByRole("option", { name: "Sam Okafor" });
+      fireEvent.mouseDown(option);
+      fireEvent.click(option);
+      await waitFor(() => expect(mocked.renameSpeaker).toHaveBeenCalledWith("m1", "s3", "Sam Okafor"));
+    });
+
+    it("offers nothing for a named speaker until the name changes", async () => {
+      mocked.renameSpeaker.mockResolvedValue({ ok: true });
+      setup();
+      openTranscript();
+      fireEvent.click(screen.getByRole("button", { name: "Speaker 3, assign speaker" }));
+      const menu = await screen.findByRole("menu", { name: "Assign speaker" });
+      fireEvent.click(within(menu).getByRole("button", { name: "Rename Priya" }));
+      const field = within(menu).getByRole("combobox");
+      await new Promise((r) => setTimeout(r, 200));
+      expect(within(menu).queryByRole("listbox")).toBeNull();
+      fireEvent.change(field, { target: { value: "M" } });
+      await within(menu).findByRole("listbox");
+    });
   });
 
   it("offers Assign speaker for selected words", async () => {

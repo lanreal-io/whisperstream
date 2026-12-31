@@ -722,6 +722,18 @@ export function MeetingDetail({
     return () => window.removeEventListener("keydown", onKey);
   }, [edit, reassign]);
 
+  // Past names for the name field: the preloaded recent ones for an empty
+  // field, otherwise the backend's ranked matches. Names already in this
+  // meeting are left out.
+  const suggestNames = useCallback(
+    async (query: string) => {
+      const inMeeting = new Set(Object.values(names).map((n) => n.trim().toLowerCase()));
+      const list = query ? await speakerSuggestions(id, query) : nameSuggestions;
+      return list.filter((n) => !inMeeting.has(n.trim().toLowerCase())).slice(0, 4);
+    },
+    [id, nameSuggestions, names],
+  );
+
   // Past names for the inline rename, loaded once per meeting.
   useEffect(() => {
     let cancelled = false;
@@ -1111,7 +1123,7 @@ export function MeetingDetail({
           tints={tints}
           rename={{
             current: Object.fromEntries(record.speakers.map((s) => [s.id, s.display_name ?? ""])),
-            suggestions: nameSuggestions.filter((n) => !Object.values(names).includes(n)).slice(0, 3),
+            suggest: suggestNames,
             onSave: (speakerId, name) => void doRename(speakerId, name),
           }}
           onPick={pickSpeaker}
@@ -1253,7 +1265,7 @@ function ReassignMenu({
   names: Record<string, string>;
   tints: Record<string, number>;
   /** Rename a speaker from the pencil on its row (shown on hover or focus). */
-  rename?: { current: Record<string, string>; suggestions: string[]; onSave: (speakerId: string, name: string) => void };
+  rename?: { current: Record<string, string>; suggest: (query: string) => Promise<string[]>; onSave: (speakerId: string, name: string) => void };
   /** A speaker id, or null for a new speaker with an optional name. */
   onPick: (speakerId: string | null, name?: string) => void;
   onClose: () => void;
@@ -1264,7 +1276,8 @@ function ReassignMenu({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   return (
-    <AnchoredPopover anchorRef={anchorRef} align={align} width={240} gap={6}>
+    // keepTop: a row turning into a name field never moves the rows around it.
+    <AnchoredPopover anchorRef={anchorRef} align={align} width={240} gap={6} keepTop>
       <div ref={panelRef} role="menu" aria-label={ASSIGN_SPEAKER} aria-describedby="reassign-menu-subtitle" className="p-2" style={popSurface}>
         <div className="text-[13px] font-medium text-slate px-2 pt-1">{ASSIGN_SPEAKER}</div>
         <div id="reassign-menu-subtitle" className="text-[11px] text-steel px-2 pb-1.5">{menuSubtitle(wordCount)}</div>
@@ -1272,12 +1285,11 @@ function ReassignMenu({
           renaming === sid && rename ? (
             // Renaming keeps the row: its dot and height stay, the name becomes a field.
             <div key={sid} className="flex items-start gap-2 px-2 py-1" style={spkVar(tints[sid] ?? 1)}>
-              {/* Centred on the field's 24px line, not the suggestions below it. */}
               <span className="h-6 flex items-center"><SpeakerDot /></span>
               <RenameField
                 name={names[sid]}
                 current={rename.current[sid] ?? ""}
-                suggestions={rename.suggestions}
+                suggest={rename.suggest}
                 onSave={(value) => {
                   setRenaming(null);
                   rename.onSave(sid, value);
@@ -1321,7 +1333,7 @@ function ReassignMenu({
               newSpeaker
               name=""
               current=""
-              suggestions={rename?.suggestions ?? []}
+              suggest={rename?.suggest}
               onSave={(value) => {
                 setNaming(false);
                 onPick(null, value || undefined);
