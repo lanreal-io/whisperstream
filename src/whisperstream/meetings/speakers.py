@@ -147,6 +147,27 @@ def _span(speaker_id: str, words: Sequence, start: float | None = None,
     )
 
 
+def _word_key(word: TimedWord) -> tuple[float, float, str]:
+    return (word.start, word.end, word.channel)
+
+
+def _joinable(first: Turn, second: Turn, speaker_id: str) -> bool:
+    """Whether two neighbouring rows can become one row of ``speaker_id``.
+
+    Rows from different channels can overlap in time. Joining those would put
+    the second row's words after later words of the first, so they stay apart
+    (two rows with the same speaker) to keep each row in time order.
+    """
+    return (
+        first.speaker_id == speaker_id == second.speaker_id
+        and _word_key(first.words[-1]) <= _word_key(second.words[0])
+    )
+
+
+def _joined(first: Turn, second: Turn) -> Turn:
+    return Turn(first.speaker_id, first.start, max(first.end, second.end), first.words + second.words)
+
+
 def assign_words(
     payload: MeetingPayload, turn_index: int, first_word: int, last_word: int, speaker_id: str
 ) -> tuple[MeetingPayload, WordRange]:
@@ -181,16 +202,13 @@ def assign_words(
     turns = [*payload.turns[:turn_index], *pieces, *payload.turns[turn_index + 1:]]
 
     offset = 0
-    if moved_at > 0 and turns[moved_at - 1].speaker_id == speaker_id:
+    if moved_at > 0 and _joinable(turns[moved_at - 1], turns[moved_at], speaker_id):
         prev = turns[moved_at - 1]
         offset = len(prev.words)
-        turns[moved_at - 1:moved_at + 1] = [
-            Turn(speaker_id, prev.start, turns[moved_at].end, prev.words + turns[moved_at].words)
-        ]
+        turns[moved_at - 1:moved_at + 1] = [_joined(prev, turns[moved_at])]
         moved_at -= 1
-    if moved_at + 1 < len(turns) and turns[moved_at + 1].speaker_id == speaker_id:
-        cur, nxt = turns[moved_at], turns[moved_at + 1]
-        turns[moved_at:moved_at + 2] = [Turn(speaker_id, cur.start, nxt.end, cur.words + nxt.words)]
+    if moved_at + 1 < len(turns) and _joinable(turns[moved_at], turns[moved_at + 1], speaker_id):
+        turns[moved_at:moved_at + 2] = [_joined(turns[moved_at], turns[moved_at + 1])]
     where = WordRange(moved_at, offset, offset + len(moved) - 1)
     return replace(payload, turns=tuple(turns)), where
 
