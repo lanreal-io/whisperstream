@@ -72,7 +72,7 @@ export function EditableTitle({ meetingId, title, size, onSaved, onError }: Edit
   }
   const Heading = size === "page" ? "h2" : "span";
   return (
-    <span className="inline-flex items-center gap-2 min-w-0">
+    <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
       <Heading className={`${text} text-slate truncate`}>{title.trim() || UNTITLED_MEETING}</Heading>
       <button
         type="button"
