@@ -531,6 +531,19 @@ describe("Speaker editing", () => {
     await waitFor(() => expect(mocked.replaceWords).toHaveBeenLastCalledWith("m1", 1, 1, 2, { words: previous }));
   });
 
+  it("focuses a clicked word so the keyboard works where clicks don't focus buttons (WebKit)", () => {
+    setup();
+    openTranscript();
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[1]);
+    const words = screen.getByRole("group", { name: /^Words from Priya/ });
+    const would = within(words).getByRole("button", { name: "would" });
+    // fireEvent.click, like WebKit, moves no focus by itself.
+    fireEvent.click(would);
+    expect(document.activeElement).toBe(would);
+    fireEvent.keyDown(document.activeElement!, { key: "F2" });
+    expect(screen.getByRole("textbox", { name: "Replace selected words" })).toBeTruthy();
+  });
+
   it("deletes selected words and refuses to empty a turn", async () => {
     mocked.replaceWords.mockResolvedValue({ turn_index: 1, first_word: 0, last_word: -1, previous_words: [] });
     const { onToast } = setup();
@@ -562,6 +575,15 @@ describe("Speaker editing", () => {
     fireEvent.change(field, { target: { value: "Daniel" } });
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(mocked.renameSpeaker).toHaveBeenCalledWith("m1", "s3", "Daniel"));
+  });
+
+  it("hides the Rename pencil in Edit mode, where the name changes the speaker", () => {
+    setup();
+    openTranscript();
+    expect(screen.getByRole("button", { name: "Rename Speaker 3" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit turn" })[2]);
+    expect(screen.queryByRole("button", { name: "Rename Speaker 3" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Speaker 3, change speaker" })).toBeTruthy();
   });
 
   it("moves a whole turn to a new speaker from the speaker name", async () => {

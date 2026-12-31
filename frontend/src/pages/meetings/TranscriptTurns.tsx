@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { CopyGlyph } from "../../components/CopyGlyph";
 import { HoverTooltip } from "../../components/HoverTooltip";
 import type { MeetingTurn } from "../../lib/api/meetings";
-import { ChevronGlyph, EditTextGlyph, PencilGlyph, PlayOutlineGlyph, SplitGlyph } from "./icons";
+import { ChevronGlyph, PencilGlyph, PlayOutlineGlyph, SplitGlyph } from "./icons";
 import { formatClock, spkInk, spkVar, turnText } from "./meetingFormat";
 import { BUSY_EDIT_HINT } from "./SpeakerRename";
 import { SourceTag, inputSurface } from "./ui";
@@ -145,6 +145,13 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
           editing && edit.start != null ? [edit.start, edit.end ?? edit.start] : null;
         const selCount = sel ? sel[1] - sel[0] + 1 : 0;
         const rowOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-turn-index]") ?? el;
+        // The menu opens at the first highlighted word, beside the text it
+        // changes; the whole row can be taller than the window, which pushed
+        // the menu above the turn, far from the selection.
+        const splitAnchor = (el: HTMLElement) => {
+          const row = rowOf(el);
+          return (sel && row.querySelector<HTMLElement>(`[data-word-index="${sel[0]}"]`)) || row;
+        };
         const onWordsKey = (e: ReactKeyboardEvent<HTMLElement>) => {
           if (!editing || edit.field || !sel || e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
@@ -155,7 +162,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
             e.currentTarget.querySelector<HTMLElement>(`[data-word-index="${to}"]`)?.focus();
           } else if (e.key === "Enter") {
             e.preventDefault();
-            actions?.onEditSplit?.(rowOf(e.currentTarget));
+            actions?.onEditSplit?.(splitAnchor(e.currentTarget));
           } else if (e.key === "F2") {
             e.preventDefault();
             actions?.onEditOpenField?.();
@@ -248,10 +255,12 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                       >
                         {name}
                         {canChange && (
-                          <ChevronGlyph size={11} className="opacity-0 group-hover/name:opacity-80 transition-opacity" />
+                          <ChevronGlyph size={11} className={`${editing ? "opacity-80" : "opacity-0"} group-hover/name:opacity-80 transition-opacity`} />
                         )}
                       </button>
-                      {actions?.rename && !actions.reassignDisabled && (
+                      {/* Hidden in Edit mode, where the name itself changes the speaker
+                          and the turn's own pencil is Edit. */}
+                      {actions?.rename && !actions.reassignDisabled && !editing && (
                         <HoverTooltip content={`Rename ${name}`} side="auto" width="w-max">
                           <button
                             type="button"
@@ -287,7 +296,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                         type="button"
                         disabled={!sel || edit.field}
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={(e) => actions?.onEditSplit?.(rowOf(e.currentTarget))}
+                        onClick={(e) => actions?.onEditSplit?.(splitAnchor(e.currentTarget))}
                         className="inline-flex items-center gap-1 text-[11.5px] text-slate px-2.5 py-0.5 rounded-full border border-hairline-steel cursor-pointer hover:bg-[var(--surface-hover)] disabled:opacity-45 disabled:cursor-default"
                       >
                         <SplitGlyph size={12} />
@@ -334,7 +343,13 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                           type="button"
                           data-word-index={wi}
                           aria-pressed={on}
-                          onClick={(e) => actions?.onEditSelect?.(i, wi, e.shiftKey)}
+                          onClick={(e) => {
+                            // WebKit (the Mac app) doesn't focus a button on
+                            // click, so typing, F2, Enter and Delete would
+                            // never reach the group's key handler.
+                            e.currentTarget.focus();
+                            actions?.onEditSelect?.(i, wi, e.shiftKey);
+                          }}
                           onDoubleClick={() => actions?.onEditOpenField?.()}
                           className="inline p-0 m-0 bg-transparent text-inherit cursor-text rounded-[3px] focus-visible:outline-2"
                           style={{
@@ -380,7 +395,7 @@ export function TranscriptTurns({ turns, names, tints, provisional, typing, acti
                         disabled={actions.reassignDisabled}
                         onClick={() => actions.onEdit?.(i)}
                       >
-                        <EditTextGlyph size={13} />
+                        <PencilGlyph size={13} />
                       </TurnIconButton>
                     </HoverTooltip>
                   )}
