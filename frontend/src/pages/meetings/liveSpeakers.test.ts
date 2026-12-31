@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { LiveSpeakerSpan, MeetingTurn, MeetingWord } from "../../lib/api/meetings";
 import { parseMeetingEvent } from "../../lib/socket/meetingEvents";
-import { liveSpeakerTurns } from "./meetingFormat";
+import groupingCases from "../../../../tests/fixtures/meeting_turn_grouping.json";
+import { groupTurnsAcrossChannels, liveSpeakerTurns } from "./meetingFormat";
 
 // Streamed live speakers: the frontend mirror of the backend's
 // `alignment.live_view_turns` (tests/test_meeting_alignment.py uses the same cases).
@@ -68,6 +69,59 @@ describe("liveSpeakerTurns", () => {
     const turns = [channelTurn([w("long", 30, 30.4)])];
     const spans = [span("s1", 0, 40), span("s2", 30.3, 30.35)];
     expect(view(liveSpeakerTurns(turns, spans))).toEqual([["s1", ["long"]]]);
+  });
+});
+
+describe("groupTurnsAcrossChannels", () => {
+  // Same cases as the backend's alignment.group_turns_across_channels.
+  type Row = [string, number, number, string, string];
+  for (const c of groupingCases.cases as { name: string; words: Row[]; turns: [string, string[]][] }[]) {
+    it(c.name, () => {
+      const speakers = new Map<MeetingWord, string>();
+      const words = c.words.map(([text, start, end, channel, speaker]) => {
+        const word = w(text, start, end, channel);
+        speakers.set(word, speaker);
+        return word;
+      });
+      expect(view(groupTurnsAcrossChannels(words, (x) => speakers.get(x) as string))).toEqual(c.turns);
+    });
+  }
+
+  it("hands the floor over on a channel without streamed speakers", () => {
+    const turns = [
+      channelTurn([w("hi", 0, 0.5), w("there", 0.6, 1)]),
+      channelTurn([w("yo", 2, 2.6, "computer"), w("sup", 2.7, 3, "computer")]),
+      channelTurn([w("ok", 4, 4.5)]),
+      channelTurn([w("bye", 6, 6.5, "computer")]),
+    ];
+    expect(view(liveSpeakerTurns(turns, [span("me", 0, 5)]))).toEqual([
+      ["me", ["hi", "there"]],
+      ["computer", ["yo", "sup"]],
+      ["me", ["ok"]],
+      ["computer", ["bye"]],
+    ]);
+  });
+
+  it("groups a three-hour meeting quickly", () => {
+    const words: MeetingWord[] = [];
+    for (let i = 0; i < 54_000; i++) {
+      const t = i * 0.2;
+      words.push(w("w", t, t + 0.15, Math.floor(t / 10) % 2 === 0 ? "mic" : "computer"));
+    }
+    const started = performance.now();
+    const turns = groupTurnsAcrossChannels(words, (x) => x.channel);
+    expect(turns.length).toBe(1080);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("joins scattered replies over a three-hour turn quickly", () => {
+    const words: MeetingWord[] = [];
+    for (let i = 0; i < 54_000; i++) words.push(w("w", i * 0.2, i * 0.2 + 0.15, "computer"));
+    for (let i = 1; i < 6_300; i++) words.push(w("mm", i * 1.7, i * 1.7 + 0.3, "mic"));
+    const started = performance.now();
+    const turns = groupTurnsAcrossChannels(words, (x) => x.channel);
+    expect(turns.map((t) => t.speaker_id)).toEqual(["computer", "mic"]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 
