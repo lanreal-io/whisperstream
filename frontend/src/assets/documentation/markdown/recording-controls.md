@@ -27,6 +27,8 @@ While the field is listening, press Escape to cancel without changing the saved 
 
 Whisperstream warns about shortcuts that may conflict with the operating system or another Whisperstream action, but it does not block them. If the system or another app responds instead, choose a different combination. When Push to Talk, Toggle and Always-on all have no shortcut, Controls shows **No recording shortcut is set. Set Push to Talk or Toggle to start dictating.**
 
+To switch dictation languages with a shortcut, see [Languages and models](languages-models.md#switch-languages-with-a-shortcut).
+
 ## Start a dictation
 
 - With **Push to Talk**, place the text cursor in the destination, hold the shortcut, wait for the start chime to finish or the indicator to appear, speak, then release it.
@@ -53,6 +55,8 @@ To adjust timing, select the gear beside the shortcut to open **Always-on settin
 | **Pause length** | How long to wait after you stop talking before typing, from 0.5 to 5 seconds. | 1.5 seconds |
 | **Streaming** | Types during long speech instead of waiting for a pause. | Off |
 | **Chunk length** | With Streaming on, how often to type during long speech, from 5 to 30 seconds. | 10 seconds |
+
+If the microphone disconnects or stops working during a session, Always-on turns off and shows **Microphone disconnected** or **Microphone stopped working**. It does not restart by itself: reconnect or check the microphone, then press the Always-on shortcut again. If your selected microphone isn't available when a session starts, Always-on listens with your system default and shows **Using your default microphone**. To choose a different microphone, see [Audio](audio.md).
 
 ## Discard a recording
 
