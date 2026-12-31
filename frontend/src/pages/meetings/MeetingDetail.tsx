@@ -947,7 +947,7 @@ export function MeetingDetail({
           )}
 
           {!record.has_audio && (record.state === "ready" || record.state === "failed") && (
-            <div className="flex items-center gap-2 rounded-[18px] border border-dashed border-hairline-steel px-3.5 py-2.5 text-[12px] text-steel">
+            <div className="flex items-center gap-2 rounded-[18px] border border-dashed border-[var(--border-hairline-steel)] px-3.5 py-2.5 text-[12px] text-steel">
               <TrashGlyph size={12} />
               Audio deleted. The transcript and notes are still here.
             </div>
