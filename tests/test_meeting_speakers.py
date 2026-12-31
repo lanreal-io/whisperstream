@@ -183,6 +183,29 @@ def test_assign_words_joins_an_adjacent_turn_of_the_same_speaker():
     assert (where.turn_index, where.first_word, where.last_word) == (0, 3, 3)
 
 
+def test_assign_words_keeps_overlapping_rows_apart_so_words_stay_in_time_order():
+    # A mic turn and a computer reply that overlap in time sit next to each
+    # other. Giving the reply to the mic speaker must not splice the reply's
+    # words after the mic turn's later words.
+    mic = words_turn("A", ["a", "b", "c", "d", "e"])
+    reply = Turn("B", 1.2, 3.0, (
+        TimedWord("x", 1.2, 1.6, "computer"), TimedWord("y", 2.2, 3.0, "computer"),
+    ))
+    p = payload([Speaker("A"), Speaker("B")], [mic, reply])
+
+    moved, where = assign_words(p, 1, 0, 1, "A")
+
+    for t in moved.turns:
+        starts = [w.start for w in t.words]
+        assert starts == sorted(starts)
+        assert t.end >= max(w.end for w in t.words)
+    assert texts(moved) == [("A", "a b c d e"), ("A", "x y")]
+    assert (where.turn_index, where.first_word, where.last_word) == (1, 0, 1)
+
+    restored, _ = assign_words(moved, where.turn_index, where.first_word, where.last_word, "B")
+    assert restored.turns == p.turns
+
+
 def test_assign_words_validates_range_and_speaker():
     p = payload([Speaker("A")], [words_turn("A", ["a", "b"])])
     for args in [(1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 2)]:
