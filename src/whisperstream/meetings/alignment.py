@@ -7,8 +7,8 @@ grouped into words at ``▁`` subword markers, and validated; a window whose
 alignment is missing or invalid falls back to evenly spaced words. Where two
 windows of the same channel overlap, each word is kept only from the window
 whose centre is nearest it. Finally, each word is assigned to the diarization
-turn it overlaps most (or the nearest turn) and consecutive words with one
-speaker are grouped into turns.
+turn it overlaps most (or the nearest turn), and the words of all channels are
+grouped into turns in conversation order (``group_turns_across_channels``).
 
 These functions carry transcript content: never log their text.
 """
@@ -234,6 +234,102 @@ def _group_by(words: Iterable[TimedWord], key: Callable[[TimedWord], str]) -> tu
     return group_words_into_turns(ordered, [key(word) for word in ordered])
 
 
+# A channel's turn also ends when that channel fell silent for at least
+# TURN_GAP_S and the other channels spoke for at least TURN_FLOOR_S of that
+# silence: the floor passed to someone else and came back. See
+# group_turns_across_channels.
+TURN_GAP_S = 1.0
+TURN_FLOOR_S = 0.5
+
+
+def _word_order(word: TimedWord) -> tuple[float, float, str]:
+    return (word.start, word.end, word.channel)
+
+
+def group_turns_across_channels(
+    words: Iterable[TimedWord], speaker: Callable[[TimedWord], str]
+) -> tuple[Turn, ...]:
+    """Group a meeting's words into turns in conversation order.
+
+    Each channel keeps one open turn. A word starts a new turn on its channel
+    when its speaker differs from the open turn's, or when its channel was
+    silent for at least ``TURN_GAP_S`` since the open turn's latest end and
+    the other channels' words cover at least ``TURN_FLOOR_S`` of that silence.
+    Interleaved words without such a hand-over (crosstalk, a short reply over
+    a long turn) keep each channel's turn whole. Turns are then ordered by
+    their first word, and adjacent turns with the same speaker are joined, so
+    scattered loudspeaker bleed on the microphone stays one turn. The frontend
+    applies the same rule (``groupTurnsAcrossChannels`` in meetingFormat.ts);
+    tests/fixtures/meeting_turn_grouping.json holds the shared cases.
+    """
+    # ============================================================================
+    # TRANSCRIPT DATA - DO NOT LOG
+    # MAKE SURE you do not log transcript data anywhere. If you add a new function
+    # that receives, returns, or passes transcript text, COPY this banner to it.
+    # ============================================================================
+    ordered = sorted(words, key=_word_order)
+    # Per channel: the other channels' speech as disjoint (start, end)
+    # intervals in time order, and a pointer to the first one that can still
+    # overlap a silence. A channel's silence start only grows, so the pointer
+    # only moves forward and the whole pass stays linear.
+    others: dict[str, list[tuple[float, float]]] = {}
+    for channel in {word.channel for word in ordered}:
+        merged: list[tuple[float, float]] = []
+        for word in ordered:
+            if word.channel == channel or word.end <= word.start:
+                continue
+            if merged and word.start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], word.end))
+            else:
+                merged.append((word.start, word.end))
+        others[channel] = merged
+    first_live = dict.fromkeys(others, 0)
+
+    def others_cover(channel: str, lo: float, hi: float) -> float:
+        """Time in [lo, hi] when another channel was speaking."""
+        spans, i = others[channel], first_live[channel]
+        while i < len(spans) and spans[i][1] <= lo:
+            i += 1
+        first_live[channel] = i
+        covered = 0.0
+        while i < len(spans) and spans[i][0] < hi:
+            covered += min(spans[i][1], hi) - max(spans[i][0], lo)
+            i += 1
+        return covered
+
+    turns: list[list] = []          # [speaker_id, words, end]
+    open_turn: dict[str, list] = {}
+    for word in ordered:
+        speaker_id = speaker(word)
+        current = open_turn.get(word.channel)
+        if (
+            current is None
+            or current[0] != speaker_id
+            or (
+                word.start - current[2] >= TURN_GAP_S
+                and others_cover(word.channel, current[2], word.start) >= TURN_FLOOR_S
+            )
+        ):
+            current = [speaker_id, [], word.end]
+            open_turn[word.channel] = current
+            turns.append(current)
+        current[1].append(word)
+        current[2] = max(current[2], word.end)
+
+    joined: list[list] = []
+    for turn in turns:
+        if joined and joined[-1][0] == turn[0]:
+            joined[-1][1].extend(turn[1])
+            joined[-1][2] = max(joined[-1][2], turn[2])
+        else:
+            joined.append(turn)
+    result = []
+    for speaker_id, items, end in joined:
+        items.sort(key=_word_order)  # once per turn, not once per join
+        result.append(Turn(speaker_id, items[0].start, end, tuple(items)))
+    return tuple(result)
+
+
 def provisional_turns_by_channel(words: Iterable[TimedWord]) -> tuple[Turn, ...]:
     """Live turns before the speaker pass: the speaker id is the channel."""
     # ============================================================================
@@ -252,10 +348,8 @@ def live_view_turns(
     A word the channel's streamed turns have reached (midpoint at or before
     the end of its latest turn) takes the speaker it overlaps most, as in the
     final alignment; newer words keep the channel as a provisional speaker
-    ("not identified yet"). As in the final transcript, turns are grouped
-    within each channel and then ordered by time: grouping across channels
-    would split interleaved microphone and computer words (crosstalk,
-    loudspeaker bleed) into one-word turns. Without spans this is
+    ("not identified yet"). Turns follow the conversation as in the final
+    transcript (``group_turns_across_channels``). Without spans this is
     ``provisional_turns_by_channel``. The frontend applies the same rule
     (``liveSpeakerTurns``).
     """
@@ -277,11 +371,7 @@ def live_view_turns(
             return _speaker_for_word(word, by_channel[word.channel])
         return word.channel
 
-    by_word_channel: dict[str, list[TimedWord]] = {}
-    for word in words:
-        by_word_channel.setdefault(word.channel, []).append(word)
-    turns = [turn for items in by_word_channel.values() for turn in _group_by(items, speaker)]
-    return tuple(sorted(turns, key=lambda turn: (turn.start, turn.end)))
+    return group_turns_across_channels(words, speaker)
 
 
 def align_words_to_speakers(

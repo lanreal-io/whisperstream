@@ -47,7 +47,9 @@ from ..transcript_store import (
     MeetingStoreUnavailableError,
     run_retention_sweep,
 )
-from .alignment import align_words_to_speakers, drop_bleed_words, provisional_turns_by_channel
+from .alignment import (
+    _speaker_for_word, drop_bleed_words, group_turns_across_channels, provisional_turns_by_channel,
+)
 from .capture_session import (
     AudioSource,
     CaptureStatus,
@@ -1394,18 +1396,26 @@ def renumbered(turns: tuple) -> tuple:
 
 
 def aligned_turns(words: list[TimedWord], spans: dict[str, list[SpeakerSpan]]) -> tuple:
-    """Align each channel's words to that channel's speakers, merged by time."""
+    """Give each word its channel's speaker, then group turns in conversation order.
+
+    A channel without speaker spans keeps the channel as the speaker. Turn
+    grouping across channels is ``alignment.group_turns_across_channels``.
+    """
     # ============================================================================
     # TRANSCRIPT DATA - DO NOT LOG
     # MAKE SURE you do not log transcript data anywhere. If you add a new function
     # that receives, returns, or passes transcript text, COPY this banner to it.
     # ============================================================================
-    turns = []
-    for channel in CHANNELS:
-        channel_words = [word for word in words if word.channel == channel]
-        if channel_words:
-            turns.extend(align_words_to_speakers(channel_words, spans.get(channel, [])))
-    return tuple(sorted(turns, key=lambda turn: (turn.start, turn.end)))
+    by_channel = {
+        channel: sorted(items, key=lambda span: (span.start, span.end))
+        for channel, items in spans.items() if items
+    }
+
+    def speaker(word: TimedWord) -> str:
+        channel_spans = by_channel.get(word.channel)
+        return _speaker_for_word(word, channel_spans) if channel_spans else word.channel
+
+    return group_turns_across_channels(words, speaker)
 
 
 __all__ = [

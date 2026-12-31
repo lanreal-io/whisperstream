@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import time
+from pathlib import Path
+
 import pytest
 
 from whisperstream.meetings.alignment import (
+    group_turns_across_channels,
     DecodedWindow,
     align_words_to_speakers,
     group_words_into_turns,
@@ -352,3 +357,85 @@ def test_live_view_matches_the_final_two_channel_alignment_where_turns_reached()
     ]
     spans = {"computer": [SpeakerSpan("s1", 0.0, 0.95), SpeakerSpan("s2", 0.95, 2.0)], "mic": [SpeakerSpan("s3", 0.0, 2.0)]}
     assert live_view_turns(words, spans) == aligned_turns(words, spans)
+
+
+# ---------------------------------------------------------------- conversation order
+_GROUPING_CASES = json.loads(
+    (Path(__file__).parent / "fixtures" / "meeting_turn_grouping.json").read_text(encoding="utf-8")
+)["cases"]
+
+
+@pytest.mark.parametrize("case", _GROUPING_CASES, ids=[case["name"] for case in _GROUPING_CASES])
+def test_shared_turn_grouping_cases(case):
+    # Same cases as the frontend's groupTurnsAcrossChannels (liveSpeakers.test.ts).
+    words = [TimedWord(text, start, end, channel) for text, start, end, channel, _ in case["words"]]
+    speakers = {id(word): row[4] for word, row in zip(words, case["words"])}
+    turns = group_turns_across_channels(words, lambda word: speakers[id(word)])
+    assert [[t.speaker_id, texts(t.words)] for t in turns] == case["turns"]
+
+
+def test_saved_turns_follow_a_two_channel_exchange():
+    words = [
+        w("hi", 0.0, 0.5), w("hello", 1.0, 1.6, "computer"), w("there", 1.0, 1.5, "computer"),
+        w("how", 3.0, 3.5), w("good", 5.0, 5.5, "computer"),
+    ]
+    spans = {"mic": [SpeakerSpan("me", 0.0, 4.0)], "computer": [SpeakerSpan("them", 0.0, 6.0)]}
+    assert [(t.speaker_id, texts(t.words)) for t in aligned_turns(words, spans)] == [
+        ("me", ["hi"]), ("them", ["there", "hello"]), ("me", ["how"]), ("them", ["good"]),
+    ]
+
+
+@pytest.mark.parametrize("computer_spans", [None, []], ids=["missing", "empty"])
+def test_a_channel_without_speakers_still_hands_the_floor_over(computer_spans):
+    words = [
+        w("hi", 0.0, 0.5), w("there", 0.6, 1.0),
+        w("yo", 2.0, 2.6, "computer"), w("sup", 2.7, 3.0, "computer"),
+        w("ok", 4.0, 4.5), w("bye", 6.0, 6.5, "computer"),
+    ]
+    spans = {"mic": [SpeakerSpan("me", 0.0, 5.0)]}
+    if computer_spans is not None:
+        spans["computer"] = computer_spans
+    expected = [
+        ("me", ["hi", "there"]), ("computer", ["yo", "sup"]), ("me", ["ok"]), ("computer", ["bye"]),
+    ]
+    assert [(t.speaker_id, texts(t.words)) for t in aligned_turns(words, spans)] == expected
+    assert live_view_turns(words, spans) == aligned_turns(words, spans)
+
+
+def test_editing_a_grouped_meeting_gives_words_back_to_their_turn():
+    from whisperstream.meetings.model import MeetingPayload, Speaker
+    from whisperstream.meetings.speakers import assign_words
+
+    words = [
+        w("a", 0.0, 0.4), w("b", 0.5, 0.9), w("c", 1.0, 1.4),
+        w("x", 2.5, 3.3, "computer"), w("d", 4.0, 4.4),
+    ]
+    spans = {"mic": [SpeakerSpan("me", 0.0, 5.0)], "computer": [SpeakerSpan("them", 0.0, 5.0)]}
+    payload = MeetingPayload(speakers=(Speaker("me"), Speaker("them")), turns=aligned_turns(words, spans))
+    assert [t.speaker_id for t in payload.turns] == ["me", "them", "me"]
+    moved, where = assign_words(payload, 0, 1, 2, "them")
+    restored, _ = assign_words(moved, where.turn_index, where.first_word, where.last_word, "me")
+    assert restored.turns == payload.turns
+
+
+def test_grouping_is_linear_on_a_three_hour_meeting():
+    words = []
+    for i in range(54_000):  # 3 h, alternating 10 s turns, 2 words per second
+        t = i * 0.2
+        channel = "mic" if int(t // 10) % 2 == 0 else "computer"
+        words.append(TimedWord("w", t, t + 0.15, channel))
+    started = time.perf_counter()
+    turns = group_turns_across_channels(words, lambda word: word.channel)
+    assert len(turns) == 1080
+    assert time.perf_counter() - started < 1.0
+
+
+def test_joining_scattered_replies_is_linear_on_a_three_hour_turn():
+    # One unbroken 3 h remote turn and a mic word every 1.7 s: each mic word
+    # takes the floor back, and all those mic turns join into one.
+    words = [TimedWord("w", i * 0.2, i * 0.2 + 0.15, "computer") for i in range(54_000)]
+    words += [TimedWord("mm", i * 1.7, i * 1.7 + 0.3, "mic") for i in range(1, 6_300)]
+    started = time.perf_counter()
+    turns = group_turns_across_channels(words, lambda word: word.channel)
+    assert [turn.speaker_id for turn in turns] == ["computer", "mic"]
+    assert time.perf_counter() - started < 1.0

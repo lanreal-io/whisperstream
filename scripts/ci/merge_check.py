@@ -48,7 +48,11 @@ def select(paths: list[str], full: bool = False) -> dict[str, list[str]]:
                 lanes = ("python", "frontend")
         elif path.startswith(("docs/offline/", "site/", "migrations/")):
             lanes = ("docs",)
-        elif path.startswith("src/whisperstream/server/") or path == "src/whisperstream/config_manager.py":
+        elif path.startswith("src/whisperstream/server/") or path in {
+            "src/whisperstream/config_manager.py",
+            # Shared turn-grouping cases, read by pytest and Vitest.
+            "tests/fixtures/meeting_turn_grouping.json",
+        }:
             lanes = ("python", "frontend")
         elif path.startswith(("src/", "tests/")):
             lanes = ("python",)
