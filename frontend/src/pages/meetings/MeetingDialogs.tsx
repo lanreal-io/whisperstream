@@ -232,6 +232,18 @@ export function AutoRecordDialog({
   );
 }
 
+/** The label a merge leaves on the target. Mirrors the backend merge: an
+ *  unnamed target takes the source's custom name; a named target keeps its own. */
+export function mergedLabel(
+  source: MeetingSpeaker | undefined,
+  target: MeetingSpeaker | undefined,
+  names: Record<string, string>,
+): string {
+  if (!target) return "";
+  if (!target.display_name && source?.display_name) return names[source.id] ?? source.display_name;
+  return names[target.id] ?? "";
+}
+
 export function MergeSpeakersDialog({
   source,
   speakers,
@@ -252,6 +264,8 @@ export function MergeSpeakersDialog({
   const [target, setTarget] = useState(initialTarget);
   const from = names[source.id];
   const to = names[target] ?? "";
+  const result = mergedLabel(source, speakers.find((s) => s.id === target), names);
+  const takesName = result !== to;
   return (
     <Frame
       labelledBy="merge-speakers-heading"
@@ -261,7 +275,10 @@ export function MergeSpeakersDialog({
       onCancel={onCancel}
     >
       <p className="text-[12.5px] text-steel leading-relaxed mb-4">
-        {turns} {turns === 1 ? "turn" : "turns"} from {from} will be labelled {to}. Use this when one person shows up as two speakers.
+        {takesName
+          ? `${turns} ${turns === 1 ? "turn" : "turns"} from ${from} will join ${to}, and ${to} will be renamed ${result}.`
+          : `${turns} ${turns === 1 ? "turn" : "turns"} from ${from} will be labelled ${to}.`}{" "}
+        Use this when one person shows up as two speakers.
       </p>
       <div className="text-[12px] text-steel mb-[5px]">Merge into</div>
       <Dropdown
