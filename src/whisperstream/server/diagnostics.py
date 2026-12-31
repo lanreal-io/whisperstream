@@ -9,6 +9,7 @@ import platform
 import re
 import zipfile
 from collections.abc import Callable
+from pathlib import Path
 
 from ..config_manager import get_log_dir
 from ..logger import sanitize_diagnostic_text
@@ -126,6 +127,189 @@ def _bound_frontend_log_buffers(buffers: dict[str, list[str]]) -> None:
         buffers[oldest_source].pop(0)
 
 
+# RotatingFileHandler (see logger.py) names backups ``whisperstream.log.1``
+# (newest) through ``.3`` (oldest); read oldest first so lines stay in order.
+_BACKEND_LOG_NAME = "whisperstream.log"
+_BACKEND_LOG_BACKUPS = 3
+# Rotation already bounds the files to about 8 MiB; this is a second ceiling
+# in case the shell's unrotated appends or a manual copy grow the set.
+_BACKEND_LOG_MAX_EXPORT_BYTES = 12 * 1_024 * 1_024
+# Supervised child processes keep their own bounded diagnostics (stderr
+# traceback log plus a content-free last-operation marker) under the log dir.
+_WORKER_DIAGNOSTIC_DIRS = ("stt-workers", "speech-gate-workers", "diarize-workers")
+_WORKER_DIAGNOSTIC_SUFFIXES = (".diagnostic.log", ".last-operation.json")
+_WORKER_DIAGNOSTIC_FILE_MAX_BYTES = 64 * 1_024
+_WORKER_DIAGNOSTIC_DIR_MAX_BYTES = 256 * 1_024
+_WORKER_FILE_NAME_RE = re.compile(r"^worker-\d+\.(?:diagnostic\.log|last-operation\.json)$")
+
+
+def _backend_log_files(log_dir) -> list:
+    names = [f"{_BACKEND_LOG_NAME}.{n}" for n in range(_BACKEND_LOG_BACKUPS, 0, -1)]
+    return [log_dir / name for name in [*names, _BACKEND_LOG_NAME]]
+
+
+def _read_backend_log_lines(log_dir) -> list[str]:
+    """Sanitized lines from the active file and its backups, oldest first."""
+    lines: list[str] = []
+    for log_file in _backend_log_files(log_dir):
+        try:
+            if log_file.is_file():
+                lines.extend(
+                    log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                )
+        except OSError:
+            continue
+    kept_reversed: list[str] = []
+    total = 0
+    for line in reversed(lines):
+        total += len(line.encode("utf-8", errors="replace")) + 1
+        if total > _BACKEND_LOG_MAX_EXPORT_BYTES:
+            break
+        kept_reversed.append(sanitize_diagnostic_text(line))
+    return list(reversed(kept_reversed))
+
+
+_QUOTED_PATH_RE = re.compile(
+    r"""(["'])(?:[A-Za-z]:[\\/]|\\\\|/(?:Users|home|tmp|var/tmp)/)[^"'\r\n]*\1"""
+)
+
+
+def _sanitize_worker_diagnostic(text: str) -> str:
+    """Worker stderr is uncontrolled text; redact identities, paths and URLs."""
+    sanitized = text
+    home = str(Path.home())
+    if len(home) > 3:
+        sanitized = re.sub(re.escape(home), "<home>", sanitized, flags=re.IGNORECASE)
+    # Traceback frames quote their paths, which may contain spaces.
+    sanitized = _QUOTED_PATH_RE.sub(lambda m: f"{m.group(1)}<redacted-path>{m.group(1)}", sanitized)
+    sanitized = sanitize_diagnostic_text(sanitized)
+    sanitized = _URL_RE.sub("<redacted-url>", sanitized)
+    sanitized = _WINDOWS_PATH_RE.sub("<redacted-path>", sanitized)
+    return _UNIX_USER_PATH_RE.sub("<redacted-path>", sanitized)
+
+
+# Worker stderr carries Python tracebacks and faulthandler dumps. Exception
+# messages are not code-reviewed: a native library or a failure while handling
+# a result could format transcript or token text into one, and the worker only
+# redacts the request values it knows (language hints), not text it produced.
+# The export therefore keeps traceback structure only: frame locations,
+# function names, faulthandler headers and exception class names.
+_TRACEBACK_HEADER_LINES = frozenset({
+    "Traceback (most recent call last):",
+    "During handling of the above exception, another exception occurred:",
+    "The above exception was the direct cause of the following exception:",
+})
+_FRAME_LINE_RE = re.compile(
+    r'^(\s*File ".*", line \d+)(?:,? in ([A-Za-z_<][\w<>.]{0,120}))?\s*$'
+)
+_FAULT_THREAD_RE = re.compile(r"^(?:Current thread|Thread) 0x[0-9a-fA-F]+ \(most recent call first\):$")
+_FAULT_HEADER_RE = re.compile(
+    r"^(?:Fatal Python error|Windows fatal exception): [A-Za-z0-9 _:.()-]{1,80}$"
+)
+_EXCEPTION_NAME_RE = re.compile(r"^([A-Za-z_][\w.]{0,120})(?::|$)")
+
+
+def _traceback_structure(text: str) -> str:
+    """Keep only content-free traceback structure from worker stderr."""
+    kept: list[str] = []
+    dropped = 0
+    in_frames = False
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        frame = _FRAME_LINE_RE.match(line)
+        if frame:
+            kept.append(frame.group(1) + (f", in {frame.group(2)}" if frame.group(2) else ""))
+            in_frames = True
+            continue
+        if line in _TRACEBACK_HEADER_LINES or _FAULT_THREAD_RE.match(line) or _FAULT_HEADER_RE.match(line):
+            kept.append(line)
+            in_frames = False
+            continue
+        if in_frames and raw[:1] not in (" ", "\t"):
+            # The first unindented line after the frames is the exception.
+            name = _EXCEPTION_NAME_RE.match(line)
+            if name:
+                suffix = ": [message dropped]" if ":" in line else ""
+                kept.append(name.group(1) + suffix)
+                in_frames = False
+                continue
+        if not line.strip():
+            continue
+        # Source lines, carets, exception messages and any other output.
+        if line.strip() and not raw.startswith("    "):
+            in_frames = False
+        dropped += 1
+    if dropped:
+        kept.append(f"[{dropped} other lines dropped]")
+    return "\n".join(kept) + ("\n" if kept else "")
+
+
+def _marker_fields(text: str) -> str:
+    """Re-emit a last-operation marker with only its code-authored fields."""
+    try:
+        marker = json.loads(text)
+    except ValueError:
+        return ""
+    if not isinstance(marker, dict):
+        return ""
+    safe: dict[str, object] = {}
+    for key in ("protocol_version", "pid", "monotonic_ns"):
+        value = marker.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            safe[key] = value
+    for key in ("backend", "operation", "phase"):
+        value = marker.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", value):
+            safe[key] = value
+    return json.dumps(safe, sort_keys=True) + "\n" if safe else ""
+
+
+def _read_tail(path, max_bytes: int) -> str:
+    with open(path, "rb") as handle:
+        handle.seek(0, 2)
+        size = handle.tell()
+        handle.seek(max(0, size - max_bytes))
+        data = handle.read(max_bytes)
+    text = data.decode("utf-8", errors="replace")
+    if size > max_bytes:
+        # Drop the partial first line left by the byte cut.
+        text = "[truncated]\n" + text.split("\n", 1)[-1]
+    return text
+
+
+def _worker_diagnostic_entries(log_dir) -> list[tuple[str, str]]:
+    """Newest worker diagnostics per folder, each file and folder size-capped."""
+    entries: list[tuple[str, str]] = []
+    for folder in _WORKER_DIAGNOSTIC_DIRS:
+        root = log_dir / folder
+        try:
+            candidates = [
+                path for path in root.iterdir()
+                if path.is_file() and _WORKER_FILE_NAME_RE.match(path.name)
+            ]
+            candidates.sort(key=lambda path: (path.stat().st_mtime_ns, path.name), reverse=True)
+        except OSError:
+            continue
+        budget = _WORKER_DIAGNOSTIC_DIR_MAX_BYTES
+        for path in candidates:
+            if budget <= 0:
+                break
+            try:
+                text = _read_tail(path, min(_WORKER_DIAGNOSTIC_FILE_MAX_BYTES, budget))
+            except OSError:
+                continue
+            if path.name.endswith(".last-operation.json"):
+                text = _marker_fields(text)
+            else:
+                text = _traceback_structure(text)
+            if not text:
+                continue
+            text = _sanitize_worker_diagnostic(text)
+            budget -= len(text.encode("utf-8"))
+            entries.append((f"workers/{folder}/{path.name}", text))
+    return entries
+
+
 class DiagnosticLogs:
     """One server's frontend buffers and explicit support-export dependencies."""
 
@@ -194,19 +378,7 @@ class DiagnosticLogs:
 
         # --- Backend logs ---
         log_dir = get_log_dir()
-        backend_lines: list[str] = []
-        for suffix in [".3", ".2", ".1", ""]:
-            log_file = log_dir / f"whisperstream{suffix}.log"
-            if log_file.exists():
-                try:
-                    backend_lines.extend(
-                        log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                    )
-                except Exception:
-                    pass
-        backend_lines = [
-            sanitize_diagnostic_text(line) for line in backend_lines[-5000:]
-        ]
+        backend_lines = _read_backend_log_lines(log_dir)
 
         # --- System info ---
         system_info = json.dumps({
@@ -222,6 +394,8 @@ class DiagnosticLogs:
             zf.writestr("backend.log", "\n".join(backend_lines))
             zf.writestr("frontend.log", "\n".join(frontend_logs))
             zf.writestr("system-info.json", system_info)
+            for arcname, text in _worker_diagnostic_entries(log_dir):
+                zf.writestr(arcname, text)
             safe_diagnostics = self._safe_diagnostics.serialized()
             if safe_diagnostics:
                 zf.writestr("safe-diagnostics.jsonl", safe_diagnostics)

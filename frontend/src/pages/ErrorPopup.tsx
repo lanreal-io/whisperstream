@@ -128,6 +128,18 @@ const DEV_COPY: Record<string, ErrorEmitPayload> = {
     message:
       "Speech detection stopped working. Press your Always-on shortcut to turn it back on.",
   },
+  always_on_mic_lost: {
+    code: "always_on_mic_lost",
+    title: "Microphone disconnected",
+    message:
+      "Always-on turned off. Reconnect your microphone, then press your Always-on shortcut again.",
+  },
+  input_fallback: {
+    code: "input_fallback",
+    title: "Used your default microphone",
+    message:
+      "Your selected microphone wasn't available, so Whisperstream recorded with your system default. You can change this in Audio.",
+  },
 };
 
 export function ErrorPopup({ initialPayload }: { initialPayload?: ErrorEmitPayload } = {}) {

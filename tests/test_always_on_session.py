@@ -263,3 +263,114 @@ def test_agent_speech_waits_only_while_an_always_on_utterance_is_open(app):
     assert app._speech_blocked_by_dictation() is True  # ordinary dictation
     app._on_toggle_stop()
     _drain(app)
+
+
+def _terminal_event(app, failure):
+    from whisperstream.capture_contract import CaptureTerminalEvent
+    app._active_capture_session_key = (17, "capture-7", 7)
+    return CaptureTerminalEvent(
+        request_id="capture-7", generation=7, failure=failure, owner_epoch=17,
+    )
+
+
+@pytest.mark.parametrize("failure_name,title", [
+    ("DEVICE_LOST", "Microphone disconnected"),
+    ("STREAM_FAILED", "Microphone stopped working"),
+])
+def test_mid_session_capture_loss_says_always_on_turned_off(app, failure_name, title):
+    from whisperstream.capture_contract import CaptureFailure
+    app.audio_capture.capture_available = True
+    app._on_always_on_press()
+    app._settle_capture_terminal_event(
+        _terminal_event(app, getattr(CaptureFailure, failure_name)))
+    assert app._always_on_listener is None and not app._recording
+    dialogs = [e for e in app.events if e.get("type") == "error.dialog"]
+    assert len(dialogs) == 1
+    assert dialogs[0]["code"] == "always_on_mic_lost"
+    assert dialogs[0]["title"] == title
+    assert "Always-on turned off" in dialogs[0]["message"]
+    assert "retry_action" not in dialogs[0]
+
+
+def test_mid_session_loss_while_reply_pauses_always_on_does_not_resume(app):
+    from whisperstream.capture_contract import CaptureFailure
+    app.audio_capture.capture_available = True
+    app._on_always_on_press()
+    with app._lock:
+        app._stop_always_on_locked(reason="agent_reply", quiet=True)
+    app._always_on_resume = True
+    app._recording_origin = "push_to_talk"
+    app._recording_start_time = 1.0
+    app._start_recording()
+    app._settle_capture_terminal_event(_terminal_event(app, CaptureFailure.DEVICE_LOST))
+    assert app._always_on_resume is False
+    dialogs = [e for e in app.events if e.get("type") == "error.dialog"]
+    assert dialogs[-1]["code"] == "always_on_mic_lost"
+
+
+def test_ordinary_recording_loss_keeps_capture_failure_dialog(app):
+    app._always_on_listener = None
+    from whisperstream.capture_contract import CaptureFailure
+    app.audio_capture.capture_available = True
+    app._recording_origin = "toggle"
+    app._start_recording()
+    app._settle_capture_terminal_event(_terminal_event(app, CaptureFailure.DEVICE_LOST))
+    dialogs = [e for e in app.events if e.get("type") == "error.dialog"]
+    assert [d["code"] for d in dialogs] == ["audio_capture_failed"]
+
+
+def _fallback_session(resolution_name):
+    from whisperstream.capture_contract import CaptureSelectionResolution, CaptureSession
+    return CaptureSession(
+        request_id="capture-1", generation=1, device_id="default",
+        selection_resolution=getattr(CaptureSelectionResolution, resolution_name),
+    )
+
+
+def test_always_on_fallback_input_is_announced_at_session_start_once(app):
+    app.audio_capture.active_session = _fallback_session("FALLBACK_MISSING")
+    app._on_always_on_press()
+    dialogs = [e for e in app.events if e.get("type") == "error.dialog"]
+    assert [d["code"] for d in dialogs] == ["input_fallback"]
+    assert "Always-on is listening" in dialogs[0]["message"]
+    with app._lock:
+        app._stop_always_on_locked(reason="shortcut")
+    app._on_always_on_press()
+    assert len([e for e in app.events if e.get("type") == "error.dialog"]) == 1
+
+
+def test_fallback_notice_waits_for_idle_and_rearms_after_selected_mic_works(app):
+    app._always_on_listener = None
+    app.audio_capture.active_session = _fallback_session("FALLBACK_OPEN_FAILED")
+    app._recording_origin = "toggle"
+    app._start_recording()
+    assert not [e for e in app.events if e.get("type") == "error.dialog"]
+    with app._lock:
+        app._cancel_recording(trigger="hud")
+    dialogs = [e for e in app.events if e.get("type") == "error.dialog"]
+    assert [d["code"] for d in dialogs] == ["input_fallback"]
+    assert "recorded with your system default" in dialogs[0]["message"]
+
+    app.audio_capture.active_session = _fallback_session("SELECTED")
+    app._recording_origin = "toggle"
+    app._start_recording()
+    with app._lock:
+        app._cancel_recording(trigger="hud")
+    app.audio_capture.active_session = _fallback_session("FALLBACK_MISSING")
+    app._recording_origin = "toggle"
+    app._start_recording()
+    with app._lock:
+        app._cancel_recording(trigger="hud")
+    assert len([e for e in app.events if e.get("type") == "error.dialog"]) == 2
+
+
+def test_fallback_notice_yields_to_device_loss_dialog(app):
+    app._always_on_listener = None
+    from whisperstream.capture_contract import CaptureFailure
+    app.audio_capture.capture_available = True
+    app.audio_capture.active_session = _fallback_session("FALLBACK_MISSING")
+    app._recording_origin = "toggle"
+    app._start_recording()
+    app._settle_capture_terminal_event(_terminal_event(app, CaptureFailure.DEVICE_LOST))
+    dialogs = [e for e in app.events if e.get("type") == "error.dialog"]
+    assert [d["code"] for d in dialogs] == ["audio_capture_failed"]

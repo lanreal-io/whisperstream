@@ -59,36 +59,92 @@ def test_busy_preview_skips_detector_and_idle_shutdown_close_both(route, monkeyp
     assert supervisor.shutdown_calls == 1
 
 
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
 @pytest.mark.parametrize('body', [{}, {'admitted': 1, 'detector_failed': False},
     {'admitted': False, 'detector_failed': 'false'},
     {'admitted': False, 'detector_failed': True}])
-def test_invalid_or_failed_detector_reply_latches_bypass_until_new_client(body, tmp_path):
+def test_invalid_or_failed_detector_reply_bypasses_until_backoff_ends(body, tmp_path):
     process = MagicMock()
     process.request_audio.return_value = body
     factory = MagicMock(return_value=process)
+    clock = _Clock()
     client = SpeechGateClient(SpeechGateSettings(), diagnostic_dir=tmp_path,
-        logger=logging.getLogger(__name__), process_factory=factory)
+        logger=logging.getLogger(__name__), process_factory=factory, clock=clock)
     audio = np.ones(1600, dtype=np.float32)
     assert client.has_speech(audio)
     assert client.failed
     assert client.has_speech(np.zeros(1600, dtype=np.float32))
-    client.close()
     factory.assert_called_once()
     process.shutdown.assert_called_once_with(timeout=1.0)
 
 
-def test_detector_transport_timeout_closes_exact_child_without_retry(tmp_path):
+def test_detector_transport_timeout_closes_exact_child_then_retries_later(tmp_path):
     process = MagicMock()
     process.request_audio.side_effect = TimeoutError()
     factory = MagicMock(return_value=process)
+    clock = _Clock()
     client = SpeechGateClient(SpeechGateSettings(), diagnostic_dir=tmp_path,
-        logger=logging.getLogger(__name__), timeout=.1, process_factory=factory)
+        logger=logging.getLogger(__name__), timeout=.1, process_factory=factory, clock=clock)
     assert client.has_speech(np.ones(1600, dtype=np.float32))
     assert client.failed
     assert client.has_speech(np.ones(1600, dtype=np.float32))
     factory.assert_called_once()
     assert process.request_audio.call_args.kwargs['timeout'] == .1
     process.shutdown.assert_called_once()
+
+    # Issue 115: a later use gets a fresh child instead of a bypass until restart.
+    healthy = MagicMock()
+    healthy.request_audio.return_value = {'admitted': False, 'detector_failed': False}
+    factory.return_value = healthy
+    clock.now += 61
+    assert not client.failed
+    assert client.has_speech(np.ones(1600, dtype=np.float32)) is False
+    assert factory.call_count == 2
+    assert not client.failed
+
+
+def test_cold_start_uses_its_own_budgets_not_the_request_timeout(tmp_path):
+    process = MagicMock()
+    process.request_audio.return_value = {'admitted': True, 'detector_failed': False}
+    client = SpeechGateClient(SpeechGateSettings(), diagnostic_dir=tmp_path,
+        logger=logging.getLogger(__name__), timeout=5.0, start_timeout=20.0,
+        load_timeout=25.0, process_factory=MagicMock(return_value=process))
+    assert client.has_speech(np.ones(1600, dtype=np.float32))
+    process.start.assert_called_once_with(timeout=20.0)
+    assert process.request.call_args.kwargs['timeout'] == 25.0
+    assert process.request_audio.call_args.kwargs['timeout'] == 5.0
+
+
+def test_repeated_failures_back_off_and_success_resets(tmp_path):
+    from whisperstream.speech_gate_client import RETRY_BACKOFF_S
+    process = MagicMock()
+    process.start.side_effect = TimeoutError()
+    factory = MagicMock(return_value=process)
+    clock = _Clock()
+    client = SpeechGateClient(SpeechGateSettings(), diagnostic_dir=tmp_path,
+        logger=logging.getLogger(__name__), process_factory=factory, clock=clock)
+    audio = np.ones(1600, dtype=np.float32)
+    for backoff in (*RETRY_BACKOFF_S, RETRY_BACKOFF_S[-1]):
+        assert client.has_speech(audio)
+        clock.now += backoff - 1
+        assert client.failed
+        clock.now += 1
+        assert not client.failed
+    process.start.side_effect = None
+    process.request_audio.return_value = {'admitted': True, 'detector_failed': False}
+    assert client.has_speech(audio)
+    process.start.side_effect = TimeoutError()
+    process.request_audio.side_effect = TimeoutError()
+    assert client.has_speech(audio)
+    clock.now += RETRY_BACKOFF_S[0]
+    assert not client.failed
 
 
 def test_healthy_unload_can_start_new_detector_with_frozen_settings(tmp_path, monkeypatch):

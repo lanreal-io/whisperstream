@@ -794,6 +794,8 @@ function ReadyApp({ initialEulaStatus, onConsentRequired }: ReadyAppProps) {
     stt_engine_failed:    { title: "Speech model stopped",                  message: "Whisperstream is still running, but the speech model couldn't recover. Reload the model to try again.",     retryAction: "reload_model"     },
     audio_capture_failed: { title: "Couldn't start recording",              message: "Check that your microphone is connected, then try again.",                                                    retryAction: "restart_capture"  },
     always_on_failed:     { title: "Always-on turned off",                  message: "Speech detection stopped working. Press your Always-on shortcut to turn it back on.",                         retryAction: ""                 },
+    always_on_mic_lost:   { title: "Microphone disconnected",               message: "Always-on turned off. Reconnect your microphone, then press your Always-on shortcut again.",     retryAction: ""                 },
+    input_fallback:       { title: "Used your default microphone",          message: "Your selected microphone wasn't available, so Whisperstream recorded with your system default. You can change this in Audio.", retryAction: "" },
   };
   const forceErrorDialogRef = useRef<string | null>(
     import.meta.env.DEV &&

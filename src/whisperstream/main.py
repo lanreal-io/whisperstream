@@ -53,6 +53,7 @@ from .enhancement_models import cleanup_chunk_plan
 from .capture_contract import (
     CaptureCompletionStatus,
     CaptureFailure,
+    CaptureSelectionResolution,
     CaptureSession,
     CaptureTerminalEvent,
 )
@@ -1628,7 +1629,38 @@ class WhisperstreamApp:
             str(event["screen_reader_detected"]).lower(),
         )
         self._broadcast(dict(event))
+        if (
+            phase == "idle"
+            and recording_id == getattr(self, "_input_fallback_recording_id", None)
+        ):
+            # After delivery, so the notice cannot take focus from the text.
+            self._input_fallback_recording_id = None
+            self._notify_input_fallback(always_on=False)
         return True
+
+    def _note_capture_selection(self, capture_session: object) -> bool:
+        """Remember whether this capture fell back from the selected input."""
+        resolution = getattr(capture_session, "selection_resolution", None)
+        if resolution in (
+            CaptureSelectionResolution.FALLBACK_MISSING,
+            CaptureSelectionResolution.FALLBACK_OPEN_FAILED,
+        ):
+            self.logger.warning(
+                "recording input fallback resolution=%s", resolution.value
+            )
+            return True
+        if resolution is CaptureSelectionResolution.SELECTED:
+            # The selected microphone works again; a later loss earns a notice.
+            self._input_fallback_notified = False
+        return False
+
+    def _notify_input_fallback(self, *, always_on: bool) -> None:
+        """Tell the user once per outage that the default input was used."""
+        if getattr(self, "_input_fallback_notified", False):
+            return
+        self._input_fallback_notified = True
+        copy = COPY["input_fallback_always_on" if always_on else "input_fallback"]
+        self._dispatch_error_dialog("input_fallback", copy["title"], copy["message"])
 
     def _dispatch_error_dialog(
         self,
@@ -3068,6 +3100,11 @@ class WhisperstreamApp:
                 return status
             listener.start()
             self._reset_toggle_state("always_on")
+            if getattr(self, "_input_fallback_recording_id", None) is not None:
+                # Segments get new ids, so tell the user now, before speech,
+                # rather than when the session ends hours later.
+                self._input_fallback_recording_id = None
+                self._notify_input_fallback(always_on=True)
             self.logger.info("always_on started streaming=%s", str(
                 bool(getattr(self.config, "always_on_streaming", False))).lower())
             return "started"
@@ -3822,6 +3859,9 @@ class WhisperstreamApp:
             return False
         self._recording_startup_checkpoint("capture_open_complete")
         self._broadcast({"type": "state.arming", "active": False})
+        input_fallback = self._note_capture_selection(
+            getattr(self.audio_capture, "active_session", None)
+        )
 
         # The stream is open but its callback is still discarding every input
         # block. This moves device-start latency ahead of the user-facing cue
@@ -3865,6 +3905,7 @@ class WhisperstreamApp:
             origin=origin,
             screen_reader_detected=screen_reader_detected,
         )
+        self._input_fallback_recording_id = recording_id if input_fallback else None
         if preview_capture_enabled:
             self._start_live_preview(recording_id, self._recording_stt_manager)
         self._broadcast({
@@ -4145,6 +4186,9 @@ class WhisperstreamApp:
             return
         if getattr(self, "_recording_origin", None) == "always_on":
             self._teardown_always_on_listener()
+        if trigger == "device_lost":
+            # The capture-failure dialog replaces the fallback notice.
+            self._input_fallback_recording_id = None
         if self._stop_timer:
             self._stop_timer.cancel()
             self._stop_timer = None
@@ -6151,9 +6195,30 @@ class WhisperstreamApp:
                 "recording terminal claim failure=%s",
                 event.failure.value,
             )
+            # An Always-on session (or a reply that would resume it) ends here
+            # and stays off; say so rather than "couldn't start recording".
+            always_on_ended = (
+                getattr(self, "_recording_origin", None) == "always_on"
+                or bool(getattr(self, "_always_on_resume", False))
+            )
+            self._always_on_resume = False
             self._active_capture_session_key = None
             self._cancel_recording(trigger="device_lost")
-            self._report_capture_failure()
+            if always_on_ended and not self._capture_unavailable():
+                self.logger.info(
+                    "always_on stopped reason=capture_lost failure=%s", event.failure.value
+                )
+                key = (
+                    "always_on_mic_lost"
+                    if event.failure is CaptureFailure.DEVICE_LOST
+                    else "always_on_mic_failed"
+                )
+                copy = COPY[key]
+                self._dispatch_error_dialog(
+                    "always_on_mic_lost", copy["title"], copy["message"]
+                )
+            else:
+                self._report_capture_failure()
 
     def _log_capture_status(self, message: str) -> None:
         self.logger.debug("audio capture status event=updated")
