@@ -19,6 +19,8 @@ from fastapi import WebSocket, WebSocketDisconnect
 from ..eula import AcceptanceGrant
 
 _DICTATION_STATE_EVENT_VERSION = 1
+# Sent for every captured audio block while recording (issue 115).
+_UNLOGGED_BROADCAST_TYPES = frozenset({"audio.levels"})
 
 
 _DICTATION_PHASE_ORDER = {"recording": 0, "processing": 1, "idle": 2}
@@ -366,7 +368,10 @@ class WebSocketDelivery:
         # response or reply text. Log only the event type and client count.
         event_type = event.get("type", "unknown")
         n_clients = len(self.clients)
-        self._logger.debug("ws broadcast type=%s clients=%d", event_type, n_clients)
+        # Per-frame events would dominate the rotating file and push days of
+        # history out within hours, so they are not logged per broadcast.
+        if event_type not in _UNLOGGED_BROADCAST_TYPES:
+            self._logger.debug("ws broadcast type=%s clients=%d", event_type, n_clients)
 
         if not self.clients or loop is None:
             return

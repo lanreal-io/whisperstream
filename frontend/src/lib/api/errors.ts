@@ -7,7 +7,9 @@ export type ErrorCode =
   | "model_load_failed"
   | "stt_engine_failed"
   | "audio_capture_failed"
-  | "always_on_failed";
+  | "always_on_failed"
+  | "always_on_mic_lost"
+  | "input_fallback";
 
 
 export type RetryAction =

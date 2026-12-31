@@ -271,3 +271,142 @@ def test_canaries_never_reach_rotating_logs_synced_buffers_or_support_zip(
         for module_logger in (claude_hud_module.logger, config_module.logger):
             module_logger.removeHandler(handler)
         handler.close()
+
+
+def _export_zip(tmp_path: Path, monkeypatch, log_dir: Path) -> zipfile.ZipFile:
+    import whisperstream.server.diagnostics as diagnostic_module
+
+    monkeypatch.setattr(diagnostic_module, "get_log_dir", lambda: log_dir)
+    logs = DiagnosticLogs(
+        logger=logging.getLogger("diagnostic-export-test"),
+        safe_diagnostics=MagicMock(serialized=MagicMock(return_value="")),
+        software_version="0.0.0",
+        model_loaded=lambda: True,
+    )
+    return zipfile.ZipFile(logs.build_log_zip([]))
+
+
+def test_export_reads_rotating_handler_backups_oldest_first(tmp_path, monkeypatch) -> None:
+    """Issue 115: RotatingFileHandler names backups whisperstream.log.N."""
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    handler = RotatingFileHandler(
+        log_dir / "whisperstream.log", maxBytes=200, backupCount=3, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    rotating_logger = logging.getLogger("diagnostic-rotation-test")
+    rotating_logger.handlers = [handler]
+    rotating_logger.propagate = False
+    rotating_logger.setLevel(logging.INFO)
+    try:
+        for index in range(40):
+            rotating_logger.info("rotation ordinal=%03d padding=%s", index, "x" * 20)
+    finally:
+        handler.close()
+    assert (log_dir / "whisperstream.log.3").exists()
+    # A stale name from the old lookup must not be read.
+    (log_dir / "whisperstream.1.log").write_text("stale ordinal=999\n", encoding="utf-8")
+
+    with _export_zip(tmp_path, monkeypatch, log_dir) as archive:
+        lines = archive.read("backend.log").decode("utf-8").splitlines()
+
+    ordinals = [int(line.split("=")[1].split()[0]) for line in lines]
+    assert ordinals == sorted(ordinals)
+    assert ordinals[-1] == 39
+    assert len(ordinals) > 4  # more than the active file alone
+    assert 999 not in ordinals
+
+
+def test_export_includes_capped_sanitized_worker_diagnostics(tmp_path, monkeypatch) -> None:
+    log_dir = tmp_path / "logs"
+    stt = log_dir / "stt-workers"
+    gate = log_dir / "speech-gate-workers"
+    stt.mkdir(parents=True)
+    gate.mkdir()
+    (log_dir / "whisperstream.log").write_text("hello\n", encoding="utf-8")
+    (stt / "worker-12.diagnostic.log").write_text(
+        'Traceback:\n  File "C:\\Users\\Secret Person\\app\\x.py", line 3\n'
+        "error contact person@private.example\n",
+        encoding="utf-8",
+    )
+    (stt / "worker-12.last-operation.json").write_text(
+        '{"operation":"transcribe_chunk","phase":"begin"}', encoding="utf-8"
+    )
+    (stt / "notes.txt").write_text("not a worker artifact", encoding="utf-8")
+    big = '  File "/opt/app/x.py", line 1, in padding\n' * 4_000
+    (gate / "worker-5.diagnostic.log").write_text(
+        big + '  File "/opt/app/x.py", line 2, in newest\n', encoding="utf-8"
+    )
+
+    with _export_zip(tmp_path, monkeypatch, log_dir) as archive:
+        names = set(archive.namelist())
+        assert "workers/stt-workers/worker-12.diagnostic.log" in names
+        assert "workers/stt-workers/worker-12.last-operation.json" in names
+        assert "workers/stt-workers/notes.txt" not in names
+        traceback = archive.read("workers/stt-workers/worker-12.diagnostic.log").decode()
+        assert "Secret Person" not in traceback and "private.example" not in traceback
+        assert "line 3" in traceback
+        gate_text = archive.read("workers/speech-gate-workers/worker-5.diagnostic.log").decode()
+        assert "[1 other lines dropped]" in gate_text  # the truncation marker
+        assert "line 2, in newest" in gate_text
+        assert len(gate_text.encode()) <= 64 * 1024 + 32
+
+
+def test_per_frame_audio_levels_are_not_logged(caplog) -> None:
+    from whisperstream.server.websocket import WebSocketDelivery
+
+    delivery_logger = logging.getLogger("whisperstream.levels-log-test")
+    delivery = WebSocketDelivery(
+        logger=delivery_logger,
+        acceptance_is_current=lambda grant: True,
+        bakeoff_is_current=lambda grant: True,
+    )
+    with caplog.at_level(logging.DEBUG, logger=delivery_logger.name):
+        for _ in range(5):
+            delivery.publish({"type": "audio.levels", "rms": 0.1}, loop=None, acceptance_grant=None)
+        delivery.publish({"type": "state.recording"}, loop=None, acceptance_grant=None)
+    assert "audio.levels" not in caplog.text
+    assert "ws broadcast type=state.recording" in caplog.text
+
+
+def test_worker_export_keeps_traceback_structure_without_message_content(
+    tmp_path, monkeypatch
+) -> None:
+    """A worker exception or native message must not carry dictated text out."""
+    log_dir = tmp_path / "logs"
+    diarize = log_dir / "diarize-workers"
+    diarize.mkdir(parents=True)
+    (diarize / "worker-9.diagnostic.log").write_text(
+        "Traceback (most recent call last):\n"
+        '  File "/opt/app/stt_worker.py", line 500, in main\n'
+        "    result = runtime.handle(request)\n"
+        "             ^^^^^^^^^^^^^^^^^^^^^^^\n"
+        '  File "/opt/app/adapter.py", line 12, in decode\n'
+        "    raise ValueError(text)\n"
+        "ValueError: DICTATED_CANARY please wire the funds\n"
+        "DICTATED_CANARY continuation of the message\n"
+        "sherpa-onnx warning tokens: DICTATED_CANARY\n"
+        "Fatal Python error: Segmentation fault\n"
+        "\n"
+        "Current thread 0x00001a2b (most recent call first):\n"
+        '  File "/opt/app/native.py", line 7 in run\n',
+        encoding="utf-8",
+    )
+    (diarize / "worker-9.last-operation.json").write_text(
+        '{"protocol_version":1,"pid":9,"backend":"speech_gate","operation":"admit",'
+        '"phase":"begin","monotonic_ns":5,"request_id":"p1-2","text":"DICTATED_CANARY"}',
+        encoding="utf-8",
+    )
+
+    with _export_zip(tmp_path, monkeypatch, log_dir) as archive:
+        text = archive.read("workers/diarize-workers/worker-9.diagnostic.log").decode()
+        marker = archive.read("workers/diarize-workers/worker-9.last-operation.json").decode()
+
+    assert "DICTATED_CANARY" not in text and "funds" not in text
+    assert "runtime.handle" not in text  # source lines are dropped too
+    assert '  File "/opt/app/adapter.py", line 12, in decode' in text
+    assert "ValueError: [message dropped]" in text
+    assert "Fatal Python error: Segmentation fault" in text
+    assert '  File "/opt/app/native.py", line 7, in run' in text
+    assert "DICTATED_CANARY" not in marker and "request_id" not in marker
+    assert '"operation": "admit"' in marker
