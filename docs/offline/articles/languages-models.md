@@ -12,7 +12,19 @@ If you installed Whisperstream before version 2.2, updating does not change your
 
 If your current model also supports a new language, Whisperstream may ask whether to keep it or switch to the recommendation. Keeping it turns on Manual selection. If a manually selected model does not support the new language, Whisperstream returns to Automatic and offers the compatible recommendation.
 
-> Important: Keep each recording to one language. Parakeet and Qwen3 ASR normally detect the language for each recording. Cohere models always use your selected Dictation Language. Changing languages mid-recording can reduce accuracy.
+> Important: Keep each recording to one language. Parakeet and Qwen3 ASR normally detect the language for each recording. Cohere Transcribe 2 and Nano detect it while [Detect language automatically](#let-cohere-transcribe-2-detect-the-language) is on; otherwise Cohere models use your selected Dictation Language. Changing languages mid-recording can reduce accuracy.
+
+## Switch languages with a shortcut
+
+If you dictate in more than one language, give each language its own shortcut. Pressing one changes **Dictation Language** and it stays that way, across apps and restarts, until you switch again.
+
+1. On **Home**, select the gear beside **Dictation Language** to open **Language shortcuts**.
+2. Select **Add language** and choose a language.
+3. Press the keys you want for it, then release them to save.
+
+When you press a language shortcut, the recording indicator shows the language name. Shortcuts work only with a model that uses your selected language: Cohere models (with **Detect language automatically** off for Cohere Transcribe 2 and Nano) and Qwen3 ASR with **Force selected language** on. NVIDIA Parakeet detects the language on its own, so the gear is hidden while it is in use unless you already have shortcuts to remove.
+
+The dialog lists only languages your current model supports, and a shortcut never switches or downloads a model. If the current model can't use a language, the indicator shows **Can't switch**. Enhancement profiles with their own language still use it in their apps.
 
 ## Compare speech-recognition models
 
@@ -52,6 +64,12 @@ If you were using Automatic selection and choose Nano in the offer, Whisperstrea
 ### Keep filler words
 
 Cohere Transcribe 2 and Nano remove filler words such as "um" and "uh" by default. To keep them, open **Advanced** on **Home** and turn on **Keep filler words**. The setting appears only while one of these two models is in use and does not need another download. Other models are not affected.
+
+### Let Cohere Transcribe 2 detect the language
+
+With **Detect language automatically** on, Cohere Transcribe 2 and Nano recognize the language you speak instead of using **Dictation Language**. **Dictation Language** still decides which model Whisperstream uses. The setting is under **Advanced** on **Home** and appears only while one of these two models is in use.
+
+It is on for new installations. If you had chosen a dictation language before updating to 2.2, it starts off. Cohere Transcribe 1 always uses your selected language.
 
 ### Delete models you no longer use
 
@@ -111,4 +129,6 @@ Whisperstream offers 39 dictation languages. **Default model** shows what Automa
 2. Use one language for the entire recording.
 3. If Qwen3 ASR repeatedly detects the wrong language, turn on **Choose speech model manually**, select Qwen3 ASR, then turn on **Force selected language**.
 
-**Force selected language** appears only when Qwen3 ASR is manually selected. It tells Qwen which language to listen for instead of detecting it. Returning to Automatic or choosing another model clears this setting. Cohere models already use your selected language and do not show this control. If their output is in the wrong language, check **Dictation Language** before recording again.
+**Force selected language** appears only when Qwen3 ASR is manually selected. It tells Qwen which language to listen for instead of detecting it. Returning to Automatic or choosing another model clears this setting.
+
+Cohere models do not show **Force selected language**. If Cohere Transcribe 2 or Nano writes in the wrong language, turn off **Detect language automatically** so they use **Dictation Language**, then check that **Dictation Language** is correct.
