@@ -41,7 +41,36 @@ def test_macos_launcher_selects_dev_plugin_and_refuses_installed_data() -> None:
     assert 'Whisperstream-dev"' in source
 
 
-def _run_windows_launcher(tmp_path: Path, arguments: str, data_dir: Path | None = None):
+def _stage_current_frontend(project: Path) -> None:
+    """Give the copied launcher a frontend whose dependency stamp is current."""
+    import hashlib
+
+    frontend = project / "frontend"
+    (frontend / "node_modules").mkdir(parents=True)
+    manifests = {"package.json": b'{"dependencies": {}}', "package-lock.json": b"{}"}
+    for name, body in manifests.items():
+        (frontend / name).write_bytes(body)
+    stamp = "\n".join(f"{name}:{hashlib.sha256(body).hexdigest().upper()}" for name, body in manifests.items())
+    (frontend / "node_modules" / ".whisperstream-deps.sha256").write_text(stamp, encoding="utf-8")
+
+
+def _tab_scripts(launched: list[str]) -> dict[str, str]:
+    """Decode each opened tab's -EncodedCommand startup script, keyed by title."""
+    import base64
+
+    scripts: dict[str, str] = {}
+    title = ""
+    for index, arg in enumerate(launched):
+        if arg == "--title":
+            title = launched[index + 1]
+        elif arg == "-EncodedCommand":
+            scripts[title] = base64.b64decode(launched[index + 1]).decode("utf-16-le")
+    return scripts
+
+
+def _run_windows_launcher(
+    tmp_path: Path, arguments: str, data_dir: Path | None = None, frontend: bool = False
+):
     """Run a copy of the shared launcher with wt and port probes stubbed."""
     import json
     import os
@@ -51,6 +80,8 @@ def _run_windows_launcher(tmp_path: Path, arguments: str, data_dir: Path | None 
     project = tmp_path / "project"
     (project / "scripts").mkdir(parents=True)
     shutil.copyfile(ROOT / "scripts" / "run_dev.ps1", project / "scripts" / "run_dev.ps1")
+    if frontend:
+        _stage_current_frontend(project)
     (project / ".venv" / "Scripts").mkdir(parents=True)
     (project / ".venv" / "Scripts" / "python.exe").touch()
     capture = tmp_path / "wt.json"
@@ -108,3 +139,21 @@ def test_data_dir_inside_installed_app_data_is_refused(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "outside the installed Whisperstream data directory" in (result.stderr + result.stdout)
     assert launched is None
+
+
+@windows_only
+@pytest.mark.parametrize("flag", [False, True])
+def test_no_launch_offers_reaches_the_vite_tab(tmp_path: Path, flag: bool) -> None:
+    arguments = "-NoTauri -NoLaunchOffers" if flag else "-NoTauri"
+    result, launched = _run_windows_launcher(tmp_path, arguments, frontend=True)
+    assert result.returncode == 0, result.stderr or result.stdout
+    scripts = _tab_scripts(launched)
+    assert scripts["Frontend"].endswith("npm run dev")
+    assert ("$env:VITE_DISABLE_SPOTLIGHTS = '1'" in scripts["Frontend"]) is flag
+    # The switch is for Vite only; the backend tab never receives it.
+    assert "VITE_DISABLE_SPOTLIGHTS" not in scripts["Backend"]
+
+
+def test_macos_launcher_offers_no_launch_offers() -> None:
+    source = (ROOT / "scripts" / "run_dev.sh").read_text(encoding="utf-8")
+    assert "--no-launch-offers) export VITE_DISABLE_SPOTLIGHTS=1 ;;" in source

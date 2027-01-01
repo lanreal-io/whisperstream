@@ -3,6 +3,7 @@
 #        powershell scripts/run_dev.ps1 -NoTauri        # skip Tauri, just backend + frontend
 #        powershell scripts/run_dev.ps1 -NoHotkeys      # pass --no-hotkeys to backend
 #        powershell scripts/run_dev.ps1 -Experimental    # enable the experimental surface
+#        powershell scripts/run_dev.ps1 -NoLaunchOffers  # keep What's new tours and spotlights closed (for screenshots)
 #        powershell scripts/run_dev.ps1 -BackendOnly     # open only the Backend tab
 #        powershell scripts/run_dev.ps1 -Check           # check prerequisites, then exit without launching
 
@@ -11,6 +12,7 @@ param(
     [switch]$BackendOnly,
     [switch]$NoHotkeys,
     [switch]$Experimental,
+    [switch]$NoLaunchOffers,
     [switch]$Check
 )
 
@@ -78,6 +80,19 @@ if ($Check) {
 $backendCmd = "uv run python -m whisperstream.main --serve --port $port$hotkeyFlag"
 $frontendCmd = "npm run dev"
 $tauriCmd = "cargo tauri dev"
+
+# -NoLaunchOffers starts Vite with the dev-only VITE_DISABLE_SPOTLIGHTS switch,
+# which keeps every launch tour, spotlight and model offer closed without
+# recording them as dismissed. Vite runs in the Frontend tab, or under Tauri's
+# beforeDevCommand in the Tauri tab, so both tabs get it. Like the backend,
+# each tab receives it in an encoded startup script: wt can reload a tab's
+# environment and parses semicolons as tab separators.
+function ConvertTo-EncodedTabCommand([string]$command) {
+    $script = if ($NoLaunchOffers) { "`$env:VITE_DISABLE_SPOTLIGHTS = '1'`n$command" } else { $command }
+    [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+}
+$frontendEncodedCommand = ConvertTo-EncodedTabCommand $frontendCmd
+$tauriEncodedCommand = ConvertTo-EncodedTabCommand $tauriCmd
 
 # `wt -w 0` adds tabs to an existing Windows Terminal process. That process may
 # create sessions from a freshly reloaded user environment, which drops the
@@ -227,9 +242,9 @@ if ($BackendOnly) {
 } elseif ($NoTauri) {
     wt -w 0 `
         new-tab -d "$root" --title "Backend" powershell -NoExit -EncodedCommand $backendEncodedCommand `; `
-        new-tab -d "$root\frontend" --title "Frontend" powershell -NoExit -Command $frontendCmd
+        new-tab -d "$root\frontend" --title "Frontend" powershell -NoExit -EncodedCommand $frontendEncodedCommand
 } else {
     wt -w 0 `
         new-tab -d "$root" --title "Backend" powershell -NoExit -EncodedCommand $backendEncodedCommand `; `
-        new-tab -d "$root\src-tauri" --title "Tauri" powershell -NoExit -Command $tauriCmd
+        new-tab -d "$root\src-tauri" --title "Tauri" powershell -NoExit -EncodedCommand $tauriEncodedCommand
 }
