@@ -32,12 +32,15 @@ Use a filter when a word or phrase should disappear from completed text.
 3. Select **Filter**.
 4. Make a new dictation to test the result.
 
-Filters match complete words or phrases regardless of capitalization. A filter for `um` removes `um` and `Um`, but it does not remove those letters from the middle of another word. Whisperstream also cleans up extra horizontal spaces and nearby commas left by the removal.
+Filters match complete words or phrases regardless of capitalization. A filter for `um` removes `um` and `Um`, but it does not remove those letters from the middle of another word. Hyphenated words and contractions stay whole, so a filter for `uh` leaves `uh-oh` alone.
+
+Whisperstream also tidies the text around the removal. It drops extra spaces and doubled punctuation. When the filtered word started a sentence, its punctuation goes with it and the next word takes its capital letter.
 
 | Recognized text | Filter | Result |
 |---|---|---|
 | `Send it, um, tomorrow.` | `um` | `Send it, tomorrow.` |
-| `Uh please open the report.` | `uh` | `please open the report.` |
+| `It failed. Um, what if we retry?` | `um` | `It failed. What if we retry?` |
+| `Uh-oh, that broke.` | `uh` | `Uh-oh, that broke.` |
 
 Use filters narrowly. Filtering an ordinary content word removes it every time it appears as a complete match, even when the word carries meaning in that sentence.
 

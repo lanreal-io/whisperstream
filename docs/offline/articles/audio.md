@@ -9,6 +9,8 @@ Open **Audio** to choose the input device Whisperstream records and to control w
 
 Selecting a microphone in Whisperstream does not change the system default for other apps. Choose **Use system default** if you regularly switch headsets. Choose a named microphone when you want Whisperstream to keep using one device.
 
+When a named microphone is unavailable and Whisperstream records with the system default instead, a **Used your default microphone** notice appears after the recording. In Always-on, a similar notice appears when listening starts. Either notice appears once until your selected microphone works again. Reconnect the device, or choose another input in **Audio**. If a microphone disconnects in the middle of a recording, Whisperstream shows a recording error instead of switching devices.
+
 To confirm the selection, make a short recording and review the completed transcript. If the result is empty or unclear, check that the intended microphone is connected and working in Windows, then try another input.
 
 If no inputs appear, allow microphone access for desktop apps in Windows privacy settings and reconnect the device. Then right-click the Whisperstream tray icon, select **Quit**, and start Whisperstream again. On a Mac, check **Home > Permissions**, or turn on Whisperstream in **System Settings > Privacy & Security > Microphone**.
