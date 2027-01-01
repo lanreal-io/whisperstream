@@ -23,6 +23,7 @@ Options:
   --no-hotkeys                Disable global hotkeys in the source backend
   --bootstrap-only            Install and stage dependencies, then exit
   --experimental              Enable experimental development surfaces
+  --no-launch-offers          Keep What's new tours and spotlights closed (for screenshots)
   --data-dir PATH             Override isolated development state
   -h, --help                  Show this help
 EOF
@@ -34,6 +35,7 @@ while [ "$#" -gt 0 ]; do
     --no-hotkeys) NO_HOTKEYS=1 ;;
     --bootstrap-only) BOOTSTRAP_ONLY=1 ;;
     --experimental) export WHISPERSTREAM_EXPERIMENTAL=1 ;;
+    --no-launch-offers) export VITE_DISABLE_SPOTLIGHTS=1 ;;
     --data-dir)
       shift
       [ "$#" -gt 0 ] || { echo "--data-dir requires a path" >&2; exit 2; }
